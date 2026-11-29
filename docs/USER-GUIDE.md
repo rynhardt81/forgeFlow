@@ -281,7 +281,7 @@ Every skill is slash-invocable except ISA, which workflows invoke; the canonical
 | `/reflect resume` | Resume task with full context |
 | `/reflect handoff` | Read-only cold-start brief for a fresh session |
 | `/vet-idea "idea"` | Vet an idea *before* building → GO/NO-GO/RECONSIDER verdict |
-| `/security-review` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
+| `/security-audit` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
 | `/migrate` | Onboard an existing project or upgrade framework version |
 | `/remember` | Manual knowledge capture → `docs/project-memory/` |
 | `/refresh-project-context` | Sync CLAUDE.md + project docs with reality |

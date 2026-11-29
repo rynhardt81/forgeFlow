@@ -270,8 +270,8 @@ def epic_row_statuses(text: str) -> dict[str, str]:
     return rows
 
 
-# Category codes that mark a hard-floor finding. `/security-review` files with
-# the severity in --category (see skills/security-review/SKILL.md), and hard
+# Category codes that mark a hard-floor finding. `/security-audit` files with
+# the severity in --category (see skills/security-audit/SKILL.md), and hard
 # floors are never deferred by default (skills/_shared/task-triage.md). A
 # hard-floor task sitting in a backlog epic is therefore a triage-rule
 # violation, not workload -- we flag it rather than counting it.

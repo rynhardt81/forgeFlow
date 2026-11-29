@@ -89,7 +89,7 @@ Use the Task tool:
 **Actions:**
 1. Work through the plan in order
 2. For each step: write test → implement → verify test passes
-3. For security-critical code, run `/security-review` (orchestrates `@security-boss` OWASP + secrets, then the business-logic-flaw pass). For features touching money / access control / multi-step state, the business-logic pass is the one that catches IDOR, race, and tampering flaws a plain OWASP review misses.
+3. For security-critical code, run `/security-audit` (orchestrates `@security-boss` OWASP + secrets, then the business-logic-flaw pass). For features touching money / access control / multi-step state, the business-logic pass is the one that catches IDOR, race, and tampering flaws a plain OWASP review misses.
 
 **Wiring (security-critical code only):**
 

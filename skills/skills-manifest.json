@@ -524,9 +524,9 @@
       ]
     },
     {
-      "name": "security-review",
-      "command": "/security-review",
-      "path": "skills/security-review/SKILL.md",
+      "name": "security-audit",
+      "command": "/security-audit",
+      "path": "skills/security-audit/SKILL.md",
       "category": "security",
       "agents": [
         "security-boss"
@@ -537,7 +537,7 @@
       ],
       "prerequisites": [],
       "creates": [
-        "security-review-report"
+        "security-audit-report"
       ]
     },
     {
@@ -726,7 +726,7 @@
       "description": "Security and protection",
       "skills": [
         "damage-control",
-        "security-review"
+        "security-audit"
       ]
     },
     "quality": {
@@ -801,10 +801,10 @@
       "is this worth it": "vet-idea",
       "go no-go": "vet-idea",
       "worth the effort": "vet-idea",
-      "security review": "security-review",
-      "review for vulnerabilities": "security-review",
-      "business logic flaws": "security-review",
-      "check security before shipping": "security-review",
+      "security review": "security-audit",
+      "review for vulnerabilities": "security-audit",
+      "business logic flaws": "security-audit",
+      "check security before shipping": "security-audit",
       "incident": "triage-incident",
       "production is down": "triage-incident",
       "crash spike": "triage-incident",

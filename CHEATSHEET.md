@@ -108,7 +108,7 @@ python3 .claude/scripts/forge/forge.py dashboard              # http://127.0.0.1
 | `/diagnose-ci` | Diagnose failed Actions runs locally — no blind retry-pushing |
 | `/vet-idea` | GO / NO-GO / RECONSIDER council verdict BEFORE building |
 | ISA (skill) | Ideal-state criteria + verification trail (Scaffold, CheckCompleteness, Interview) |
-| `/security-review` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
+| `/security-audit` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
 | `/audit-rules` | Advisory audit of CLAUDE.md + rules for staleness/contradiction |
 | `/audit-task-status` | Reconcile statuses against the registry (registry is truth) |
 | `/audit-code-map` | (Re)generate `docs/code-map.md` + JSON for the MCP server |

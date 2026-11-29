@@ -41,7 +41,7 @@ One directory per skill. Each skill's `SKILL.md` is its entry point: frontmatter
 | `/grilling` | Relentless design-tree interview in rounds, recommended answer per question (`--docs` also maintains the glossary + ADRs) |
 | `/compass` | Work too big and foggy for one session → a map epic of `decision:` tickets (research, prototype, grilling, task), resolved one per session until the route is clear |
 | ISA (skill) | Ideal-state criteria + verification trail (Scaffold, CheckCompleteness, Interview) |
-| `/security-review` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
+| `/security-audit` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
 | `/audit-rules` | Advisory audit of CLAUDE.md + rules for staleness/contradiction |
 | `/audit-task-status` | Reconcile task/epic statuses against the registry |
 | `/audit-code-map` | (Re)generate `docs/code-map.md` + JSON for the MCP server |

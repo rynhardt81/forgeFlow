@@ -40,7 +40,7 @@ No fix until the failure is captured (ALGORITHM REPRODUCE-FIRST): the failing re
 
 ## Step 4: Fix — hand off to `/fix-bug` prod fast path
 
-Minimal-diff hotfix shipped via `/create-pr` — regression test in the same PR when it can be written quickly, otherwise filed as a forge task before merge and named in the PR body (the fast path's one permitted deferral shape). Schema involved → Gate E (`rules/migrations.md`). Security involved → `/security-review` on the fix before shipping.
+Minimal-diff hotfix shipped via `/create-pr` — regression test in the same PR when it can be written quickly, otherwise filed as a forge task before merge and named in the PR body (the fast path's one permitted deferral shape). Schema involved → Gate E (`rules/migrations.md`). Security involved → `/security-audit` on the fix before shipping.
 
 ## Step 5: Verify in production
 

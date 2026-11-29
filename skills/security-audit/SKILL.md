@@ -1,10 +1,10 @@
 ---
-name: security-review
+name: security-audit
 description: Portable security review for a feature, endpoint, or change before it ships. Orchestrates the existing OWASP review (@security-boss) and secrets scan (security_secrets validator), then adds the pass they miss — an explicit business-logic-flaw walkthrough (IDOR, race/TOCTOU, state-machine bypass, privilege escalation, price/quantity tampering). Advisory and non-mutating — produces a findings report; real findings are filed as tasks. Use when a change touching money, access control, or multi-step state is about to ship, or when the auth looks fine but the flow could be abused. NOT FOR SAST or dependency-CVE scanning (consumer CI owns those).
 allowed-tools: Read, Glob, Grep, Bash, Write, TodoWrite, Task
 ---
 
-# security-review Workflow
+# security-audit Workflow
 
 Reviews a feature or change for security flaws before it ships — including the business-logic flaws generic OWASP red-flags miss. Input is the change (a diff, a feature's files, or a task ID); output is a findings report, with real findings filed as tasks. Mutates nothing — findings become tasks, never a hard gate.
 
@@ -40,10 +40,10 @@ What neither covers — and what this skill adds — is **business-logic flaws**
 ## Invocation
 
 ```
-/security-review                      # review the current diff (git diff)
-/security-review T###                 # review the change for a task
-/security-review --files <glob>       # review specific files
-/security-review --output PATH        # custom report path (default: memories/security-review-{date}.md)
+/security-audit                      # review the current diff (git diff)
+/security-audit T###                 # review the change for a task
+/security-audit --files <glob>       # review specific files
+/security-audit --output PATH        # custom report path (default: memories/security-audit-{date}.md)
 ```
 
 ---
@@ -72,7 +72,7 @@ For each surface, record: the invariant, the abuse it could allow, and whether t
 
 ## Step 4: Report and file findings
 
-Write the findings to `memories/security-review-{date}.md` (or `--output`). For each real finding: severity, the surface, the abuse, and the fix direction. **File genuine findings as tasks** via the `@security-boss` convention (`forge task add` with severity in `--category`) — so they enter the work queue rather than evaporate. Security findings are a **hard floor** under `skills/_shared/task-triage.md` — blocker-or-next, never deferred to the backlog epic by default. A finding wider than a bounded patch — an architectural gap or the same flaw repeated across a surface — is written as `/intent "<problem>"` with this report as evidence, then promoted once accepted; the task queue holds fixes, not redesigns. Print a one-paragraph summary and stop. **Advisory only** — never blocks a ship; the findings are the deliverable.
+Write the findings to `memories/security-audit-{date}.md` (or `--output`). For each real finding: severity, the surface, the abuse, and the fix direction. **File genuine findings as tasks** via the `@security-boss` convention (`forge task add` with severity in `--category`) — so they enter the work queue rather than evaporate. Security findings are a **hard floor** under `skills/_shared/task-triage.md` — blocker-or-next, never deferred to the backlog epic by default. A finding wider than a bounded patch — an architectural gap or the same flaw repeated across a surface — is written as `/intent "<problem>"` with this report as evidence, then promoted once accepted; the task queue holds fixes, not redesigns. Print a one-paragraph summary and stop. **Advisory only** — never blocks a ship; the findings are the deliverable.
 
 ## Anti-criteria for this skill
 

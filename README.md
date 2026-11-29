@@ -77,7 +77,7 @@ claude
 | `/release` | Version + changelog + tag + release-safety checklist (rollback verified before deploy) |
 | `/triage-incident` | Production incident → stabilize → fix → verify in prod → postmortem |
 | `/vet-idea` | Adversarial GO / NO-GO / RECONSIDER verdict before you build |
-| `/security-review` | Business-logic security pass + secrets scan before shipping |
+| `/security-audit` | Business-logic security pass + secrets scan before shipping |
 | `/remember` | Capture a bug/decision/pattern/fact into committed project memory |
 | `python3 .claude/scripts/forge/forge.py dashboard` | One-URL local cockpit for every artifact (alias `forge` for daily use) |
 

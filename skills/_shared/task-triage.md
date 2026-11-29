@@ -1,6 +1,6 @@
 # Shared Task-Triage Rule
 
-> Single source of truth for **what happens when work discovers more work**. Binding on every site that files a derived task — `/fix-bug`, `/create-pr` deferrals, `/security-review`, `/triage-incident`, `/run-epic` mid-epic discoveries, and ALGORITHM's phased hardening. Update this file; consumers inherit.
+> Single source of truth for **what happens when work discovers more work**. Binding on every site that files a derived task — `/fix-bug`, `/create-pr` deferrals, `/security-audit`, `/triage-incident`, `/run-epic` mid-epic discoveries, and ALGORITHM's phased hardening. Update this file; consumers inherit.
 
 ## The problem this exists to prevent
 

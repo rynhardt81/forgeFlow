@@ -10,7 +10,7 @@
 
 ## 1. Purpose of This Document
 
-This document is the **application threat model** — the single place where "what can go wrong, where, and what we do about it" is written down. `@security-boss` appends threat models here; `/security-review` reads it before reviewing changes.
+This document is the **application threat model** — the single place where "what can go wrong, where, and what we do about it" is written down. `@security-boss` appends threat models here; `/security-audit` reads it before reviewing changes.
 
 It answers:
 * Where are the trust boundaries, and what crosses them?
@@ -134,7 +134,7 @@ Safety of the AI agents operating on this codebase (command blocking, destructiv
 
 ## 9. Review Triggers
 
-Update this document when: a new external integration or webhook is added (new B4 row), a new data category is collected (new §3 row), the authz model changes, or `/security-review` / `@security-boss` finds a threat not represented here. Extend — don't rewrite silently; supersede rows with a dated note.
+Update this document when: a new external integration or webhook is added (new B4 row), a new data category is collected (new §3 row), the authz model changes, or `/security-audit` / `@security-boss` finds a threat not represented here. Extend — don't rewrite silently; supersede rows with a dated note.
 
 ## 10. See Also
 

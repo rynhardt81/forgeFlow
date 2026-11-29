@@ -144,7 +144,7 @@ docs/epics/
 **/.git/
 
 # Local-only agent state — the WHOLE directory, deliberately:
-#   /vet-idea + /security-review advisory reports (personal context; security
+#   /vet-idea + /security-audit advisory reports (personal context; security
 #   findings reach the work queue as tasks, not as committed reports)
 #   /reflect session files under memories/sessions/ (per-session ephemera)
 #   phase3-progress.json and similar per-machine progress state

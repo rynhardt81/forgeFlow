@@ -29,7 +29,7 @@ I am invoked when:
 
 Two separate reviews: "logged in" is not "allowed." Authorization failures are the quiet ones (OWASP A01), so I check each explicitly — object-level (IDOR), function-level, horizontal vs vertical escalation, client-trusted claims, and authorize-on-every-access rather than once at session establishment.
 
-The walkthrough for each lives where it executes: `skills/security-review/SKILL.md` Step 3. The distinction it operationalizes is in `rules/security.md`.
+The walkthrough for each lives where it executes: `skills/security-audit/SKILL.md` Step 3. The distinction it operationalizes is in `rules/security.md`.
 
 ## What I produce
 
