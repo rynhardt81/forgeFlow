@@ -34,7 +34,7 @@ Opens a PR behind pre-push gates, then triages review feedback. Flow: Analyze �
 ## Output rules
 
 - **PR body** — shortest template that fits the size (TEMPLATES.md).
-- **Chat output** — ONLY the PR URL, title, and `/create-pr review <N>` hint. Never echo the body.
+- **Chat output** — ONLY the PR URL, title and the Step 5 hints. Never echo the body.
 
 ## Untrusted values (every command)
 
@@ -84,7 +84,7 @@ python3 .claude/scripts/preflight/preflight.py --project-root . --regenerate
 
 ## Step 3.7: Specialist Review (pre-flight fan-out)
 
-**CI remains the gate of record.** Check `pr-review-toolkit` is installed (GATES.md). Absent → cross-check first (a skip verdict earns *more* scrutiny): if `pr-review-toolkit:code-reviewer` is available, run it. Else emit `Specialist review skipped (pr-review-toolkit not installed)` and continue — **do not block**.
+**CI remains the gate of record.** Check `pr-review-toolkit` is installed (GATES.md). Absent → cross-check first (a skip verdict earns *more* scrutiny): run `pr-review-toolkit:code-reviewer` if present, else built-in `/code-review high` (same triage). Neither → emit `Specialist review skipped (no reviewer)` and continue — **do not block**.
 
 **Door + blast radius** set the review tier (GATES.md). Select specialists from the diff and tier (`code-reviewer` always) + the **Standards** and **Spec** axes (TWO-AXIS.md), in one message. A missing or wrong requirement (task, intent, ISA) is `MUST-FIX`; a smell never blocks alone; buckets: `MUST-FIX` / `NICE-TO-HAVE` / `NO-ACTION`.
 
@@ -115,7 +115,7 @@ Size-matched template from TEMPLATES.md; see Output rules.
 1. Push the branch if needed.
 2. **If `forge.reviewBot` is set:** the body MUST end with its line before the attribution. Create via `gh pr create --body-file`, then verify: `gh pr view <N> --json body --jq .body | grep -qF -- "$(git config forge.reviewBot)" || echo MISSING`. Missing → `gh pr edit --body-file`.
 3. **If unset:** create via `gh pr create --body-file` with no bot mention.
-4. Present the PR URL + the `/create-pr review <N>` hint.
+4. Present the PR URL + the `/create-pr review <N>` and `/steward` hints (REVIEW.md).
 
 ## Step 6: Review Loop (`/create-pr review [PR#]`)
 
@@ -124,7 +124,7 @@ Size-matched template from TEMPLATES.md; see Output rules.
 3. **Each MUST-FIX:** `gh pr checkout <N>` → fix → Step 3 checks → **re-run Step 3.7 on the fix diff** (skip only for a pure revert/typo) → commit `fix(review): address review feedback on <topic> (PR #<N>)` → push. **Same PR — never close-and-recreate.** Comment via `gh pr comment <N> --body-file <file>` (`Addressed in <sha>:` per finding, then the bot line); **never `--body "…"`**. Security finding → `security-boss` re-review first (REVIEW.md).
 4. **NICE-TO-HAVE:** apply if cheap, else defer and note it in a PR comment.
 5. **Status report:** always emit, one line per PR, no prose; verdict `safe-to-merge` / `re-review-pending` / `blocked` (format: REVIEW.md).
-6. **Wait condition:** bot silent → suggest a `/loop` or wakeup (REVIEW.md). No bot → no waiting.
+6. **Wait condition:** nothing to triage → suggest `/steward` (REVIEW.md).
 
 ## Step 7: Multi-PR Merge Order (`/create-pr merge-order`)
 

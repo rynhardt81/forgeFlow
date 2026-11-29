@@ -61,10 +61,10 @@ Each skill's own one-line purpose is already in the session's skill listing, so 
 | Bug with a reproduction, found in development | `/fix-bug` |
 | Something broken for users in production | `/triage-incident` |
 | CI red | `/diagnose-ci`; before pushing, `/preflight-ci` |
-| Ship | `/create-pr`, then `/release` |
+| Ship | `/create-pr`, then the user types `/steward` to watch the PR, then `/release` |
 | Learned something the team needs next session | `/remember` |
 | Memory files have grown expensive — SessionStart injects a wall of text | `/reconcile-memory` |
-| Not sure the framework is healthy | `forge doctor` |
+| Not sure the framework is healthy | `forge doctor`; the user types `/doctor prompt-audit` (prompts written for older models) and `/skill-doctor` (per-skill context cost and use) |
 
 Work discovered *while* running any of these follows `skills/_shared/task-triage.md`. A follow-up larger than a bounded fix goes back in through `/intent`, not straight into the queue.
 
@@ -121,7 +121,7 @@ States: `pending → ready → in_progress → pr_pending → completed`. Never 
 - The forge CLI is the only sanctioned mutation path for task state.
 - **Every subagent dispatch routes by effort tier** — `skills/_shared/model-routing.md` is binding on all of them, not just `/run-epic --parallel`. Name the tier, model **and effort** at dispatch (E1 → `haiku` @ `low` via agent `worker-e1`, E2 → `sonnet` @ `medium` via agent `worker-e2`, E3 → inherit @ `medium`–`high`, E4 → main loop only); never route up by default. Effort has no per-dispatch argument — it comes from the agent definition's `effort:` frontmatter, which is why the E1/E2 workers exist. Hard floors (schema, auth, money paths, security review) never scale down.
 - Framework-wired hooks are informational and never blocking, and no hook ever spawns an LLM subprocess. Blocking layers exist only as explicit opt-ins: `/damage-control` hooks and `consistency-banner --strict`.
-- For UI/web verification use a real browser probe — never theorize from code.
+- For UI/web verification use a real browser probe — never theorize from code. `/run` (built into Claude Code) launches and drives the app to show a change working.
 - **Delegated output and green focus-tests are inputs to verification, not proof** — `rules/agent-verification.md`.
 - Rules in `.claude/rules/` are binding. Those without `paths:` frontmatter load at session start; those with `paths:` are advisory and load when Claude Reads, Writes or Edits a matching file, or views one with a single-file Bash read (`cat`, `head`). When the work is in one of those domains and you reached the files any other way (`rg`, a multi-file command, a subagent), read the rule directly. The domain ones govern specific work: schema → `migrations.md`, shipping → `release-engineering.md`, personal data → `privacy.md`, **adding or updating any dependency → `dependencies.md`**.
 - **Project-specific rule content goes in sidecar files** `rules/<name>.local.md` — refresh overwrites framework rules, never sidecars. Applies to: patterns, coding-style, dependencies, git-workflow, security, testing, error-handling, observability, migrations, release-engineering, privacy, agent-verification.

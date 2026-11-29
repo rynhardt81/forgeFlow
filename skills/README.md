@@ -8,6 +8,7 @@ One directory per skill. Each skill's `SKILL.md` is its entry point: frontmatter
 |-------|---------|
 | `/reflect` | Session continuity — resume, status, handoff, unlock |
 | `/create-pr` | PR creation with pre-flight review gate + review-feedback loop |
+| `/steward` | Not a Forge command — repo instructions Claude Code's built-in `/steward` / `/ship` PR watch reads (triage buckets, checks, what to hand back) |
 | `/run-epic` | Autonomously drain one epic with guardrails (caps, 3-failure halt) |
 | `/fix-bug` | Reproduce → root-cause → fix → verify |
 | `/new-feature` | Scoped feature workflow, ISA at E3+, ships via `/create-pr` |

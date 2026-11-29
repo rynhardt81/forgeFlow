@@ -72,6 +72,8 @@ Structural splits produce a bug class where a module-local helper lands in one n
 
 After structural changes, refresh `docs/code-map.md` via `/audit-code-map`.
 
+**Cleanup pass:** run Claude Code's built-in `/simplify` on the diff (reuse, simplicity, efficiency) once behavior is verified, then re-run the suite — `/simplify` edits files, so its changes are verified like any other.
+
 ## 5. Ship
 
 Commit as `refactor: <description>` (reference the scope doc for Medium/High). Present the commit message for approval, then invoke `Skill("create-pr")` — never raw `gh pr create`; the pre-flight review (Step 3.7) is what catches behavior drift across moved/renamed symbols. Deeper code-smell or pattern review afterwards: Task tool with `subagent_type: "quality-engineer"`.

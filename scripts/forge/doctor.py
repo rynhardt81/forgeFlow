@@ -576,7 +576,8 @@ def check_startup_context(ctx: DoctorContext) -> CheckResult:
         hint=(
             "keep CLAUDE.md/AGENTS.md to what every session needs and point to the "
             "rest (an @import still loads at launch — a plain path does not); scope "
-            "advisory sidecars with paths:; run /reconcile-memory for memory"
+            "advisory sidecars with paths:; run /reconcile-memory for memory; "
+            "/skill-doctor in Claude Code shows which skills cost context and go unused"
         ),
     )
 

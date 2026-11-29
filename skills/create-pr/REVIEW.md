@@ -6,13 +6,14 @@ Detail for `/create-pr review` (Step 6) and `/create-pr merge-order` (Step 7). T
 
 - **Fetch per PR:** `gh pr view <N> --json number,title,headRefName,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,reviews,comments` + `gh api repos/{owner}/{repo}/pulls/<N>/comments` (inline comments).
 - **Feedback source:** with `forge.reviewBot` set, look for that bot's actor (verify the actual bot login on first run — e.g. `chatgpt-codex-connector[bot]`; it may differ from the mention handle). Without a bot, triage human review comments + failing CI checks from `statusCheckRollup` — same buckets, same loop.
-- **Wait condition:** bot configured but silent after ~2 min → suggest `/loop 5m /create-pr review <N>` (where the host Claude Code ships /loop) or a one-shot scheduled wakeup. No bot → CI status + human review state is the answer now; no waiting.
+- **`/steward` hint (Step 5):** *type `/steward` to have Claude Code watch this PR — CI, conflicts, review comments — for up to 7 days.* Claude cannot start it; only a typed line does. The watch follows `skills/steward/SKILL.md`.
+- **Wait condition:** bot configured but silent, or CI still running → suggest the user types `/steward` (Claude Code's built-in PR watch, following `skills/steward/SKILL.md`; only a typed line starts it). Where `/steward` is unavailable, fall back to `/loop 5m /create-pr review <N>`. No bot and CI settled → the answer is now; no waiting.
 
 **Status report line** (Step 6.5 — always emit, one line per PR, no prose):
 
 `PR #<N> <title> — review:<status> ci:<status> | MUST:<n> NICE:<n> NO:<n> | <verdict>`
 
-Verdicts: `safe-to-merge` / `re-review-pending` / `blocked`. Bot silent after ~2 min → that is when to suggest the `/loop` or scheduled wakeup.
+Verdicts: `safe-to-merge` / `re-review-pending` / `blocked`. Bot silent or CI still running → that is when to suggest `/steward`.
 
 ## Why re-run 3.7 on the fix diff
 

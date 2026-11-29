@@ -128,6 +128,18 @@
       ]
     },
     {
+      "name": "steward",
+      "command": "/steward",
+      "path": "skills/steward/SKILL.md",
+      "category": "workflow",
+      "agents": [],
+      "flags": [],
+      "prerequisites": [
+        "create-pr"
+      ],
+      "creates": []
+    },
+    {
       "name": "damage-control",
       "command": "/damage-control",
       "path": "skills/damage-control/SKILL.md",
@@ -692,6 +704,7 @@
       "description": "Development workflow and process",
       "skills": [
         "create-pr",
+        "steward",
         "diagnose-ci",
         "preflight-ci",
         "release",
