@@ -54,8 +54,9 @@ CUT_PATHS_REL = Path("scripts") / "install" / "cut-paths.txt"
 # the hook is standalone and cannot import from here, so the constant is
 # duplicated and the test owns the drift.
 INJECTED_CAP_CHARS = 9500
-# Below the budget but still costly enough that every session pays for it.
-INJECTED_WARN_CHARS = 6000
+# Close enough to the budget that the rest of the hook output (session log,
+# code-map summary, ~1-2 KB) can tip it into a cut.
+INJECTED_WARN_CHARS = 8000
 # Claude Code loads every .claude/rules/*.md at launch (docs: 'Rules without
 # `paths` frontmatter are loaded at launch with the same priority as
 # .claude/CLAUDE.md'). The directory is therefore a per-session budget, not a
@@ -393,8 +394,8 @@ def check_memory(ctx: DoctorContext) -> CheckResult:
         )
     elif chars > INJECTED_WARN_CHARS:
         findings.append(
-            f"index.md + key-facts.md are {chars} chars — under the budget but "
-            "loaded whole at every SessionStart"
+            f"index.md + key-facts.md are {chars} chars — under the budget, but "
+            "close enough that the rest of the hook output can push key-facts.md into a cut"
         )
 
     if not sizes:

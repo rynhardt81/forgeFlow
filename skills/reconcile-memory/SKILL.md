@@ -69,7 +69,7 @@ awk '/^## /{h=$0} {n[h]+=length($0)+1} END{for(k in n) printf "%8d  %s\n", n[k],
 wc -c "$(ls -d ~/.claude/projects/*"$(basename "$PWD")" | head -1)"/memory/*.md 2>/dev/null | tail -20
 ```
 
-The SessionStart hook caps `index.md` and `key-facts.md` at 20 000 characters each. **Over the cap means content is already being silently dropped mid-file** — those projects are urgent, because the tail is not reaching sessions at all and nobody has been told. Under the cap is not automatically fine; a 15 KB file of narrative still costs every session.
+The SessionStart hook's whole output has a 9 500-char budget (Claude Code caps hook output at 10 000); over it, `key-facts.md` is cut first. **A cut means the tail is not reaching sessions** — urgent. Measure with the hook itself (step 6). Under budget is not automatically fine; narrative still costs every session.
 
 ### 2. Decide whether to act at all
 
