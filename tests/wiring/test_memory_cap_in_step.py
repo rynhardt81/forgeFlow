@@ -23,30 +23,36 @@ DOCTOR = REPO_ROOT / "scripts" / "forge" / "doctor.py"
 
 
 def test_hook_and_doctor_agree_on_the_injection_cap():
-    hook_caps = {int(m) for m in re.findall(r"max_chars = (\d+)", HOOK.read_text())}
-    assert hook_caps, f"no `max_chars = N` found in {HOOK} — did the hook change shape?"
-    assert len(hook_caps) == 1, (
-        "the hook caps its injected files at different sizes, so doctor cannot "
-        f"track a single number: {sorted(hook_caps)}"
-    )
-
+    m_hook = re.search(r"^OUTPUT_CAP = (\d+)", HOOK.read_text(), re.M)
+    assert m_hook, f"no `OUTPUT_CAP = N` found in {HOOK} — did the hook change shape?"
     m = re.search(r"INJECTED_CAP_CHARS = (\d+)", DOCTOR.read_text())
     assert m, f"INJECTED_CAP_CHARS not found in {DOCTOR}"
-
-    assert int(m.group(1)) == hook_caps.pop(), (
-        "forge doctor's INJECTED_CAP_CHARS no longer matches the hook's cap — "
-        "doctor would call a file healthy while the hook silently truncates it"
+    assert int(m.group(1)) == int(m_hook.group(1)), (
+        "forge doctor's INJECTED_CAP_CHARS no longer matches the hook's OUTPUT_CAP — "
+        "doctor would call memory healthy while the hook trims it"
     )
 
 
-def test_both_injected_files_are_capped():
-    """key-facts.md was once read whole on the strength of a comment calling it
-    small; one consumer's reached 63 KB. Both injected files carry a cap now."""
-    text = HOOK.read_text()
-    assert text.count("max_chars = ") == 2, (
-        "expected a cap on both index.md and key-facts.md — one of them is "
-        "being injected unbounded again"
-    )
+def test_hook_budget_is_under_claude_codes_10k_cap():
+    """Claude Code saves hook stdout over 10,000 chars to a file and shows only a
+    2,000-char preview, unread. One consumer's output was 22 952 chars."""
+    cap = int(re.search(r"^OUTPUT_CAP = (\d+)", HOOK.read_text(), re.M).group(1))
+    assert cap < 10_000
+
+
+def test_hook_output_fits_cap_and_names_the_cut_file(tmp_path):
+    import json, os, subprocess
+    mem = tmp_path / "docs" / "project-memory"
+    mem.mkdir(parents=True)
+    (mem / "index.md").write_text("# Index\n" + "- entry line\n" * 300)
+    (mem / "key-facts.md").write_text("# Key facts\n" + "- a real fact line here\n" * 1000)
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(tmp_path)}
+    env.pop("CLAUDE_ENV_FILE", None)
+    out = subprocess.run(["python3", str(HOOK)], input=json.dumps({}), cwd=tmp_path,
+                         env=env, capture_output=True, text=True, check=True).stdout
+    assert len(out) < 10_000, len(out)
+    assert "Read docs/project-memory/key-facts.md in full" in out
+    assert "=== PROJECT MEMORY ===" in out and "CTX:" in out
 
 
 def test_doctor_compares_characters_not_bytes():

@@ -47,13 +47,15 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 # designed installer change (ship the manifest, single-file copy) lands.
 CUT_PATHS_REL = Path("scripts") / "install" / "cut-paths.txt"
 
-# SessionStart injects index.md and key-facts.md and truncates each at this
-# many characters. Kept in step with hooks/session/session-context.py by
-# tests/wiring/test_memory_cap_in_step.py — the hook is standalone and cannot
-# import from here, so the constant is duplicated and the test owns the drift.
-INJECTED_CAP_CHARS = 20000
-# Below the cap but still costly enough that every session pays for it.
-INJECTED_WARN_CHARS = 12000
+# The SessionStart hook's whole output budget (its OUTPUT_CAP). Claude Code caps
+# hook stdout at 10,000 characters and shows only a 2,000-char preview past it,
+# so the hook trims index.md + key-facts.md to fit this. Kept in step with
+# hooks/session/session-context.py by tests/wiring/test_memory_cap_in_step.py —
+# the hook is standalone and cannot import from here, so the constant is
+# duplicated and the test owns the drift.
+INJECTED_CAP_CHARS = 9500
+# Below the budget but still costly enough that every session pays for it.
+INJECTED_WARN_CHARS = 6000
 # Claude Code loads every .claude/rules/*.md at launch (docs: 'Rules without
 # `paths` frontmatter are loaded at launch with the same priority as
 # .claude/CLAUDE.md'). The directory is therefore a per-session budget, not a
@@ -365,32 +367,35 @@ def check_memory(ctx: DoctorContext) -> CheckResult:
 
     findings: list[str] = []
     sizes: list[str] = []
+    chars = 0
     for name in ("index.md", "key-facts.md"):
         f = memory_dir / name
         if not f.is_file():
             continue
         size = f.stat().st_size
-        # The hook truncates on len(text) — CHARACTERS. Comparing st_size would
+        # The hook trims on len(text) — CHARACTERS. Comparing st_size would
         # compare bytes against a character threshold, and bytes >= chars always,
         # so any non-ASCII file reads as larger than the hook sees it. A 19 823-char
-        # CJK file is 59 427 bytes: injected whole, reported as truncated. Bytes are
-        # still what a human wants in the summary, so keep both.
+        # CJK file is 59 427 bytes. Bytes are still what a human wants in the
+        # summary, so keep both.
         try:
-            chars = len(f.read_text(encoding="utf-8", errors="replace"))
+            chars += len(f.read_text(encoding="utf-8", errors="replace"))
         except OSError:
-            chars = size
+            chars += size
         sizes.append(f"{name} {size // 1024} KB")
-        if chars > INJECTED_CAP_CHARS:
-            findings.append(
-                f"{name} is {chars} chars ({size // 1024} KB) — over the "
-                f"{INJECTED_CAP_CHARS}-char injection cap, so everything past the "
-                "cap is silently dropped from every session"
-            )
-        elif chars > INJECTED_WARN_CHARS:
-            findings.append(
-                f"{name} is {chars} chars ({size // 1024} KB) — under the cap but "
-                "loaded whole at every SessionStart"
-            )
+    # Both files share one hook output, so the budget applies to their sum.
+    if chars > INJECTED_CAP_CHARS:
+        findings.append(
+            f"index.md + key-facts.md are {chars} chars — over the hook's "
+            f"{INJECTED_CAP_CHARS}-char SessionStart budget (Claude Code caps hook "
+            "output at 10,000), so key-facts.md is cut and sessions see only its "
+            "head plus a note to read the rest"
+        )
+    elif chars > INJECTED_WARN_CHARS:
+        findings.append(
+            f"index.md + key-facts.md are {chars} chars — under the budget but "
+            "loaded whole at every SessionStart"
+        )
 
     if not sizes:
         return CheckResult(

@@ -25,6 +25,35 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+# Claude Code caps each hook's stdout at 10,000 characters. Over the cap it saves
+# the output to a file and shows Claude only the path and a 2,000-char preview,
+# without asking Claude to read it (docs: hooks, "JSON output"). So everything
+# this hook prints has to fit under one budget, with headroom for the cap.
+# scripts/forge/doctor.py mirrors this number (tests/wiring/test_memory_cap_in_step.py).
+OUTPUT_CAP = 9500
+
+
+def fit_to_cap(context, slots, cap=OUTPUT_CAP):
+    """Join context lines, trimming memory files (last-injected first) to fit cap.
+
+    slots: (index into context, repo-relative path) for each injected memory
+    file. A trimmed file ends with a note naming the file, because a session
+    that never sees the tail must know to read it before relying on memory.
+    """
+    for i, rel in reversed(slots):
+        over = len('\n'.join(context)) - cap
+        if over <= 0:
+            break
+        text = context[i]
+        note = (f'\n[...{rel} cut to fit the 10,000-char SessionStart cap — '
+                f'Read {rel} in full before relying on project memory. '
+                'Run /reconcile-memory to shrink it.]')
+        context[i] = text[:max(0, len(text) - over - len(note))] + note
+    out = '\n'.join(context)
+    if len(out) > cap:
+        tail = '\n[...SessionStart output cut at the 10,000-char cap]'
+        out = out[:cap - len(tail)] + tail
+    return out
 
 
 def _has_real_content(text: str) -> bool:
@@ -265,6 +294,7 @@ def main():
     env_file = os.environ.get('CLAUDE_ENV_FILE')
 
     context = ['=== FORGE ===']
+    memory_slots = []  # (context index, path) — see fit_to_cap
 
     # Session status — auto-create if active/ is empty, then re-scan.
     # This is what makes "Session Protocol First" actually enforced: the
@@ -338,12 +368,9 @@ def main():
                                 for line in index_content.splitlines()))
             )
             if index_content.strip() and not skeleton:
-                # Truncate to stay within reasonable token budget
-                max_chars = 20000
-                if len(index_content) > max_chars:
-                    index_content = index_content[:max_chars] + '\n[...truncated]'
                 context.append('')
                 context.append('=== PROJECT MEMORY ===')
+                memory_slots.append((len(context), 'docs/project-memory/index.md'))
                 context.append(index_content)
                 context.append('===')
                 write_env_var(env_file, 'FORGE_MEMORY_LOADED', 'true')
@@ -393,27 +420,15 @@ def main():
         except (OSError, IOError):
             pass
 
-    # Also load key-facts.md (capped — it is not guaranteed to stay small)
+    # Also load key-facts.md (fit_to_cap trims it first — it is not guaranteed to stay small)
     key_facts = project_root / 'docs' / 'project-memory' / 'key-facts.md'
     if key_facts.exists():
         try:
             facts_content = key_facts.read_text(encoding='utf-8')
             if _has_real_content(facts_content):
-                max_chars = 20000
-                if len(facts_content) > max_chars:
-                    facts_content = (
-                        facts_content[:max_chars]
-                        + '\n[...truncated — key-facts.md is '
-                        + f'{len(facts_content) // 1024} KB and every session '
-                        + 'pays for it, and everything past this point has '
-                        + 'stopped reaching sessions entirely. Run '
-                        + '/reconcile-memory. Bulk reference material (repo '
-                        + 'state, technical baseline) moves verbatim to '
-                        + 'docs/project-memory/reference/, which nothing '
-                        + 'injects or indexes.]'
-                    )
                 context.append('')
                 context.append('=== KEY FACTS ===')
+                memory_slots.append((len(context), 'docs/project-memory/key-facts.md'))
                 context.append(facts_content)
                 context.append('===')
         except (OSError, IOError):
@@ -505,7 +520,7 @@ def main():
     context.append('CTX:s+r+t+sk+ag+mem+map+psk')
     context.append('===')
 
-    print('\n'.join(context))
+    print(fit_to_cap(context, memory_slots))
     sys.exit(0)
 
 
