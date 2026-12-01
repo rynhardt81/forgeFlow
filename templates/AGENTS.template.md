@@ -19,8 +19,8 @@ anything written here steers both passes.
      not know this argues from the wrong source and files confident wrong
      findings. -->
 
-- 
-- 
+-
+-
 
 ## What counts as MUST-FIX here
 
@@ -28,8 +28,8 @@ anything written here steers both passes.
      drop a record without an error" is. The reviewer's default severity model
      is generic — this is where you make it yours. -->
 
-- 
-- 
+-
+-
 
 ## What to skip
 
@@ -37,8 +37,8 @@ anything written here steers both passes.
      mid-rewrite, a convention that looks wrong but is deliberate. Say WHY, or
      the next reviewer re-reports it. -->
 
-- 
-- 
+-
+-
 
 ## Conventions that differ from the obvious default
 
