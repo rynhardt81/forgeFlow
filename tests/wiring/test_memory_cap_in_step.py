@@ -82,3 +82,22 @@ def test_no_byte_count_is_compared_against_a_chars_threshold():
     assert not offenders, (
         "unit mismatch between a measured value and its threshold: " + "; ".join(offenders)
     )
+
+
+def test_index_is_trimmed_before_key_facts(tmp_path):
+    """Index lines are pointers to files a session can open; key facts are the
+    facts. One consumer's 6.7 KB index left 1.9 KB of key-facts reaching sessions."""
+    import json, os, subprocess
+    mem = tmp_path / "docs" / "project-memory"
+    mem.mkdir(parents=True)
+    (mem / "index.md").write_text("# Index\n" + "- 2026-01-01 [bug] an index pointer line\n" * 400)
+    facts = "# Key facts\n" + "- a real fact line here\n" * 100 + "- LAST FACT SENTINEL\n"
+    (mem / "key-facts.md").write_text(facts)
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(tmp_path)}
+    env.pop("CLAUDE_ENV_FILE", None)
+    out = subprocess.run(["python3", str(HOOK)], input=json.dumps({}), cwd=tmp_path,
+                         env=env, capture_output=True, text=True, check=True).stdout
+    assert len(out) < 10_000, len(out)
+    assert "LAST FACT SENTINEL" in out, "key-facts.md was cut while the index had room to give"
+    assert "Read docs/project-memory/index.md in full" in out
+    assert "key-facts.md cut" not in out

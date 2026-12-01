@@ -45,4 +45,4 @@ anything written here steers both passes.
 <!-- Things the code alone would teach wrongly. If a reviewer would flag your
      deliberate pattern as a mistake, name it here. -->
 
-- 
+-

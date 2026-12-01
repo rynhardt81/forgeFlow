@@ -389,7 +389,7 @@ def check_memory(ctx: DoctorContext) -> CheckResult:
         findings.append(
             f"index.md + key-facts.md are {chars} chars — over the hook's "
             f"{INJECTED_CAP_CHARS}-char SessionStart budget (Claude Code caps hook "
-            "output at 10,000), so key-facts.md is cut and sessions see only its "
+            "output at 10,000), so the index is cut first, then key-facts.md, and sessions see only the "
             "head plus a note to read the rest"
         )
     elif chars > INJECTED_WARN_CHARS:

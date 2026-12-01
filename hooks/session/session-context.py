@@ -34,13 +34,15 @@ OUTPUT_CAP = 9500
 
 
 def fit_to_cap(context, slots, cap=OUTPUT_CAP):
-    """Join context lines, trimming memory files (last-injected first) to fit cap.
+    """Join context lines, trimming memory files in slot order to fit cap.
 
     slots: (index into context, repo-relative path) for each injected memory
-    file. A trimmed file ends with a note naming the file, because a session
-    that never sees the tail must know to read it before relying on memory.
+    file, index.md before key-facts.md. The index goes first because its lines
+    are only pointers to files a session can open; key-facts.md holds the facts
+    themselves. A trimmed file ends with a note naming the file, because a
+    session that never sees the tail must know to read it.
     """
-    for i, rel in reversed(slots):
+    for i, rel in slots:
         over = len('\n'.join(context)) - cap
         if over <= 0:
             break
@@ -420,7 +422,7 @@ def main():
         except (OSError, IOError):
             pass
 
-    # Also load key-facts.md (fit_to_cap trims it first — it is not guaranteed to stay small)
+    # Also load key-facts.md (fit_to_cap trims it only after index.md — it is not guaranteed to stay small)
     key_facts = project_root / 'docs' / 'project-memory' / 'key-facts.md'
     if key_facts.exists():
         try:
