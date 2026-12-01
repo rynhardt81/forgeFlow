@@ -20,12 +20,20 @@ shapes match). Both date shapes are supported because consumers carry both;
 the heading shape is drift from the template, not a second blessed convention,
 but it is drift the index has to survive rather than silently mis-order.
 
+Every entry must carry a date. An undated one sorted last, so it was the first
+line the SessionStart budget cut — and undated entries were usually the newest,
+written by hand outside /remember. reindex therefore backfills a
+`- **Date:** YYYY-MM-DD` line under each undated heading first: the date the
+heading first appeared in git history, else today (never committed yet).
+
 Output lines follow the v4 template's comment: `- YYYY-MM-DD [type] title`,
 newest first.
 """
 from __future__ import annotations
 
 import re
+import subprocess
+from datetime import date as _date
 from pathlib import Path
 
 ENTRY_FILES = (("bugs.md", "bug"), ("decisions.md", "decision"), ("patterns.md", "pattern"))
@@ -120,6 +128,51 @@ def parse_entries(text: str, kind: str) -> list[tuple[str, str, str]]:
     return out
 
 
+def _first_seen(project_root: Path, path: Path, heading: str) -> str | None:
+    """Date (YYYY-MM-DD) of the commit that first added `heading` to `path`."""
+    try:
+        out = subprocess.run(
+            ["git", "log", "--reverse", "--format=%ad", "--date=short", "-S", heading,
+             "--", str(path.relative_to(project_root))],
+            cwd=project_root, capture_output=True, text=True, check=False, timeout=20,
+        ).stdout.split()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return out[0] if out else None
+
+
+def backfill_dates(project_root: Path, memory_dir: Path, today: str | None = None) -> int:
+    """Write a `- **Date:**` line under every undated entry heading; return how many."""
+    today = today or _date.today().isoformat()
+    added = 0
+    for name, kind in ENTRY_FILES:
+        path = memory_dir / name
+        if not path.exists():
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        clean = _strip_noise([ln.rstrip("\n") for ln in lines])
+        # parse_entries on the heading alone: an entry, and no date in the heading itself.
+        undated = [i for i, ln in enumerate(clean)
+                   if (e := parse_entries(ln, kind)) and e[0][0] == "----"
+                   and not any(_DATE_RE.search(n) for n in _until_next_heading(clean, i))]
+        for i in reversed(undated):
+            d = _first_seen(project_root, path, lines[i].rstrip("\n")) or today
+            lines.insert(i + 1, f"- **Date:** {d}\n")
+        if undated:
+            path.write_text("".join(lines), encoding="utf-8")
+            added += len(undated)
+    return added
+
+
+def _until_next_heading(lines: list[str], i: int) -> list[str]:
+    out = []
+    for nxt in lines[i + 1:]:
+        if nxt.startswith("## "):
+            break
+        out.append(nxt)
+    return out
+
+
 def build_index(memory_dir: Path) -> tuple[str, dict[str, int]]:
     entries: list[tuple[str, str, str]] = []
     counts: dict[str, int] = {}
@@ -128,16 +181,19 @@ def build_index(memory_dir: Path) -> tuple[str, dict[str, int]]:
         found = parse_entries(path.read_text(encoding="utf-8"), kind) if path.exists() else []
         counts[kind] = len(found)
         entries.extend(found)
-    dated = sorted((e for e in entries if e[0] != "----"), key=lambda e: e[0], reverse=True)
-    undated = [e for e in entries if e[0] == "----"]
-    body = "".join(f"- {d} [{k}] {t}\n" for d, k, t in dated + undated)
+    # After backfill_dates nothing is undated; '----' sorts last if a caller skipped it.
+    entries.sort(key=lambda e: e[0] if e[0] != "----" else "", reverse=True)
+    body = "".join(f"- {d} [{k}] {t}\n" for d, k, t in entries)
     return HEADER + body, counts
 
 
-def reindex(project_root: Path) -> dict[str, int]:
+def reindex(project_root: Path, today: str | None = None) -> dict[str, int]:
+    """Backfill missing entry dates, then rewrite index.md. counts['dated'] = lines added."""
     memory_dir = project_root / "docs" / "project-memory"
     if not memory_dir.is_dir():
         raise FileNotFoundError(f"{memory_dir} does not exist")
+    dated = backfill_dates(project_root, memory_dir, today)
     text, counts = build_index(memory_dir)
+    counts["dated"] = dated
     (memory_dir / "index.md").write_text(text, encoding="utf-8")
     return counts

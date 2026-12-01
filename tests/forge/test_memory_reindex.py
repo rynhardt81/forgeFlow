@@ -75,15 +75,16 @@ def _memory(tmp_path):
 
 def test_reindex_lists_every_entry_newest_first_and_skips_v2_toc(tmp_path):
     d = _memory(tmp_path)
-    counts = memory_index.reindex(tmp_path)
-    assert counts == {"bug": 1, "decision": 2, "pattern": 0}
+    counts = memory_index.reindex(tmp_path, today="2026-12-01")
+    assert counts == {"bug": 1, "decision": 2, "pattern": 0, "dated": 1}
     text = (d / "index.md").read_text()
     pointers = [line for line in text.splitlines() if line.startswith("- ")]
     assert pointers == [
+        "- 2026-12-01 [decision] Undated decision",
         "- 2026-08-30 [decision] Chose SQLite over Postgres for the cache",
         "- 2026-02-07 [bug] BUG-001: Registry drift",
-        "- ---- [decision] Undated decision",
     ]
+    assert "## Undated decision\n- **Date:** 2026-12-01\n" in (d / "decisions.md").read_text()
     assert "Table of Contents" not in text
     assert "_No entries yet._" not in text  # hook no longer treats it as a skeleton
 
@@ -198,3 +199,18 @@ def test_date_in_heading_is_parsed_and_scaffolding_is_skipped(tmp_path):
 def test_fenced_code_block_headings_are_not_entries(tmp_path):
     _write(tmp_path, **{"decisions.md": FENCED})
     assert memory_index.reindex(tmp_path)["decision"] == 1
+
+
+def test_undated_entry_gets_its_first_git_appearance_date(tmp_path):
+    """Undated entries sorted last, so the SessionStart budget cut them first —
+    and they were usually the newest. Every entry must carry a date."""
+    d = _memory(tmp_path)
+    env = {**os.environ, "GIT_AUTHOR_DATE": "2026-06-15T12:00:00", "GIT_COMMITTER_DATE": "2026-06-15T12:00:00",
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    for cmd in (["git", "init", "-q"], ["git", "add", "-A"], ["git", "commit", "-qm", "x"]):
+        subprocess.run(cmd, cwd=tmp_path, env=env, check=True)
+    counts = memory_index.reindex(tmp_path, today="2026-12-01")
+    assert counts["dated"] == 1
+    assert "- 2026-06-15 [decision] Undated decision" in (d / "index.md").read_text()
+    assert "----" not in "".join(l for l in (d / "index.md").read_text().splitlines() if l.startswith("- "))
+    assert memory_index.reindex(tmp_path)["dated"] == 0  # idempotent: dates are in the file now

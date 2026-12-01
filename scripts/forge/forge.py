@@ -956,9 +956,13 @@ def cmd_memory_reindex(args, project_root: Path) -> int:
     import memory_index
 
     counts = memory_index.reindex(project_root)
+    dated = counts.pop("dated")
     total = sum(counts.values())
     detail = ", ".join(f"{k}s={v}" for k, v in counts.items())
     print(f"index.md rebuilt: {total} entries ({detail})")
+    if dated:
+        print(f"added a **Date:** line to {dated} undated entr{'y' if dated == 1 else 'ies'} "
+              "(first git appearance, else today) — every entry must carry a date")
     return 0
 
 
