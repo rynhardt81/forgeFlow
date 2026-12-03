@@ -4,6 +4,26 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+## [v4.10.0] — 2026-12-03
+
+> Minor. SessionStart output now fits under Claude Code's 10,000-char hook cap, so a large memory store is no longer lost at session start; every memory entry carries a date. Skills lean on Claude Code's built-in `/steward`, `/ship`, `/code-review`, `/simplify` and `/run`. **Behaviour change to know about:** `/security-review` is renamed `/security-audit` (the old name shadowed Claude Code's built-in command); refresh removes the old directory from consumers.
+
+### Added
+
+- **`skills/steward/SKILL.md`** — repo instructions read by Claude Code's built-in `/steward` and `/ship` PR watch: triage buckets, checks before a fix push, hard floors handed back. `/create-pr` Steps 5–6 point at `/steward` instead of `/loop`, and Step 3.7 falls back to the built-in `/code-review high` when pr-review-toolkit is absent. `/refactor` runs a `/simplify` cleanup pass after behaviour is verified. `CLAUDE.md` names `/run` for UI verification and `/doctor prompt-audit` + `/skill-doctor` in the routing table
+
+### Changed
+
+- **`/security-review` renamed `/security-audit`** — the framework skill shadowed Claude Code's built-in `/security-review`; `cut-paths.txt` retires the old directory on the next refresh
+- **`CLAUDE.md`: path-scoped rules also load on Write, Edit and single-file Bash reads** (`cat`, `head`), not only Read
+
+### Fixed
+
+- **SessionStart output fits under Claude Code's 10,000-char hook cap.** Output over the cap is saved to a file and Claude sees only a 2,000-char preview, so a consumer with an 18 KB `key-facts.md` lost most of its memory every session. One 9,500-char budget now bounds the whole output; the memory index is trimmed before `key-facts.md` (index lines are pointers, key facts are the facts), each with a note to read the file in full. `forge doctor` checks the combined size against the same budget
+- **`/reconcile-memory` described the old 20,000-char per-file cap**; it now describes the 9,500-char budget, and `forge doctor` warns at 8,000 combined (was 6,000) so a correctly reconciled store is no longer flagged
+- **Undated memory entries were cut first at SessionStart** — they sorted last in `index.md` and were usually the newest. `forge memory reindex` now writes a `- **Date:**` line under each undated entry (the date the heading first appeared in git, else today); reindex runs on every refresh, so consumers are backfilled there
+- **`AGENTS.template.md` trailing spaces** that consumers' whitespace hooks kept rewriting are stripped
+
 ## [v4.9.0] — 2026-10-23
 
 > Minor. The main agent now orchestrates by default: subagents implement and review each task in `/run-epic` and `/new-feature`, behind one yes/no question. Seven skills arrive from mattpocock/skills (`/grilling`, `/domain-modeling`, `/codebase-design`, `/improve-codebase-architecture`, `/prototype`, `/wizard`, `/compass`) and the existing ones are rebuilt on their disciplines; `/create-pr` scales review depth by door and blast radius; `/reflect` can retro a past session; forge-band loads per project by default. Task-registry internals are deepened with no CLI change. **Behaviour changes to know about:** the orchestration question defaults to yes, and refresh enables forge-band in every project unless it sets `forge-band@forge-flow: false`.
