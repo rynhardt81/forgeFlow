@@ -87,7 +87,8 @@ cp skills/damage-control/patterns.yaml .claude/hooks/damage-control/
         "hooks": [{
           "type": "command",
           "command": "uv run \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/damage-control/bash-tool-damage-control.py",
-          "timeout": 5
+          "timeout": 5,
+          "onFailure": "block"
         }]
       },
       {
@@ -95,7 +96,8 @@ cp skills/damage-control/patterns.yaml .claude/hooks/damage-control/
         "hooks": [{
           "type": "command",
           "command": "uv run \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/damage-control/edit-tool-damage-control.py",
-          "timeout": 5
+          "timeout": 5,
+          "onFailure": "block"
         }]
       },
       {
@@ -103,7 +105,8 @@ cp skills/damage-control/patterns.yaml .claude/hooks/damage-control/
         "hooks": [{
           "type": "command",
           "command": "uv run \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/damage-control/write-tool-damage-control.py",
-          "timeout": 5
+          "timeout": 5,
+          "onFailure": "block"
         }]
       }
     ]
