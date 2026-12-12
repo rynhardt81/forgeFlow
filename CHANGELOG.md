@@ -4,6 +4,22 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+> Lean review, from a head-to-head trial (Dec 2026): Forge Flow passed every hidden scenario but took about twice the time and three times the tokens of a two-reviewer setup, and its nine-reviewer tiers did not change the result. Review drops to two axes; the time moves to checks that caught what review missed. **Behaviour changes to know about:** `/create-pr` no longer fans out `pr-review-toolkit` specialists; `/new-project` discovery is now a grilling interview; `/run-epic` ends an epic with a simplify pass and an adversarial check.
+
+### Added
+
+- **`/run-epic` epic close** (`skills/run-epic/CLOSE.md`, Step 3.5, `--close`) — when the epic drains: `/simplify` across everything it touched, then one agent with only the brief, the standards and a clean clone tries to break every rule through the public API. BROKEN rules become tasks in the epic; ambiguous ones go to the human
+- **`skills/_shared/implementer-rules.md`**, read by every implementing path: search `src/` before adding a helper; watch each test fail first; break the code once per money, security or data-integrity rule and confirm a test fails; prefer table-driven or exhaustive tests; keep integrity in the database
+- **`templates/duplication-check.yml`** — CI gate failing any PR that adds a copy-pasted block (jscpd 5.4.3, `--baseline-from-ref` + `--fail-on-new-clones`: zero new clones, existing ones tolerated). `/new-project` installs it
+- **`/new-project` stateful-policy checklist** (`DOCS.md`) — undo/reopen, change after first use, delete/deactivate/reactivate, allowed where, who
+
+### Changed
+
+- **`/create-pr` review: two axes replace the three tiers.** Spec + Standards always; the Standards reviewer searches the whole source tree for duplicated helpers (`MUST-FIX`). A security reviewer joins only for one-way changes or diffs touching auth, permissions, money movement or personal data. One pass; a second only when MUST-FIX fixes changed code. One-way changes keep the hard floor of a second full pass over the whole diff. With no spec, the Spec axis still runs against the commit messages and hunts bugs
+- **The orchestrated task review is the same two-axis review**, and Step 3.7 reuses it when the ledger records it clean at the current `HEAD`, so a single-task PR is reviewed once, not twice
+- **`/new-project` Phase 2 runs `/grilling`** (every question with a recommended answer) instead of a 4–8 question discovery
+- **The 400-line service limit is a warning**, and splitting a file by copying shared logic is forbidden
+
 ## [v4.10.0] — 2026-12-03
 
 > Minor. SessionStart output now fits under Claude Code's 10,000-char hook cap, so a large memory store is no longer lost at session start; every memory entry carries a date. Skills lean on Claude Code's built-in `/steward`, `/ship`, `/code-review`, `/simplify` and `/run`. **Behaviour change to know about:** `/security-review` is renamed `/security-audit` (the old name shadowed Claude Code's built-in command); refresh removes the old directory from consumers.

@@ -41,3 +41,8 @@ def test_every_implementing_path_points_at_the_rules():
 def test_implementer_reports_the_mutation_proof():
     orch = _read("_shared/orchestrated-development.md")
     assert "rule → mutation → failing test" in orch
+
+
+def test_database_integrity_habits_are_kept():
+    for habit in ("foreign keys on", "`CHECK` constraints", "triggers for immutability"):
+        assert habit in RULES, habit
