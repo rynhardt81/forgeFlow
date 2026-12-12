@@ -22,7 +22,7 @@
 | Emoji phase banners + mandatory final format | Plain prose; the checks survive, the formats don't |
 | ALGORITHM v1.1.0 | v1.2.0 (`ALGORITHM/LATEST`) |
 
-**Added in v4:** `/triage-incident` (folded into `/fix-bug` in v4.11); `rules/migrations.md`, `rules/release-engineering.md`, `rules/privacy.md`; `templates/renovate.json` + `templates/dependency-scan.yml`; Algorithm Gate E (schema changes); validator advice now reaches the model via `additionalContext`.
+**Added in v4:** `/triage-incident` (folded into `/fix-bug`, Dec 2026); `rules/migrations.md`, `rules/release-engineering.md`, `rules/privacy.md`; `templates/renovate.json` + `templates/dependency-scan.yml`; Algorithm Gate E (schema changes); validator advice now reaches the model via `additionalContext`.
 
 **Behavior change to expect:** Native mode is the default; Algorithm fires on explicit signals (multi-file work, debugging, schema/auth/money paths, `/e3`+). If you relied on every session opening with phase banners — that was the bug, not the feature.
 
@@ -48,7 +48,7 @@ Forge Flow v3 rebuilds the framework around deterministic primitives:
 - **Algorithm** — phase-disciplined doctrine (OBSERVE → LEARN)
 - **ISA** — ideal-state articulation per task and per project
 - **Forge CLI** — atomic task-state operations with consistency-banner drift repair
-- **5 thinned agents** — architect, project-manager, quality-engineer, security-boss, devops (v4.11: only security-boss remains, plus the tier workers)
+- **5 thinned agents** — architect, project-manager, quality-engineer, security-boss, devops (Dec 2026: only security-boss remains, plus the tier workers)
 - **Rules on-demand** — `.claude/rules/` are active directives read when needed, not auto-loaded at session start
 - **Removed v2 surfaces** — legacy `commands/`, `features/`, 13 ghost agents, `.claude/cross-repo/` config
 

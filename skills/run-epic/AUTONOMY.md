@@ -13,7 +13,7 @@ You are operating autonomously. The user is not watching in real time and cannot
 
 Stop for these specifically — they are the scope changes and destructive actions this framework has already decided the user must see:
 - Any run-epic escalation gate (a new ADR, a Tier 2 source-of-truth edit, a new dependency or CI change, a security-validation failure, a pre-existing breakage in main, a cross-session scope overlap). Halting on one of these is correct behaviour, not an unfinished turn.
-- Any hard-floor domain: a schema or migration change, auth, a money path. These are never auto-proceeded however reversible the individual step looks.
+- Any hard-floor domain: a schema or migration change, auth or permissions, real payments, security. These are never auto-proceeded however reversible the individual step looks.
 - A task whose classification is genuinely ambiguous after reading its body and scope. Ask once, then cache the answer for similar tasks in this run.
 - Either run-epic auto-file rate limiter (more than 5 new tasks in an iteration, or 30 in the run).
 

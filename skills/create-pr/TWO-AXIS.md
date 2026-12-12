@@ -113,7 +113,7 @@ For the Step 3.7 push gate, each finding also gets a bucket:
 | Finding | Bucket |
 |---|---|
 | Spec (a) missing / (c) wrongly implemented requirement, or a missed intent outcome/constraint | `MUST-FIX` |
-| Spec (b) scope creep | `NICE-TO-HAVE` (`MUST-FIX` when it touches schema, auth, money or security) |
+| Spec (b) scope creep | `NICE-TO-HAVE` (`MUST-FIX` when it touches schema, auth, permissions, real payments or security) |
 | Standards: hard violation of a documented standard | `MUST-FIX` or `NICE-TO-HAVE`, by the standard's own severity |
 | Standards: (b) duplicates an existing helper/type/validator, or a copied block | `MUST-FIX` |
 | Spec, no-spec mode: a correctness bug | `MUST-FIX` |

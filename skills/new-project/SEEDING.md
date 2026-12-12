@@ -15,8 +15,8 @@ CLI detail for Phase 4. The slicing rules and the confirmation are in SKILL.md.
 ```markdown
 | # | Title | Blocked by | What it delivers |
 |---|-------|------------|------------------|
-| T001 | Post a balanced journal | — | a balanced journal posts and shows in the trial balance; unbalanced is refused |
-| T002 | Lock date | T001 | postings before the lock date are refused; the date only moves forward |
+| T001 | Book a room | — | a guest books a free room and sees it in their bookings; a taken room is refused |
+| T002 | Cancel a booking | T001 | a guest cancels before check-in; a cancelled booking cannot be reinstated |
 
 [X] epics, [Y] tickets, [Z] ready now. File them?
 ```
@@ -39,9 +39,9 @@ The one sanctioned hand-write — `docs/tasks/registry.json`, settings only (for
 ## Epic and task commands
 
 ```bash
-python3 .claude/scripts/forge/forge.py epic add E01 --name "Ledger core" --priority 1
-python3 .claude/scripts/forge/forge.py task add T001 --epic E01 --name "Post a balanced journal" --scope-dirs src/ledger/
-python3 .claude/scripts/forge/forge.py task add T002 --epic E01 --name "Lock date" --deps T001 --scope-dirs src/ledger/
+python3 .claude/scripts/forge/forge.py epic add E01 --name "Bookings" --priority 1
+python3 .claude/scripts/forge/forge.py task add T001 --epic E01 --name "Book a room" --scope-dirs src/bookings/
+python3 .claude/scripts/forge/forge.py task add T002 --epic E01 --name "Cancel a booking" --deps T001 --scope-dirs src/bookings/
 ```
 
 - `epic add` creates the registry entry and `docs/epics/E##-<slug>/`; it must exist before its tasks (`EpicNotFound` otherwise).

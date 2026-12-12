@@ -46,7 +46,7 @@ def test_new_feature_has_one_review_and_one_security_review():
 def test_suite_runs_once_and_is_reused():
     assert "Run the full suite yourself once" in _read("_shared/orchestrated-development.md")
     assert "the full suite once, at the end of the task" in _read("run-epic/LOOP.md")
-    assert "a ledgered green full run" in CREATE_PR
+    assert "printed in this conversation at the current `HEAD`" in CREATE_PR
 
 
 def test_hard_floors_survive_the_cut():

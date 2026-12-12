@@ -28,7 +28,7 @@ def test_adversary_sees_only_brief_standards_and_a_clean_clone():
 
 
 def test_findings_become_tasks_and_close_does_not_loop():
-    assert "never deferred to E99" in CLOSE
+    assert "becomes a task in this epic" in CLOSE and "never deferred to E99" in CLOSE
     assert "close does not run a second time" in CLOSE
 
 

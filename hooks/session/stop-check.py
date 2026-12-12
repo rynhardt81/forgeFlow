@@ -19,6 +19,7 @@ as the reason to keep working. Each command gets `forge.check.timeout` seconds
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -49,8 +50,10 @@ def main() -> int:
         envelope = {}
     if envelope.get("stop_hook_active"):
         return 0
-    if not git("rev-parse", "--is-inside-work-tree"):
+    top = git("rev-parse", "--show-toplevel")
+    if not top:
         return 0
+    os.chdir(top)  # git paths and the configured commands are repo-root relative
 
     try:
         limit = int(git("config", "forge.check.timeout") or 60)

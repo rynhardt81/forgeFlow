@@ -58,7 +58,7 @@ forge task ls --epic <E##> --status pr_pending --json          # completed agent
 forge task ls --epic <E##> --locked-by <session-id>-agent-* --json  # still running / stalled
 ```
 
-plus the heartbeat per active agent branch. Completed → integrate (their auto-filed follow-ups already sit in the same epic). Failed or stalled-past-heartbeat → tick the consecutive-failure counter, release the lock, do not retry automatically. One exception on routing: when the failed agent was down-routed (E1/E2 model per [model-routing](../_shared/model-routing.md)), the task re-enters the ready set flagged to run at the session model on its next pick — the counter still ticks, and a session-model failure is final.
+plus the heartbeat per active agent branch. Completed → integrate (their auto-filed follow-ups already sit in the same epic). Failed or stalled-past-heartbeat → tick the consecutive-failure counter, release the lock, do not retry automatically. **Stalled** has a deadline: no new commit or heartbeat for 20 minutes → stop the agent (`TaskStop`) and count it failed; never end a turn waiting on it (`_shared/implementer-rules.md` §6). One exception on routing: when the failed agent was down-routed (E1/E2 model per [model-routing](../_shared/model-routing.md)), the task re-enters the ready set flagged to run at the session model on its next pick — the counter still ticks, and a session-model failure is final.
 
 ## When to use / when to skip
 

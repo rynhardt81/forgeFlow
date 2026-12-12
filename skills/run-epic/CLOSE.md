@@ -55,7 +55,7 @@ Use the Task tool:
        brief leaves ambiguous. Under 600 words. Do not fix anything.
 ```
 
-**Findings:** each BROKEN rule becomes a task in the epic that built the rule (the current one when unclear) through the auto-file rules (see the Index in SKILL.md) — never deferred to E99: it is the brief failing — with the probe pasted in as its failing test, a hard-floor category when the rule is money, auth or data integrity, and the rate limits applying as for any iteration. Each ambiguous rule is a question for the human, listed in the halt summary — never settled by the loop. Then the loop resumes (Step 3) and drains the new tasks; close does not run a second time in this invocation.
+**Findings:** each BROKEN rule becomes a task in this epic (the last one the run drains, so the loop can pick it up) through the auto-file rules (see the Index in SKILL.md) — never deferred to E99: it is the brief failing — with the probe pasted in as its failing test, a hard-floor category when the rule is money, auth or data integrity, and the rate limits applying as for any iteration. Each ambiguous rule is a question for the human, listed in the halt summary — never settled by the loop. Then the loop resumes (Step 3) and drains the new tasks; close does not run a second time in this invocation.
 
 ## 3. Docs, once
 

@@ -656,9 +656,16 @@ function Clear-StrayDirs {
         (Join-Path $script:PROJECT_DIR ".claude\docs\project-memory"),
         # framework-only docs older installs shipped (now excluded from the copy)
         (Join-Path $script:PROJECT_DIR ".claude\ISA.md"),
-        (Join-Path $script:PROJECT_DIR ".claude\CHEATSHEET.md"),
-        (Join-Path $script:PROJECT_DIR ".claude\plans")
+        (Join-Path $script:PROJECT_DIR ".claude\CHEATSHEET.md")
     )
+    # Framework plan notes older installs shipped: remove only those names.
+    $fwPlans = Join-Path $FrameworkDir "plans"
+    if (Test-Path $fwPlans) {
+        Get-ChildItem -Path $fwPlans -Filter *.md | ForEach-Object {
+            $old = Join-Path $script:PROJECT_DIR (".claude\plans\" + $_.Name)
+            if (Test-Path $old) { Remove-Item -Path $old -Force -ErrorAction SilentlyContinue }
+        }
+    }
     $found = $false
     foreach ($d in $stray) {
         if (Test-Path $d) {

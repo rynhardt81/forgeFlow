@@ -41,7 +41,7 @@ forge task add T### --epic E99 --name "..."
 
 ## The one carve-out: hard floors are never deferred by default
 
-Schema, auth, money paths, and security findings are **blocker-or-next**, never Deferred by the default answer. (CLAUDE.md operational rules — hard floors never scale down.) This is the mechanical form of "unless it is a requirement to fix it right now."
+Schema, auth, permissions, real-payment and security findings are **blocker-or-next**, never Deferred by the default answer. (CLAUDE.md operational rules — hard floors never scale down.) This is the mechanical form of "unless it is a requirement to fix it right now."
 
 Deferring a hard-floor finding is a deliberate, stated exception, not a default. `forge doctor --status` flags any deferred task carrying a security severity code as a **triage-rule violation**.
 

@@ -55,3 +55,12 @@ def test_test_command_runs_only_on_touched_test_files(tmp_path):
     (repo / "tests" / "test_x.py").write_text("")
     r = _run(repo)
     assert r.returncode == 2 and "ran tests/test_x.py" in r.stderr
+
+
+def test_runs_from_a_subdirectory(tmp_path):
+    repo = _repo(tmp_path, test="echo ran {files}; exit 1")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_x.py").write_text("")
+    (repo / "src" / "deep").mkdir(parents=True)
+    r = _run(repo / "src" / "deep")
+    assert r.returncode == 2 and "ran tests/test_x.py" in r.stderr

@@ -34,7 +34,7 @@ claude plugin eval . --case triggers-create-pr --runs 1 --ablation none --max-co
 # the core Δ cases: 3 cases × 3 runs × 2 arms (18 sessions), capped
 claude plugin eval . --tag core --runs 3 --scaffold --allow-tools Bash Edit Write --max-cost-usd 5 --threshold 0.67
 
-# the whole suite: 6 cases × 3 runs × 2 arms (36 sessions), capped
+# the whole suite: 5 cases × 3 runs × 2 arms (30 sessions), capped
 claude plugin eval . --runs 3 --scaffold --allow-tools Bash Edit Write --max-cost-usd 8 --threshold 0.67
 ```
 

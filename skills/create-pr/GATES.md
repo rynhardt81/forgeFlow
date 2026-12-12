@@ -31,7 +31,7 @@ Catches review-class issues *before* the push instead of burning CI minutes on f
 
 **Review set** — decide it from the diff before dispatching. The door is the one the PR body's Merge Danger section states, so the review and the description cannot disagree.
 
-- **One-way door** when the diff does anything hard to walk back: a schema migration, data deletion or a destructive script, a published release or version bump, a release gate, an external send (email, webhook, payment), a removed or renamed public API, route, CLI flag or config key.
+- **One-way door** when the diff does anything hard to walk back: a schema migration, data deletion or a destructive script, a published release or version bump, a release gate, an external send (email, webhook, payment), a removed or renamed public API, route, CLI flag or config key. A **hard-floor domain** (schema, auth, permissions, real payments, security) is always one-way, whatever the diff looks like.
 - **Security-sensitive** only when the diff touches **auth** (login, sessions, tokens, secrets), **permissions** (roles, access checks, tenancy), **personal data** (collecting, storing, exposing or deleting it), or **real payments** (a call that moves real money through a provider or bank). Internal arithmetic — ledger postings, journals, totals, VAT, rounding, lock dates — is not security-sensitive: the Spec axis and the mutation proof cover it.
 
 | Change | Review set | After fixes |
@@ -42,7 +42,7 @@ Catches review-class issues *before* the push instead of burning CI minutes on f
 
 One review pass, one fix pass, at most one re-review. Name the set and the signal that chose it in Pre-flight notes (`Review: axes, one-way — migration 021`). When unsure whether the diff is security-sensitive by the list above, take the larger set. A user can drop the security reviewer only with a stated reason, recorded in Pre-flight notes; the one-way second full pass is a hard floor and is never dropped.
 
-**Reuse a ledgered review.** When the task file's Notes record a clean review at `<head7>` (written by `--no-pr` runs or `--orchestrate`), that review's BASE is the merge-base with the target, and `git diff --stat <head7> HEAD -- . ':!docs/tasks/'` is empty, Step 3.7 reuses that verdict and dispatches nothing new; say so in Pre-flight notes (`Review: reused task review at <sha7>`). Any later code change, or a PR spanning several tasks, gets a fresh Step 3.7 over the whole diff.
+**Reuse a review already run.** When this conversation already ran the review set clean at `<head7>` over the same BASE (the merge-base with the target), and `git diff --stat <head7> HEAD -- . ':!docs/tasks/'` is empty, Step 3.7 reuses that verdict and dispatches nothing new; say so in Pre-flight notes (`Review: reused review at <sha7>`). After a session break, record it in the task file's Notes (`review clean at <sha7>`) so a resumed session can reuse it. Any later code change, or a PR spanning several tasks, gets a fresh Step 3.7 over the whole diff.
 
 **Intent compliance** is the Spec axis's job: the intent's **Proposed outcome** and **Constraints** are part of the spec it reviews against, alongside the task body and ISA. A diff that is correct but does not do what was asked is `MUST-FIX`. With no spec at all, the Spec axis reviews the diff against its commit messages and hunts correctness bugs (the two-axis file's Spec source).
 
