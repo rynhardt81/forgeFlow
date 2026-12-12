@@ -21,11 +21,20 @@ Layer 4: Special Validators
 Layer 5: Claude Code Sandbox
 ```
 
-### What the allowlist checks, and what it cannot
+### What the allowlist auto-allows
 
-Layer 1 checks **every command that would run**, not only the first word of each `;` part: commands after newlines, `&&`, `||` and pipes; inside `$(…)`, backticks, `<(…)`, subshells and unquoted heredoc bodies; the command string of `sh -c` / `bash -c` (recursively); and the command `find -exec` runs. Runners are unwrapped and the wrapped command checked the same way: `npx`/`bunx`, `npm exec`/`x`, `pnpm exec`/`dlx`, `bun x`, `uv run`, `uv tool run`, `poetry run`. It **asks** instead of allowing when it cannot see the code: inline interpreter code (`python -c`, combined flags like `-Ic`, `node -e`/`-p`/`--eval=`), an interpreter or shell with no script (stdin, a pipe, a heredoc), shell options it does not validate (`-s`, `-o`, `+O`, …), `find -delete`, `git -c` with a key that can run a program (`alias.*`, `core.pager`, `*.helper`, …, found past `-C`/`--git-dir` values), `git --exec-path`, an assignment to `GIT_*`, `PAGER`, `EDITOR`, `BASH_ENV`, `LD_PRELOAD`, `PATH` and similar, ANSI-C `$'…'` quoting, and a runner target not on the allowlist. `$((…))` counts as arithmetic only when plainly arithmetic; otherwise it is scanned as a command substitution. A string it cannot parse is blocked. Design rule: where the scanner cannot be sure, it fails closed (ask or block) rather than learning another case; no shell-parser dependency is added.
+Layer 1 auto-allows only **simple commands**: every command in the string (after newlines, `;`, `&&`, `||`, pipes and inside subshells) is on the allowlist, and none can run code the hook cannot see. Anything else **asks**, or blocks where a rule already blocks:
 
-It cannot see inside files: a script run by path (`bash build.sh`, `python3 tool.py`), a `make` target, an npm script, or a package an allowed `npx` runs. Those run with whatever the file says. Keep the allowlist to tools you would let run any file in the repo, and rely on Layer 5 (the sandbox) for the rest.
+- `$(…)`, backticks, `$'…'`, `<(…)`, `>(…)` anywhere in the string;
+- a shell, interpreter or package runner as the command, whatever its arguments: `sh`, `bash`, `zsh`, `python`, `python3`, `node`, `tsx`, `ts-node`, `npx`, `bunx`; and the runner subcommands `npm exec`/`x`, `pnpm exec`/`dlx`, `bun x`/`run`/`-e`, `uv run`/`tool`, `poetry run`;
+- `find -exec`/`-execdir`/`-ok`/`-delete`; `git -c`, `--config-env`, `--exec-path`;
+- a leading environment assignment outside `NODE_ENV`, `CI`, `FORCE_COLOR`, `NO_COLOR`, `TZ`, `LANG`, `LC_*`.
+
+A string it cannot parse is blocked. The hook deliberately does not model launchers, interpreter options, arithmetic or quoting tricks: two review rounds found a dozen bypasses in a parser that tried. Where it is unsure it asks.
+
+**What this costs:** common dev commands now ask once per call — the heredoc commit form (`git commit -m "$(cat <<'EOF' …)"`), `uv run …`, `python3 script.py`, `bash script.sh`, `npx …`, `git -c user.name=…`. A project that runs one constantly can allow that exact form in Claude Code's own permission rules; the hook never allows it by default.
+
+It cannot see inside files that allowed tools run (a `make` target, an npm script). Keep the allowlist to tools you would let run any file in the repo, and rely on Layer 5 (the sandbox) for the rest.
 
 ### How It Works
 
