@@ -36,17 +36,17 @@ def test_docs_refresh_runs_once_per_epic_not_per_pr():
 
 
 def test_new_feature_has_one_review_and_one_security_review():
-    phases = _read("new-feature/PHASES.md")
-    assert 'subagent_type: "quality-engineer"\n- description: "Review' not in phases
-    assert 'subagent_type: "security-boss"' not in phases
-    assert "single conditional security reviewer" in phases
+    nf = _read("new-feature/SKILL.md")
+    assert "subagent_type" not in nf
+    assert "/create-pr" in nf
     gates = _read("create-pr/GATES.md")
     assert "business-logic flaws" in gates and "the one security review per change" in gates
 
 
-def test_suite_runs_once_by_the_orchestrator_and_is_reused():
-    assert "run the full suite yourself once" in _read("_shared/orchestrated-development.md")
-    assert "orchestrator-ledgered green full run" in CREATE_PR
+def test_suite_runs_once_and_is_reused():
+    assert "Run the full suite yourself once" in _read("_shared/orchestrated-development.md")
+    assert "the full suite once, at the end of the task" in _read("run-epic/LOOP.md")
+    assert "a ledgered green full run" in CREATE_PR
 
 
 def test_hard_floors_survive_the_cut():
@@ -65,8 +65,8 @@ def test_auto_merge_merges_on_green_then_completes():
 def test_close_gate_on_real_cli_runs_after_the_last_merge(tmp_path):
     """The exact CLOSE.md command: pending while a PR is open, [] after the merge completes it."""
     close = _read("run-epic/CLOSE.md")
-    line = next(l for l in close.splitlines() if "task ls --epic <E##> --status" in l)
-    argv = line.split("forge.py ", 1)[1].replace("<E##>", "E1").split()
+    line = next(l for l in close.splitlines() if "task ls --status ready" in l)
+    argv = line.split("forge.py ", 1)[1].split()
     (tmp_path / "docs" / "tasks").mkdir(parents=True)
     (tmp_path / "docs" / "tasks" / "registry.json").write_text(
         '{"project":"t","version":"1","settings":{},"stats":{},"tasks":[],"epics":[]}')
@@ -77,7 +77,10 @@ def test_close_gate_on_real_cli_runs_after_the_last_merge(tmp_path):
         return subprocess.run(forge + list(a), env=env, check=True, capture_output=True, text=True).stdout
 
     run("epic", "add", "E1", "--name", "m")
+    run("epic", "add", "E99", "--name", "backlog")
+    run("epic", "status", "E99", "backlog")
     run("task", "add", "T1", "--epic", "E1", "--name", "a")
+    run("task", "add", "T9", "--epic", "E99", "--name", "parked")  # backlog never blocks the close
     run("task", "lock", "T1", "--session", "s1")
     run("task", "pr", "T1")
     assert [t["id"] for t in json.loads(run(*argv))] == ["T1"]   # PR open: close pending

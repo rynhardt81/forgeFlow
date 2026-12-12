@@ -123,3 +123,6 @@ skills/ui-ux-pro-max/
 # 2026-11-29 — skills/security-review/ renamed to skills/security-audit/: the
 # old name collided with Claude Code's built-in /security-review command.
 skills/security-review/
+
+# 2026-12-12 — lean loop: /new-feature is one file (plan → /tdd → /create-pr).
+skills/new-feature/PHASES.md

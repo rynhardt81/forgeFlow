@@ -31,7 +31,7 @@ def test_every_implementing_path_points_at_the_rules():
         "_shared/orchestrated-development.md",  # orchestrated implementer dispatch
         "run-epic/LOOP.md",                     # inline path
         "run-epic/PARALLEL.md",                 # worktree agents
-        "new-feature/PHASES.md",
+        "new-feature/SKILL.md",
         "fix-bug/SKILL.md",
         "refactor/SKILL.md",
     ):
@@ -46,3 +46,15 @@ def test_implementer_reports_the_mutation_proof():
 def test_database_integrity_habits_are_kept():
     for habit in ("foreign keys on", "`CHECK` constraints", "triggers for immutability"):
         assert habit in RULES, habit
+
+
+def test_mutants_run_in_the_foreground_with_a_hard_timeout():
+    """Re-run: a looping mutant hung a background test run for 21 minutes."""
+    assert "in the foreground, one mutant at a time, only the one test file" in RULES
+    assert "hard timeout" in RULES
+    assert "times out counts as **caught**" in RULES
+
+
+def test_background_jobs_get_a_deadline():
+    section = RULES[RULES.index("## 6. Every background job has a deadline"):]
+    assert "kill it and report it as a failure" in section
