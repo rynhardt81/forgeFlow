@@ -20,6 +20,7 @@ The distinguishing capability is the **self-feeding loop**: when execution surfa
 | `PARALLEL.md` | `--parallel` only — per-iteration spawn, checkpoint discipline, reaping, guardrail interactions |
 | `_shared/task-triage.md` | Before auto-filing any follow-up, and when the loop meets a backlog epic — "what breaks if this ships later?" |
 | `_shared/orchestrated-development.md` | Step 1.6 — the one subagent-driven-development question; then every Execute step when the answer is yes |
+| `_shared/implementer-rules.md` | Every Execute step and `--parallel` spawn — look before writing, test red first, prove the rule tests fail |
 | `_shared/model-routing.md` | `--parallel` spawn and the §5 cap probe — tier → (model, effort) table and documented environment caps |
 | `_shared/report-format.md` | `--parallel` spawn — the four-field report every spawned agent returns |
 

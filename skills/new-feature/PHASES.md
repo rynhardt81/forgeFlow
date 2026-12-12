@@ -79,7 +79,7 @@ Use the Task tool:
 
 **Always runs**
 
-**Discipline:** test-first, Arrange/Act/Assert (the `tdd_aaa.py` validator surfaces drift on Write).
+**Discipline:** `_shared/implementer-rules.md` — look before writing, test red first, prove each money/security/data-integrity rule's test fails by breaking the code once, prefer table-driven tests; Arrange/Act/Assert (the `tdd_aaa.py` validator surfaces drift on Write).
 
 **Supporting Agents:**
 - `@security-boss` for security-critical features (auth, payments, data handling)
