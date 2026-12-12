@@ -21,11 +21,15 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 - **S1 `/damage-control` bash hook auto-allows only simple commands.** It checked only the first word of each `;` part, so newlines, `$(…)`, `bash -c`, `find -exec`, `git -c alias…`, `python -c` and runners ran anything. Now every command must be allowlisted and simple; substitutions, shells, interpreters, package runners, `find -exec/-delete`, `git -c` and unsafe env assignments ask. **Behaviour change:** multi-line commands (including the heredoc commit form), `uv run`, `python3 …` (so the forge CLI and preflight), `bash script.sh`, `npx`, `docker run`/`exec` and `git -c user.name=…` now ask. `rg` and `fd` join the allowlist. **The hooks are copied at install time and a framework refresh does not update them: re-run `/damage-control install` to get the fix**
 - **S2** session values written to `CLAUDE_ENV_FILE` are shell-quoted (a crafted session file ran commands when sourced)
 - **S3** dashboard: `/static//etc/hosts` read any file; static paths now resolve inside the static root, and a foreign `Host` header is refused (DNS rebinding)
+- **Dashboard error pages** escape the requested path and exception text (reflected script injection)
 - **S4** tasks view escapes dependency IDs; **S5** markdown links and images allow only http, https, mailto, relative and `#` URLs
 
 ### Changed
 
 - **`/vet-idea` advisors run as independent subagents**; the main loop is the chairman
+- **Fewer per-task steps.** `/create-pr` Step 3.8 (local review bot) is opt-in (`--local-review`); Step 3.9 (`/refresh-project-context`) runs once at epic close under `/run-epic`; `/new-feature` drops its extra `quality-engineer` review and its own `security-boss`/`/security-audit` step (one conditional security reviewer per change, now also asked for business-logic flaws); the orchestrator runs the full suite once per task and `/create-pr` reuses it
+- **`/run-epic --auto-merge`** merges each PR on green and completes the task, so the epic close (simplify, adversarial check, docs) runs automatically after the last merge. Never for one-way or hard-floor PRs
+- **`/new-project`:** `/grilling`'s closing confirmation is CONFIRM #1, so it still has two stops
 - **README:** version line points at `VERSION`; agent count fixed; says plainly that wired hooks and skill validators advise and never block
 - **Path-scoped rule headers** now say they load on Read, Write, Edit or a single-file Bash read, matching `CLAUDE.md`
 - **Glossary format:** bold other glossary terms inside a definition
@@ -38,6 +42,8 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 ### Fixed
 
 - **`/wizard` template** died before its first prompt on a terminal without dim text (`TERM=ansi`)
+- **`forge task ls --status`** accepted one value only, so `/run-epic`'s `--status ready,in_progress,pending` termination check always read empty; it now takes a comma list
+- **`/wizard` template:** `WIZARD_NO_OPEN=1` prints URLs instead of opening a browser and skips `gh` (the test sets it)
 
 ## [v4.10.0] — 2026-12-03
 
