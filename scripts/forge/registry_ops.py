@@ -189,6 +189,10 @@ class IllegalTransition(RegistryOpError):
     pass
 
 
+class ScopeConflict(IllegalTransition):
+    """Another session holds a lock on a task whose scope overlaps."""
+
+
 class TaskAlreadyExists(RegistryOpError):
     pass
 
@@ -858,6 +862,29 @@ def reconcile_task_files(
     return {"missing": missing, "created": created, "errors": errors}
 
 
+def _scope_paths(scope: dict | None) -> list[tuple[tuple[str, ...], bool]]:
+    """(path parts, is_dir) for each declared scope entry, normalised."""
+    scope = scope or {}
+    out = []
+    for key, is_dir in (("directories", True), ("files", False)):
+        for raw in scope.get(key) or []:
+            parts = tuple(p for p in raw.strip().split("/") if p not in ("", "."))
+            if parts:
+                out.append((parts, is_dir))
+    return out
+
+
+def _scopes_overlap(a: dict | None, b: dict | None) -> bool:
+    """True when a declared path of one is, or sits inside, a declared path of
+    the other. A task with no declared scope overlaps nothing: there is
+    nothing to compare, which is why `task add` asks for scope."""
+    for pa, a_dir in _scope_paths(a):
+        for pb, b_dir in _scope_paths(b):
+            if pa == pb or (a_dir and pb[:len(pa)] == pa) or (b_dir and pa[:len(pb)] == pb):
+                return True
+    return False
+
+
 def lock_task(
     registry_path: Path,
     project_root: Path,
@@ -888,6 +915,15 @@ def lock_task(
             raise IllegalTransition(
                 f"Cannot lock {task_id} from status '{current}' ({detail})"
             )
+        for other in registry.get("tasks", []):
+            held = other.get("lock") or {}
+            if (other is not task and other.get("status") == "in_progress"
+                    and held.get("session") not in (None, session_id)
+                    and _scopes_overlap(task.get("scope"), other.get("scope"))):
+                raise ScopeConflict(
+                    f"Cannot lock {task_id}: its scope overlaps {other.get('id')}, "
+                    f"locked by session {held.get('session')!r}"
+                )
         task["status"] = "in_progress"
         task["lock"] = {
             "session": session_id,

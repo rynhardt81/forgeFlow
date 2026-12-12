@@ -17,3 +17,9 @@ def test_every_agent_count_matches_the_agents_directory():
     count = len([p for p in (ROOT / "agents").glob("*.md") if p.name != "README.md"])
     for m in re.finditer(r"(\d+) framework agents", README):
         assert int(m.group(1)) == count, m.group(0)
+
+
+def test_readme_says_validators_advise_and_lock_conflicts_exist():
+    assert "skill validators advise; they never block" in README
+    ops = (ROOT / "scripts" / "forge" / "registry_ops.py").read_text(encoding="utf-8")
+    assert "class ScopeConflict" in ops and "file-scope conflict detection at lock time" in README
