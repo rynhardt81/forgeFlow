@@ -21,7 +21,9 @@ allowedCommands:
   - tail
   - wc
   - grep
+  - rg
   - find
+  - fd
 
   # File Operations
   - cp
