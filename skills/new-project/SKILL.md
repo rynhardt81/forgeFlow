@@ -35,10 +35,10 @@ Flow: Setup → Discovery → PRD → **CONFIRM #1** → ADRs → reference docs
 
 ## Confirmation Points (exactly two)
 
-1. **After Discovery + PRD** — user reviews the PRD before architecture work builds on it.
+1. **After Discovery + PRD** — user reviews the PRD before architecture work builds on it. This stop is also `/grilling`'s closing "shared understanding" confirmation: when the frontier is empty, draft the PRD and confirm both at once (one stop, not two).
 2. **Before task seeding** — user reviews the proposed epic/task breakdown before the registry is written.
 
-No other ceremony or checkpoint banners.
+No other checkpoints.
 
 ## Phase 1 — Setup (quick, mostly idempotent)
 
@@ -59,7 +59,7 @@ The tree's branches always include the discovery checklist (DOCS.md: what, who a
 - **Privacy** — ask verbatim: *"Does this handle personal data, children's data, or health data?"* → if yes, flag `rules/privacy.md` as an active directive for all subsequent work on this project and record the answer in the PRD's constraints.
 - **The stateful-policy checklist** (DOCS.md) — for every stateful thing the project has (records, settings, periods, accounts, statuses), one question per item. Never settle these silently: a policy chosen by default is how holes ship.
 
-Capture explicit **non-goals** (Out of Scope keeps task seeding honest). Done when the grilling frontier is empty. Every policy answer goes into the PRD (Phase 3) as a rule the tasks must enforce.
+Capture explicit **non-goals** (Out of Scope keeps task seeding honest). Done when the grilling frontier is empty; its confirmation happens at CONFIRM #1. Every policy answer goes into the PRD (Phase 3) as a rule the tasks must enforce.
 
 ## Phase 3 — PRD
 
@@ -77,7 +77,7 @@ For substantial projects, delegate drafting to `project-manager` via the Task to
 
 For each real stack/architecture choice the PRD implies, seed an ADR from `templates/adr-template.md` into `.claude/reference/06-architecture-decisions.md` (Nygard shape: Status / Context / Decision / Consequences / Alternatives). Seed only decisions actually being made (frontend, API style, database, auth, deploy target).
 
-An ADR with an empty Context is worse than no ADR — if the choice is genuinely open, record it as a `TODO(user)` in `reference/02` instead of fabricating a decision. For multi-service or unfamiliar-stack projects, delegate to `architect` (prompt: DOCS.md).
+An ADR with an empty Context is worse than none — a genuinely open choice is a `TODO(user)` in `reference/02`. For multi-service or unfamiliar-stack projects, delegate to `architect` (prompt: DOCS.md).
 
 **Security review (conditional):** if the project involves auth, payments, sensitive/personal data, or compliance requirements, have `@security-boss` review the auth/data ADRs — validate token/session strategy, define the threat model (assets / actors / vectors / mitigations) in `reference/08-security-model.md`, and update `reference/03-security-auth-and-access.md`. Unmitigated concerns get flagged to the user, not buried.
 
@@ -87,7 +87,7 @@ For each `reference/0N-*.template.md` (01-09):
 
 1. Copy to the active name (drop `.template`), **then delete the `.template.md` original** — only active documents remain, so templates and content never get confused.
 2. Populate from the PRD, ADRs, and (in `--current` mode) the codebase — per-doc sources in DOCS.md.
-3. **Honest TODO markers** where the user must decide: write `TODO(user): <the specific open question>` — never invent content to make a doc look finished. A visible gap is recoverable; fabricated "truth" in a Tier 2 doc poisons every later session, because Tier 2 wins conflicts.
+3. **Honest TODO markers** where the user must decide: `TODO(user): <the specific open question>` — never invent content. A visible gap is recoverable; fabricated "truth" in a Tier 2 doc poisons every later session, since Tier 2 wins conflicts.
 
 ## Phase 6 — Task Seeding
 
@@ -101,11 +101,11 @@ Break the PRD into epics (typically 2-5) and atomic tasks. **Seed the tasks the 
 4. **Fill in task bodies** — objective, requirements, acceptance criteria from the PRD breakdown. Edit the body only; never hand-set frontmatter `status:` (the consistency-banner hook reverts it to the registry).
 5. **Verify before declaring done:** `forge task ls` shows every task, `forge task ls --ready` is non-empty, and every registry `file` path exists on disk (`forge task reconcile-files` with no flag dry-runs the check).
 
-Use `--category` (codes in SEEDING.md) for priority ordering — security/data first, polish last; no per-category quotas.
+Use `--category` (SEEDING.md) for ordering — security/data first, polish last; no quotas.
 
 ## Phase 7 — Optional Specialist Scaffold
 
-If the project has a deep recurring domain (a specific WMS, a proprietary API, a design system), offer `python3 .claude/scripts/forge/forge.py specialist add <name> --domain "..."`. Skip silently if no domain warrants one.
+For a deep recurring domain (a WMS, a proprietary API, a design system), offer `python3 .claude/scripts/forge/forge.py specialist add <name> --domain "..."`; otherwise skip silently.
 
 ## Phase 8 — Summary + Next Step
 

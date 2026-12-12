@@ -31,3 +31,9 @@ def test_policy_checklist_is_mandatory_and_complete():
 def test_no_question_count_cap_remains():
     assert "4-8 questions" not in SKILL
     assert "privacy" in PHASE2.lower()
+
+
+def test_grilling_confirmation_is_folded_into_confirm_one():
+    stops = SKILL[SKILL.index("## Confirmation Points (exactly two)"):SKILL.index("## Phase 1")]
+    assert "closing \"shared understanding\" confirmation" in stops and "one stop, not two" in stops
+    assert "its confirmation happens at CONFIRM #1" in PHASE2
