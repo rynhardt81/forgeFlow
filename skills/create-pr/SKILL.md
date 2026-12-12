@@ -1,6 +1,6 @@
 ---
 name: create-pr
-description: Creates pull requests behind pre-push gates — branch-inferred target, size-matched description, draft vs final checks, specialist + two-axis (standards / spec) review, the configured review bot's mention (git config forge.reviewBot) — then triages review feedback. Use when shipping a branch as a PR, triaging review feedback on open PRs (`review`), sequencing several ready PRs (`merge-order`), or reviewing a branch against its spec and standards without opening a PR (`review-since <ref>`).
+description: Creates pull requests behind pre-push gates — branch-inferred target, size-matched description, draft vs final checks, two-axis (spec / standards) review, plus security review where needed, the configured review bot's mention (git config forge.reviewBot) — then triages review feedback. Use when shipping a branch as a PR, triaging review feedback on open PRs (`review`), sequencing several ready PRs (`merge-order`), or reviewing a branch against its spec and standards without opening a PR (`review-since <ref>`).
 hooks:
   Stop:
     - hooks:
@@ -17,12 +17,13 @@ Opens a PR behind pre-push gates, then triages review feedback. Flow: Analyze �
 | File or section | Read when… |
 |-----------------|------------|
 | `TEMPLATES.md` | Step 4 — PR body templates, size thresholds, Pre-flight notes |
-| `GATES.md` | Review-bot setup; Step 3.7 plugin check, review tier, specialist table; Step 3.8 mechanics and rationale |
+| `GATES.md` | Review-bot setup; Step 3.7 review set, task-review reuse, dispatch; Step 3.8 mechanics and rationale |
 | `TWO-AXIS.md` | Step 3.7 and `review-since` — Standards + Spec axes, smell baseline, dispatches, bucketing |
 | `REVIEW.md` | Steps 6–7 — fetch commands, Codex endpoints, security re-review, merge-order procedure |
 | `_shared/ci-failure-classifier.md` | Step 3.6 exits 3 — routing failures |
 | `_shared/task-triage.md` | Deferring a finding as a follow-up task |
 | `_shared/domain-docs.md` | PR wording: glossary terms |
+| `_shared/orchestrated-development.md` | Step 3.7 — task-review reuse |
 
 ## Review bot configuration
 
@@ -82,11 +83,9 @@ python3 .claude/scripts/preflight/preflight.py --project-root . --regenerate
 | 4 (degraded) | Warn `preflight degraded — continuing without local mirror`, continue |
 | 5 (incomplete) | **Block PR creation.** Coverage did not run: `jobs_skipped` (infra absent → `docker compose up -d`, re-run) or `jobs_incomplete` (gating `uses:` step only CI can run — user decides). `--skip-checks` overrides. Stricter than the pre-push hook on purpose. |
 
-## Step 3.7: Specialist Review (pre-flight fan-out)
+## Step 3.7: Two-axis review (pre-flight)
 
-**CI remains the gate of record.** Check `pr-review-toolkit` is installed (GATES.md). Absent → cross-check first (a skip verdict earns *more* scrutiny): run `pr-review-toolkit:code-reviewer` if present, else built-in `/code-review high` (same triage). Neither → emit `Specialist review skipped (no reviewer)` and continue — **do not block**.
-
-**Door + blast radius** set the review tier (GATES.md). Select specialists from the diff and tier (`code-reviewer` always) + the **Standards** and **Spec** axes (TWO-AXIS.md), in one message. A missing or wrong requirement (task, intent, ISA) is `MUST-FIX`; a smell never blocks alone; buckets: `MUST-FIX` / `NICE-TO-HAVE` / `NO-ACTION`.
+**CI remains the gate of record.** **Review set** (GATES.md): **Spec** + **Standards** axes (TWO-AXIS.md) always; plus **security reviewer** (`security-boss`) if one-way or touching auth, permissions, money movement or personal data. Dispatch in one message, or reuse the orchestrated task review when ledgered clean at the current `HEAD`. One pass; a second pass only when MUST-FIX fixes changed code (whole diff if one-way). Missing or wrong requirement (task, intent, ISA) or a duplicated helper → `MUST-FIX`; a smell never blocks alone.
 
 **Push gate:** unresolved MUST-FIX blocks PR creation. Fix (re-run checks + 3.7), defer (`forge task add` after applying `_shared/task-triage.md` — default `--epic E99`; schema/auth/money/security never deferred), or `--proceed-anyway` (reason in Pre-flight notes). NICE-TO-HAVE → Pre-flight notes, no gate.
 
@@ -121,7 +120,7 @@ Size-matched template from TEMPLATES.md; see Output rules.
 
 1. **Targets:** `<PR#>`, else all the user's open PRs. Fetch reviews, comments, inline comments, CI (REVIEW.md).
 2. **Triage:** **MUST-FIX** (bug, security, broken test, regression) / **NICE-TO-HAVE** (style, small refactor) / **NO-ACTION**.
-3. **Each MUST-FIX:** `gh pr checkout <N>` → fix → Step 3 checks → **re-run Step 3.7 on the fix diff** (skip only for a pure revert/typo) → commit `fix(review): address review feedback on <topic> (PR #<N>)` → push. **Same PR — never close-and-recreate.** Comment via `gh pr comment <N> --body-file <file>` (`Addressed in <sha>:` per finding, then the bot line); **never `--body "…"`**. Security finding → `security-boss` re-review first (REVIEW.md).
+3. **Each MUST-FIX:** `gh pr checkout <N>` → fix → Step 3 checks → **re-run the Step 3.7 review set on the fix diff** (skip only for a pure revert/typo) → commit `fix(review): address review feedback on <topic> (PR #<N>)` → push. **Same PR — never close-and-recreate.** Comment via `gh pr comment <N> --body-file <file>` (`Addressed in <sha>:` per finding, then the bot line); **never `--body "…"`**. Security finding → `security-boss` re-review first (REVIEW.md).
 4. **NICE-TO-HAVE:** apply if cheap, else defer and note it in a PR comment.
 5. **Status report:** always emit, one line per PR, no prose; verdict `safe-to-merge` / `re-review-pending` / `blocked` (format: REVIEW.md).
 6. **Wait condition:** nothing to triage → suggest `/steward` (REVIEW.md).

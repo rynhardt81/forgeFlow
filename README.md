@@ -72,7 +72,7 @@ claude
 | `/new-feature` | Scoped feature workflow, verification trail at E3+ |
 | `/fix-bug` | Reproduce → root-cause → fix → regression test |
 | `/run-epic E##` | Autonomously drain an epic — subagent-driven by default (you orchestrate, subagents implement + review), hard caps, 3-failure halt, PR per task |
-| `/create-pr` | PR with pre-flight review gate scaled by door + blast radius, review-feedback triage loop, merge-order for multi-PR days |
+| `/create-pr` | PR with a two-axis pre-flight review (spec + standards; security reviewer for one-way or security-sensitive changes), review-feedback triage loop, merge-order for multi-PR days |
 | `/preflight-ci` / `/diagnose-ci` | Local CI mirror + local failure diagnosis — protect your Actions minutes |
 | `/release` | Version + changelog + tag + release-safety checklist (rollback verified before deploy) |
 | `/triage-incident` | Production incident → stabilize → fix → verify in prod → postmortem |

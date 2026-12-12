@@ -233,7 +233,7 @@ Work through the ISA criteria. The Algorithm phases scaffold verification as you
 /create-pr
 ```
 
-Runs the Step 3.7 `pr-review-toolkit` specialist pre-flight before push, then offers a review-feedback loop (`/create-pr review`) and merge-order planning (`/create-pr merge-order`) for multi-PR days.
+Runs the Step 3.7 two-axis pre-flight review (a spec reviewer and a standards reviewer, plus a security reviewer for one-way or security-sensitive changes) before push, then offers a review-feedback loop (`/create-pr review`) and merge-order planning (`/create-pr merge-order`) for multi-PR days.
 
 You'll know this worked when the PR is open, ISCs are checked off in the task ISA, and `forge task show T001` shows `pr_pending` or `completed`.
 

@@ -5,7 +5,7 @@ PreToolUse Bash hook — informational reminder to route PR operations
 through the /create-pr skill instead of bare `gh pr ...` invocations.
 
 Why this exists:
-  /create-pr provides Step 3.7 pr-review-toolkit specialist pre-flight,
+  /create-pr provides the Step 3.7 two-axis (spec / standards) pre-flight review,
   the configured review-bot mention, size-aware PR descriptions, and
   post-create review/merge-order tracking. Bare `gh pr create` (or
   `gh pr merge` without the review loop) skips all of those — and on
@@ -42,7 +42,7 @@ import sys
 REMINDERS: dict[str, str] = {
     "create": (
         "PR-SKILL: consider /create-pr instead of bare `gh pr create` — "
-        "adds Step 3.7 pr-review-toolkit specialist pre-flight + the "
+        "adds the Step 3.7 two-axis pre-flight review + the "
         "configured review-bot mention + size-aware description. Saves GitHub Actions minutes "
         "vs blind retries on review-class failures."
     ),
@@ -52,7 +52,7 @@ REMINDERS: dict[str, str] = {
         "resolved before merging."
     ),
     "ready": (
-        "PR-SKILL: draft→ready — /create-pr ensures Step 3.7 specialist "
+        "PR-SKILL: draft→ready — /create-pr ensures the Step 3.7 review "
         "pre-flight runs before reviewers see the PR. Run it if you skipped "
         "pre-flight on the original draft."
     ),

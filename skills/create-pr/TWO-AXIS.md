@@ -8,6 +8,7 @@
 - The fixed point
 - Spec source
 - Standards sources and the smell baseline
+- DRY across the whole source tree
 - The two dispatches
 - Aggregate and bucket
 
@@ -31,7 +32,7 @@ Look for the originating spec, in this order:
 1. The forge task for this branch (`forge task show <T###>`): its body's objective, requirements and acceptance criteria, and the intent file its `Intent:` line names (**Proposed outcome** + **Constraints**).
 2. The task ISA (`docs/tasks/<id>/ISA.md`): its ISCs, including `Anti:` criteria.
 3. A path the user passed.
-4. Nothing found → ask the user where the spec is. If there isn't one, the Spec sub-agent is skipped and the report says "no spec available".
+4. Nothing found → ask the user where the spec is. If there isn't one, the Spec sub-agent still runs, against the commit messages and PR title as the stated intent, and hunts correctness bugs (wrong results, broken edge cases, swallowed errors, regressions); the report says "no spec: reviewed against commit messages". Never skip it — with no spec it is the only reader looking for bugs.
 
 ## Standards sources and the smell baseline
 
@@ -45,7 +46,7 @@ On top of whatever the project documents, the Standards axis always carries the 
 Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 - **Mysterious Name**: a function, variable, or type whose name doesn't reveal what it does or holds. → rename it; if no honest name comes, the design's murky.
-- **Duplicated Code**: the same logic shape appears in more than one hunk or file in the change. → extract the shared shape, call it from both.
+- **Duplicated Code**: the same logic shape appears in more than one hunk or file in the change (duplication against code outside the change is the DRY check below, a hard finding). → extract the shared shape, call it from both.
 - **Feature Envy**: a method that reaches into another object's data more than its own. → move the method onto the data it envies.
 - **Data Clumps**: the same few fields or params keep travelling together (a type wanting to be born). → bundle them into one type, pass that.
 - **Primitive Obsession**: a primitive or string standing in for a domain concept that deserves its own type. → give the concept its own small type.
@@ -57,9 +58,17 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 - **Middle Man**: a class or function that mostly just delegates onward. → cut it, call the real target direct.
 - **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
 
+## DRY across the whole source tree
+
+The diff alone cannot show duplication against code it didn't touch, which is how separately grown helpers survive review. So the Standards reviewer reads the repository, not just the diff: for every function, type, validator, constant table or non-trivial logic block the diff **adds**, search the source tree (`rg` over `src/`, or the project's source roots) for one that already does the same job.
+
+- A new helper, type or validator that duplicates an existing one, or a block copied from another file, is a **hard finding** → `MUST-FIX`: reuse the existing one, or extract the shared shape and call it from both sites.
+- Near-duplicates that differ in a way the spec needs are a judgement call, reported like a smell.
+- Exact token-level clones are also caught by CI (`templates/duplication-check.yml`); the reviewer's job is the semantic copies a token matcher misses.
+
 ## The two dispatches
 
-Issue both in the same message as the Step 3.7 specialist fan-out. A diff review is E2 work under the model-routing table.
+Issue both in the same message as any other Step 3.7 reviewer (the security reviewer, when the review set includes it). A diff review is E2 work under the model-routing table.
 
 ```
 Use the Task tool:
@@ -67,11 +76,13 @@ Use the Task tool:
 - description: "Standards axis review"
 - prompt: |
     Read-only review. Diff: git diff <fixed-point>...HEAD. Commits: <list>.
-    Standards sources: <files from above>. Smell baseline: <the 12 smells and
-    their two binding rules, pasted in full>.
+    You may read the whole repository. Standards sources: <files from above>.
+    Smell baseline: <the 12 smells and their two binding rules, pasted in full>.
     Report, per file/hunk where relevant, (a) every place the diff violates a
-    documented standard: cite the standard (file + the rule); and (b) any
-    baseline smell you spot: name it and quote the hunk. Distinguish hard
+    documented standard: cite the standard (file + the rule); (b) every
+    helper, type, validator or logic block the diff adds that duplicates one
+    already in the source tree (search src/ with rg): cite both locations;
+    and (c) any baseline smell you spot: name it and quote the hunk. Distinguish hard
     violations from judgement calls: documented-standard breaches can be hard,
     but baseline smells are always judgement calls, and a documented project
     standard overrides the baseline. Skip anything tooling enforces. Under 400 words.
@@ -83,14 +94,15 @@ Use the Task tool:
 - description: "Spec axis review"
 - prompt: |
     Read-only review. Diff: git diff <fixed-point>...HEAD. Commits: <list>.
-    Spec: <task body / intent / ISA ISCs, path or contents>.
+    Spec: <task body / intent / ISA ISCs, path or contents — or, with no
+    spec, the commit messages and PR title; then also hunt correctness bugs>.
     Report: (a) requirements the spec asked for that are missing or partial;
     (b) behaviour in the diff that wasn't asked for (scope creep); (c)
     requirements that look implemented but where the implementation looks
     wrong. Quote the spec line for each finding. Under 400 words.
 ```
 
-If the spec is missing, skip the Spec dispatch and note it in the report.
+If the spec is missing, the Spec dispatch runs against the commit messages (Spec source, item 4).
 
 ## Aggregate and bucket
 
@@ -103,4 +115,6 @@ For the Step 3.7 push gate, each finding also gets a bucket:
 | Spec (a) missing / (c) wrongly implemented requirement, or a missed intent outcome/constraint | `MUST-FIX` |
 | Spec (b) scope creep | `NICE-TO-HAVE` (`MUST-FIX` when it touches schema, auth, money or security) |
 | Standards: hard violation of a documented standard | `MUST-FIX` or `NICE-TO-HAVE`, by the standard's own severity |
+| Standards: (b) duplicates an existing helper/type/validator, or a copied block | `MUST-FIX` |
+| Spec, no-spec mode: a correctness bug | `MUST-FIX` |
 | Standards: baseline smell | `NICE-TO-HAVE` at most — a smell never blocks a PR by itself |

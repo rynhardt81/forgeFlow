@@ -17,7 +17,7 @@ Verdicts: `safe-to-merge` / `re-review-pending` / `blocked`. Bot silent or CI st
 
 ## Why re-run 3.7 on the fix diff
 
-The fix itself is unreviewed code. A review bot (Codex et al.) re-scans every commit, so it catches regressions the fix introduced — a misleading comment, an orphaned route, a guard that broke a sibling. If the framework's own specialists only run once at the *original* 3.7 and then go silent through the whole review phase, every self-inflicted fix bug is left for the bot to find, which is exactly the round-trip this loop exists to avoid. Re-running 3.7 on the fix diff closes the seam: catch your own regressions with your own tooling before the bot has to. Skip only when the fix is a pure revert or a one-line typo with no runtime surface.
+The fix itself is unreviewed code. A review bot (Codex et al.) re-scans every commit, so it catches regressions the fix introduced — a misleading comment, an orphaned route, a guard that broke a sibling. If the framework's own reviewers only run once at the *original* 3.7 and then go silent through the whole review phase, every self-inflicted fix bug is left for the bot to find, which is exactly the round-trip this loop exists to avoid. Re-running 3.7 on the fix diff closes the seam: catch your own regressions with your own tooling before the bot has to. Skip only when the fix is a pure revert or a one-line typo with no runtime surface.
 
 ## Security re-review
 
