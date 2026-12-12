@@ -5,9 +5,9 @@ description: Autonomously drains every open task in a single epic. Pulls ready t
 
 # Run Epic
 
-`/run-epic` takes a named epic and drains it to zero open tasks without human ping-pong between every task. The skill runs the work itself — it follows the discipline of `/fix-bug`, `/new-feature`, or `/refactor` inline in the same context rather than spawning them as sub-skills, which would lose the epic-level context (queued tasks, files already touched, follow-ups already filed).
+Drains a named epic to zero open tasks with no human ping-pong between tasks. It follows `/fix-bug`, `/new-feature` or `/refactor` as discipline files rather than invoking them as sub-skills, which would lose the epic context (queued tasks, files touched, follow-ups filed).
 
-The distinguishing capability is the **self-feeding loop**: when execution surfaces a bug, a missing prerequisite, or a task too coarse to finish in one go, `/run-epic` files a new forge task into the same epic and continues. The epic grows until reality stops surprising it; then it shrinks to zero. It works directly on the forge task registry (`docs/tasks/registry.json`) via `forge task ...` — the only sanctioned mutation path.
+The **self-feeding loop**: a bug, missing prerequisite or oversized task found mid-run is filed as a new task in the epic and the loop continues — the epic grows until reality stops surprising it, then shrinks to zero. All state changes go through `forge task …`.
 
 ## Index
 
@@ -44,7 +44,7 @@ The loop's execute step follows `/fix-bug`, `/new-feature` (its phase guide) or 
 
 ## Step 0: Map the surface
 
-Read `docs/code-map.md` (auto-regenerated each SessionStart). For an autonomous run the map is non-negotiable — without per-file symbol info the loop re-discovers the same code structure every task. Missing → run `/audit-code-map` first. **Refuse to start without it.**
+Read `docs/code-map.md` (regenerated each SessionStart); without it the loop re-discovers the code every task. Missing → run `/audit-code-map` first. **Refuse to start without it.**
 
 ## Step 1: Validate the epic
 
@@ -61,7 +61,7 @@ Generate a session ID and declare scope — the union of `scope-dirs` across the
 
 ## Step 3: Run the loop
 
-**Read [AUTONOMY.md](AUTONOMY.md) and hold its block for the rest of the run.** From here the human has left: the Step 1 confirmation was the last one, and an iteration that ends with "Shall I apply this?" burns without moving the epic. The block's stop list is this framework's gates, so it constrains the loop rather than loosening it.
+**Read [AUTONOMY.md](AUTONOMY.md) and hold its block for the rest of the run.** The Step 1 confirmation was the last one; an iteration ending "Shall I apply this?" burns without moving the epic. The block's stop list is this framework's gates, so it constrains the loop rather than loosening it.
 
 The per-iteration body — pick, lock, classify, execute, verify, file follow-ups, PR — is defined in [LOOP.md](LOOP.md). With `--parallel`, each iteration also spawns background agents per [PARALLEL.md](PARALLEL.md).
 
@@ -92,8 +92,8 @@ Print the halt summary (format in [GUARDRAILS.md](GUARDRAILS.md)): completed, PR
 ## Gotchas
 
 - **Single-epic by design.** Two epics → run it twice. Cross-epic dependencies resolve via `pending → ready` transitions, not by the skill.
-- **`--resume` is opt-in for a reason.** Auto-resuming `in_progress` tasks has clobbered uncommitted work in the past.
-- **The classification ask (LOOP.md → Classify) is a sanctioned stop** — named in AUTONOMY.md's stop list, so the autonomy block does not override it. Ambiguity means ambiguous after reading the body and scope, not unasked-for caution.
+- **`--resume` is opt-in** because auto-resuming `in_progress` tasks has clobbered uncommitted work.
+- **The classification ask (LOOP.md → Classify) is a sanctioned stop** in AUTONOMY.md's list. Ambiguous means ambiguous after reading the body and scope.
 - **`/create-pr` may itself surface follow-up work** (DRY hotspots, review findings) — those land in the same epic under the same auto-file rules.
 - **Code-map staleness is the silent killer.** A map older than the newest commit routes fixes to outdated locations. Do not relax the Step 0 gate.
 

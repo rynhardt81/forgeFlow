@@ -16,13 +16,7 @@ Highest-priority ready task wins; tie-break lowest ID (oldest first). `null` →
 `task ls` orders by (epic priority, task priority, id), so `.[0]` is genuinely the
 highest-priority task — do not re-sort in the loop.
 
-**Backlog epics.** Tasks in a `backlog` epic are excluded from every unscoped
-queue view, so the loop never picks up deferred work incidentally. Naming a
-backlog epic directly (`--epic E99`) is an explicit request and IS honoured —
-but the intended path is to promote it first (`forge epic status E99
-in_progress`), which is the decision to spend a cycle on hardening. Never add
-`--all` here to "see more work": that is precisely the failure the backlog
-exists to prevent. See `skills/_shared/task-triage.md`.
+**Backlog epics** are excluded from unscoped queue views, so deferred work is never picked up by accident. Naming one (`--epic E99`) is honoured, but the intended path is to promote it first (`forge epic status E99 in_progress`). Never add `--all` to "see more work" (`skills/_shared/task-triage.md`).
 
 ## Lock
 
@@ -46,7 +40,7 @@ Read the task body (`forge task show <T###> --json | jq -r '.file'`). If its Not
 - `feature` → `skills/new-feature/SKILL.md` (follow its Index to the phase guide)
 - `refactor` → `skills/refactor/SKILL.md`
 
-Inline means: read the discipline file and follow its phases here — do not invoke the skill via `Skill(...)`. Spawning a sub-skill loses the epic-level context (queued tasks, files touched in earlier iterations, follow-ups already filed). The loop is the orchestrator; the discipline files are how-to guides. The skills' user-confirmation stops are replaced by this loop's guardrails — that's the autonomy trade the user accepted by invoking `/run-epic`.
+Inline means: read the discipline file and follow its phases here, never `Skill(...)` (a sub-skill loses the epic context). The skills' user-confirmation stops are replaced by this loop's guardrails — the trade the user accepted by invoking `/run-epic`.
 
 ## Verify
 
