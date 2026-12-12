@@ -46,6 +46,7 @@ No other ceremony or checkpoint banners.
 2. Placeholder `CLAUDE.md` → populate from `templates/CLAUDE.template.md`. Fill **Verifying your work** from commands the repo actually runs, each run once to record its healthy output line (quiet reporters). A command you could not run stays a bracketed placeholder, never guessed.
 3. Ensure `.claude/memories/{sessions/active,sessions/completed}`, `progress-notes.md`, `general.md` and `docs/project-memory/` exist.
 4. `git init` + initial commit if not already a repo.
+5. **DRY gate:** on GitHub, copy `.claude/templates/duplication-check.yml` to `.github/workflows/` (fails any PR that adds a copy-pasted block; existing clones tolerated). Set its `SRC_DIRS` to the real source roots.
 
 Existing `docs/prd.md` or populated registry → re-run: report what exists, offer to resume from the first gap.
 
