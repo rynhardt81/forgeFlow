@@ -45,7 +45,6 @@ ALLOWED = [
     "pytest -q tests/",
     "find . -name '*.py'",
     "(cd src && ls)",
-    "cat > notes.txt <<'EOF'\nhello; shred this is just text\nEOF",
     "ls 2>&1 | head -3",
     "for f in src/*; do echo $f; done",
     "NODE_ENV=test CI=1 npm test",
@@ -56,6 +55,7 @@ ALLOWED = [
 # allow rules for the ones a project runs constantly.
 ASK = [
     "git commit -m \"$(cat <<'EOF'\nfeat: thing\nEOF\n)\"",   # any $( asks
+    "cat > notes.txt <<'EOF'\nhello\nEOF",                    # any newline asks
     "uv run --with pytest --with pyyaml pytest tests/",
     "python3 script.py",
     "bash scripts/build.sh",
@@ -101,6 +101,20 @@ BYPASSES = {
     "env LESSOPEN": ("LESSOPEN='|shred %s' git log", "ask"),
     "env BASH_FUNC_": ("BASH_FUNC_x%%='() { shred; }' ls", "block"),  # not an assignment: an unlisted command
     "env LD_PRELOAD": ("LD_PRELOAD=/tmp/x.so ls", "ask"),
+    # review 3 (advisor trace)
+    "comment hides a newline": ("ls # '\nshred x # '", "ask"),
+    "heredoc delimiter desync": ("cat <<E'O'F\nEOF\nshred x\nE", "ask"),
+    "flag before uv run": ("uv -q run bash -c 'shred x'", "ask"),
+    "flag before npm exec": ("npm --silent exec -c 'shred x'", "ask"),
+    "flag before poetry run": ("poetry -q run sh -c 'shred x'", "ask"),
+    "path-qualified command": ("./ls", "ask"),
+    "bun runs a file": ("bun evil.ts", "ask"),
+    "docker run": ("docker run --rm alpine sh -c 'shred x'", "ask"),
+    "docker exec": ("docker exec app sh", "ask"),
+    "git config alias": ("git config alias.x '!shred y'", "ask"),
+    "git rebase --exec": ("git rebase -i HEAD~3 --exec 'shred x'", "ask"),
+    "git bisect run": ("git bisect run ./evil.sh", "ask"),
+    "git submodule foreach": ("git submodule foreach 'shred x'", "ask"),
 }
 
 

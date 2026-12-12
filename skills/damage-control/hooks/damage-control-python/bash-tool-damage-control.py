@@ -141,12 +141,21 @@ CODE_RUNNERS = {"sh", "bash", "zsh", "dash", "python", "python3", "node", "tsx",
 # Subcommands that run arbitrary code or packages.
 RUNNER_SUBCOMMANDS = {"npm": {"exec", "x"}, "pnpm": {"exec", "dlx"},
                       "bun": {"x", "run", "-e", "--eval", "-p", "--print"},
-                      "uv": {"run", "tool"}, "poetry": {"run"}}
-# Shell syntax that runs code inside another command.
-HIDDEN_CODE = ("$(", "`", "$'", "<(", ">(")
+                      "uv": {"run", "tool"}, "poetry": {"run"},
+                      "docker": {"run", "exec"}, "docker-compose": {"run", "exec"}}
+# bun subcommands that only manage packages or run the test runner; anything
+# else (`bun file.ts`, `bun run`) executes code.
+BUN_SAFE = {"test", "install", "i", "add", "remove", "rm", "build", "pm", "outdated",
+            "update", "upgrade", "audit", "init", "link", "unlink", "why"}
+# Shell syntax that runs code inside another command. A newline asks too:
+# comments and heredoc delimiters can make the scanner and bash disagree on
+# where a line ends, and the scanner does not try to model either.
+HIDDEN_CODE = ("$(", "`", "$'", "<(", ">(", "\n")
 SAFE_ENV = re.compile(r"^(NODE_ENV|CI|FORCE_COLOR|NO_COLOR|TZ|LANG|LC_\w+)$")
 FIND_RUNS = {"-exec", "-execdir", "-ok", "-okdir", "-delete"}
-GIT_RUNS = ("-c", "--config-env", "--exec-path")
+GIT_RUNS = ("-c", "--config-env", "--exec-path", "--exec")
+# git subcommand pairs that run a program: rebase -x, bisect run, submodule foreach.
+GIT_RUN_PAIRS = ({"rebase", "-x"}, {"bisect", "run"}, {"submodule", "foreach"})
 KEYWORDS_DROP = {"if", "then", "else", "elif", "fi", "while", "until", "do",
                  "done", "!", "{", "}", "time", "esac"}
 KEYWORDS_NO_COMMAND = {"for", "case", "select", "in"}
@@ -271,7 +280,7 @@ def analyze_command(command: str, allowed: set) -> Tuple[List[str], str, str]:
         return [], "block", f"Could not parse command for security validation ({exc})"
 
     names: List[str] = []
-    asks: List[str] = [f"'{h}' runs code the hook cannot check" for h in HIDDEN_CODE if h in command]
+    asks: List[str] = [f"{h!r} can run code the hook cannot check" for h in HIDDEN_CODE if h in command]
     for argv, env in parsed:
         asks += [f"setting {v} is not on the safe environment list" for v in env if not SAFE_ENV.match(v)]
         if not argv:
@@ -281,14 +290,21 @@ def analyze_command(command: str, allowed: set) -> Tuple[List[str], str, str]:
         if name not in allowed:
             return names, "block", f"Command '{name}' is not in the allowed commands list"
         args = argv[1:]
-        if name in CODE_RUNNERS:
+        runner_sub = RUNNER_SUBCOMMANDS.get(name, set()).intersection(args)
+        first = next((a for a in args if not a.startswith("-")), None)
+        if "/" in argv[0]:
+            asks.append(f"{argv[0]} runs a file by path, not the allowlisted command")
+        elif name in CODE_RUNNERS:
             asks.append(f"{name} runs code the hook cannot check")
-        elif args and args[0] in RUNNER_SUBCOMMANDS.get(name, ()):
-            asks.append(f"{name} {args[0]} runs code the hook cannot check")
+        elif runner_sub:
+            asks.append(f"{name} {sorted(runner_sub)[0]} runs code the hook cannot check")
+        elif name == "bun" and first is not None and first not in BUN_SAFE:
+            asks.append(f"bun {first} runs code the hook cannot check")
         if name == "find" and FIND_RUNS.intersection(args):
             asks.append("find -exec/-delete runs or deletes beyond the allowlist")
-        if name == "git" and any(a.startswith(GIT_RUNS) for a in args):
-            asks.append("git -c / --config-env / --exec-path can run a program")
+        if name == "git" and (any(a.startswith(GIT_RUNS) or a.lower().startswith("alias.") for a in args)
+                              or any(pair <= set(args) for pair in GIT_RUN_PAIRS)):
+            asks.append("this git invocation can run a program")
 
     if not names:
         return [], "block", "Could not parse command for security validation"
