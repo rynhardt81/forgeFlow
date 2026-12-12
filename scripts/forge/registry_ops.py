@@ -1110,7 +1110,7 @@ def complete_epic(
     Idempotent: an already-`completed` epic returns cleanly (no-op).
 
     Registry-only. The epic FILE frontmatter/header is reconciled by
-    `/audit-task-status` (Req 3) — this does not rewrite the epic body.
+    `forge doctor --status` (Req 3) — this does not rewrite the epic body.
     """
     with registry_write_lock(registry_path):
         registry = load_registry(registry_path)

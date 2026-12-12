@@ -50,7 +50,7 @@ def fit_to_cap(context, slots, cap=OUTPUT_CAP):
         text = context[i]
         note = (f'\n[...{rel} cut to fit the 10,000-char SessionStart cap — '
                 f'Read {rel} in full before relying on project memory. '
-                'Run /reconcile-memory to shrink it.]')
+                'Run /remember prune to shrink it.]')
         context[i] = text[:max(0, len(text) - over - len(note))] + note
     out = '\n'.join(context)
     if len(out) > cap:

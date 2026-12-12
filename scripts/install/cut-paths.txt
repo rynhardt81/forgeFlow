@@ -154,3 +154,9 @@ skills/fix-bug/FAN-OUT.md
 skills/vet-idea/
 skills/compass/
 scripts/forge/worktree_safe_cleanup.py
+
+# 2026-12-12 — lean loop: merged or handed to built-ins.
+skills/reconcile-memory/
+skills/audit-task-status/
+skills/triage-incident/
+skills/audit-rules/

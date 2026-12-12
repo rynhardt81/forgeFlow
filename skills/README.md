@@ -23,7 +23,6 @@ One directory per skill. Each skill's `SKILL.md` is its entry point: frontmatter
 | `/refactor` | Risk-scaled refactoring with behavior verification |
 | `/release` | Version + changelog + tag, with release-safety checklist |
 | `/build` | Stack-aware production build routing |
-| `/triage-incident` | Production incident → reproduce → fix → postmortem |
 
 ## CI economics
 
@@ -42,8 +41,6 @@ One directory per skill. Each skill's `SKILL.md` is its entry point: frontmatter
 | `/grilling` | Relentless design-tree interview in rounds, recommended answer per question (`--docs` also maintains the glossary + ADRs) |
 | ISA (skill) | Ideal-state criteria + verification trail (Scaffold, CheckCompleteness, Interview) |
 | `/security-audit` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
-| `/audit-rules` | Advisory audit of CLAUDE.md + rules for staleness/contradiction |
-| `/audit-task-status` | Reconcile task/epic statuses against the registry |
 | `/audit-code-map` | (Re)generate `docs/code-map.md` + JSON for the MCP server |
 
 ## Knowledge & context
@@ -52,7 +49,6 @@ One directory per skill. Each skill's `SKILL.md` is its entry point: frontmatter
 |-------|---------|
 | `/remember` | Manual knowledge capture → `docs/project-memory/` |
 | `/domain-modeling` | Sharpen the domain language: challenge terms, write `GLOSSARY.md` inline, offer ADRs only when they earn one |
-| `/reconcile-memory` | Trim bloated memory files to what earns its per-session cost |
 | `/refresh-project-context` | Sync CLAUDE.md + project docs with reality |
 
 ## Design

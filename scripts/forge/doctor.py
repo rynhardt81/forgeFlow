@@ -412,7 +412,7 @@ def check_memory(ctx: DoctorContext) -> CheckResult:
             summary=", ".join(sizes),
             findings=findings,
             hint=(
-                "run /reconcile-memory — it routes narrative entries to the "
+                "run /remember prune — it routes narrative entries to the "
                 "on-demand files and drops stale ones, which costs nothing per "
                 "session instead of everything"
             ),
@@ -577,7 +577,7 @@ def check_startup_context(ctx: DoctorContext) -> CheckResult:
         hint=(
             "keep CLAUDE.md/AGENTS.md to what every session needs and point to the "
             "rest (an @import still loads at launch — a plain path does not); scope "
-            "advisory sidecars with paths:; run /reconcile-memory for memory; "
+            "advisory sidecars with paths:; run /remember prune for memory; "
             "/skill-doctor in Claude Code shows which skills cost context and go unused"
         ),
     )

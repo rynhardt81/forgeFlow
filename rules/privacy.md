@@ -28,7 +28,7 @@ A feature that adds a new personal-data element updates this table in the same P
 
 ## Breach basics
 
-If personal data is exposed: contain, assess scope with queries (which rows/users), record a timeline, and notify per the applicable law (POPIA: the Information Regulator and affected subjects "as soon as reasonably possible"). Keep the postmortem in `docs/debug/` — breaches are incidents (`/triage-incident`).
+If personal data is exposed: contain, assess scope with queries (which rows/users), record a timeline, and notify per the applicable law (POPIA: the Information Regulator and affected subjects "as soon as reasonably possible"). Keep the postmortem in `docs/debug/` — breaches are incidents (`/fix-bug` incident path).
 
 ## New-project hook
 

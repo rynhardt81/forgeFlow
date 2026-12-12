@@ -29,34 +29,6 @@
       ]
     },
     {
-      "name": "audit-rules",
-      "command": "/audit-rules",
-      "path": "skills/audit-rules/SKILL.md",
-      "category": "quality",
-      "agents": [],
-      "flags": [
-        "--stale-months=<n>",
-        "--include-skills",
-        "--output=<path>"
-      ],
-      "prerequisites": [],
-      "creates": [
-        "rules-audit-report"
-      ]
-    },
-    {
-      "name": "audit-task-status",
-      "command": "/audit-task-status",
-      "path": "skills/audit-task-status/SKILL.md",
-      "category": "quality",
-      "agents": [],
-      "flags": [],
-      "prerequisites": [],
-      "creates": [
-        "task-status-audit-report"
-      ]
-    },
-    {
       "name": "build",
       "command": "/build",
       "path": "skills/build/SKILL.md",
@@ -366,19 +338,6 @@
       ]
     },
     {
-      "name": "reconcile-memory",
-      "command": "/reconcile-memory",
-      "path": "skills/reconcile-memory/SKILL.md",
-      "category": "knowledge",
-      "agents": [],
-      "subcommands": [],
-      "flags": [],
-      "prerequisites": [],
-      "creates": [
-        "memory-reconcile-plan"
-      ]
-    },
-    {
       "name": "refactor",
       "command": "/refactor",
       "path": "skills/refactor/SKILL.md",
@@ -541,30 +500,6 @@
       "category": "initialization"
     },
     {
-      "name": "triage-incident",
-      "command": "/triage-incident",
-      "path": "skills/triage-incident/SKILL.md",
-      "category": "development",
-      "agents": [
-        "security-boss"
-      ],
-      "phases": [
-        "assess",
-        "stabilize",
-        "reproduce",
-        "fix",
-        "verify-prod",
-        "postmortem"
-      ],
-      "flags": [],
-      "prerequisites": [],
-      "creates": [
-        "incident-postmortem",
-        "prevention-tasks"
-      ],
-      "hooks": {}
-    },
-    {
       "name": "grilling",
       "command": "/grilling",
       "path": "skills/grilling/SKILL.md",
@@ -658,8 +593,7 @@
       "skills": [
         "fix-bug",
         "new-feature",
-        "refactor",
-        "triage-incident"
+        "refactor"
       ]
     },
     "workflow": {
@@ -707,9 +641,7 @@
     "quality": {
       "description": "Quality assurance and auditing",
       "skills": [
-        "audit-rules",
         "audit-code-map",
-        "audit-task-status",
         "grilling",
         "codebase-design",
         "improve-codebase-architecture"
@@ -764,19 +696,14 @@
       "security hooks": "damage-control",
       "refresh context": "refresh-project-context",
       "update claude md": "refresh-project-context",
-      "audit rules": "audit-rules",
-      "audit governance": "audit-rules",
-      "prune rules": "audit-rules",
-      "stale rules": "audit-rules",
-      "over-prompting": "audit-rules",
       "security review": "security-audit",
       "review for vulnerabilities": "security-audit",
       "business logic flaws": "security-audit",
       "check security before shipping": "security-audit",
-      "incident": "triage-incident",
-      "production is down": "triage-incident",
-      "crash spike": "triage-incident",
-      "sentry alert": "triage-incident",
+      "incident": "fix-bug",
+      "production is down": "fix-bug",
+      "crash spike": "fix-bug",
+      "sentry alert": "fix-bug",
       "grill me": "grilling",
       "grill with docs": "grilling",
       "stress-test my plan": "grilling",

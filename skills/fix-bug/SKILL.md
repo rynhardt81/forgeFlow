@@ -1,6 +1,6 @@
 ---
 name: fix-bug
-description: Disciplined bug fixing — a tight feedback loop that goes red on this bug before any theory, minimised repro, ranked falsifiable hypotheses, root cause before fix, regression test always; production fast path included. Hands off to /create-pr. Use when fixing any bug, error, test failure or performance regression, or when the user says "diagnose" / "debug this".
+description: Disciplined bug fixing — a tight feedback loop that goes red on this bug before any theory, minimised repro, ranked falsifiable hypotheses, root cause before fix, regression test always; production incidents included (stabilise, verify in prod, postmortem). Hands off to /create-pr. Use when fixing any bug, error, test failure or performance regression, or when the user says "diagnose" / "debug this".
 hooks:
   Stop:
     - hooks:
@@ -32,7 +32,7 @@ This discipline governs whatever debugging plugins are installed. Two hard gates
 | 3. Minimise · 4. Hypothesise and instrument | Before writing any fix |
 | 5. Fix + regression test | Writing the fix; the correct-seam rule and optional test lock |
 | 6. Verify and clean up | After the fix |
-| Production incident fast path · `INCIDENT.md` | The bug is live in production |
+| Production incident path · `INCIDENT.md` | The bug is live in production — stabilise, fix, verify in prod, postmortem |
 | `_shared/task-triage.md` | Fast path step 5 / no-seam finding — filing a follow-up |
 | Debug doc · `DEBUG-DOC.md` | The investigation spans hypotheses or sessions |
 | 7. Ship / Rules | Second confirmation stop, commit, `/create-pr` hand-off |
@@ -103,7 +103,7 @@ Once it's red, shrink the repro to the **smallest scenario that still goes red**
 
 ## Production incident fast path
 
-Live in production (outage, data corruption, all-users breakage) → follow `INCIDENT.md`: speed over ceremony, never skipping verification. The regression test may be deferred **only** by filing the follow-up task before merging and naming it in the PR body. For full incident handling, use `/triage-incident`.
+Live in production → follow `INCIDENT.md` (stabilise, fix, verify in production, postmortem).
 
 ## Debug doc (gnarly bugs only)
 

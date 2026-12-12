@@ -1,14 +1,12 @@
-# Production incident fast path
+# Production incident path
 
-> The compressed flow SKILL.md routes to when the bug is live in production. The gates in SKILL.md still apply.
+> SKILL.md routes here when the bug is live for users (outage, data corruption, a crash-rate or error spike). The gates in SKILL.md still apply: speed over ceremony, never skipping verification.
 
-When the bug is live in production (outage, data corruption, all-users breakage), compress the flow — speed over ceremony, but never skip verification:
+1. **Assess — how bad, how many, since when.** Pull the real signal before theorising: error tracker (frequency, first seen, affected users, release tag, stack trace) or platform/server logs — one concrete failing event with a timestamp. First-seen lining up with a release or flag flip is the prime suspect. Data loss or security exposure → stabilise first.
+2. **Stabilise.** When users are actively harmed, take the fastest reversible mitigation first: roll back (the rollback you verified at release time, `rules/release-engineering.md`), flip the flag back, pause the runaway job or rate-limit. Record what and when (first timeline entry). Mitigation is never the fix.
+3. **Reproduce.** No fix until the failure is captured: the failing request as `curl -i`, the `SELECT` showing bad state, the crash on a local build pointed at staging. Truly unreproducible → capture trace + logs + affected rows, mark the hypothesis unconfirmed, and ship instrumentation that would confirm it.
+4. **Fix.** Branch `hotfix/<slug>` from the deployed tag or branch; smallest diff that stops the bleeding; ship through `/create-pr`. The regression test goes in the hotfix PR when it can be written quickly (the reproduction usually is the test). If speed genuinely cannot wait, file the follow-up with `forge task add` **before** merging and name it in the PR body — apply `_shared/task-triage.md` first; hard floors are never deferred. Schema involved → `rules/migrations.md`.
+5. **Verify in production.** The incident is not over at merge: the failing request now succeeds, the error stops accruing on the fixed release, the crash-free rate recovers. Name the number you watched and what it showed. Note the backport to main in the PR body.
+6. **Postmortem.** `docs/debug/incident-YYYY-MM-DD-<slug>.md`, one page: timeline, impact (users × duration), root cause, why it was not caught, what prevents the class. Then `/remember bug "<root cause>"`; prevention work as tasks (triage rule; usually Deferred, unless the failure class is live and recurring); if a gate or skill should have caught it, add an eval case (`tests/evals/README.md`). A follow-up that needs a product decision goes to `/intent`.
 
-1. Branch `hotfix/<slug>` from the deployed tag/branch.
-2. Assess blast radius; if rollback or a feature flag mitigates faster than a fix, do that first.
-3. Minimal diff — the smallest change that stops the bleeding.
-4. Verify with a live probe against the affected environment (step 2's evidence applies).
-5. The regression test ships in the hotfix PR when it can be written quickly (the reproduction from step 4 usually IS the test). If shipping speed genuinely can't wait, file the follow-up task via `forge task add` BEFORE merging and name it in the PR body — an unfiled deferral is a dropped gate, not a fast path. **Before filing, apply `skills/_shared/task-triage.md`** — Deferred is the default (`--epic E99`); hard floors (schema/auth/money/security) are never deferred.
-6. Ship, then note the backport to main in the PR body. Deep root-causing lands in the same follow-up task.
-
-For full incident handling (stabilize → postmortem → prevention tasks), use `/triage-incident`.
+Every incident produces one postmortem file. Personal-data exposure is an incident too (`rules/privacy.md`).

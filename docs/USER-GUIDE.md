@@ -171,7 +171,7 @@ python3 .claude/scripts/forge/forge.py epic status E99 in_progress
 
 Mis-filed? `task move T900 --epic E01` reassigns it — registry, body file and frontmatter together.
 
-**What to defer** is governed by `skills/_shared/task-triage.md`: answer *"what breaks if this ships later?"* — **Blocker** (fold into the current task, or make it a `--deps` edge), **Next** (active epic), or **Deferred** (`--epic E99`). Deferred is the default. Hard floors — schema, auth, money paths, security — are never deferred by default; `/audit-task-status` flags one that is.
+**What to defer** is governed by `skills/_shared/task-triage.md`: answer *"what breaks if this ships later?"* — **Blocker** (fold into the current task, or make it a `--deps` edge), **Next** (active epic), or **Deferred** (`--epic E99`). Deferred is the default. Hard floors — schema, auth, money paths, security — are never deferred by default; `forge doctor --status` flags one that is.
 
 ### Skills
 
@@ -258,7 +258,6 @@ Every skill is slash-invocable except ISA, which workflows invoke; the canonical
 | `/new-project` | Initialize PRD, ADRs, tasks, 4-tier docs |
 | `/new-feature` | Add feature with ISA scaffold at E3+ |
 | `/fix-bug` | Reproduce → root cause → fix → regression test → verify |
-| `/triage-incident` | Production incident → stabilize → reproduce → fix → verify in prod → postmortem |
 | `/run-epic E##` | Autonomously work through an epic — caps, 3-failure halt, PR per task |
 | `/refactor` | Risk-scaled refactor with behavior verification |
 | `/create-pr` | PR with pre-flight review gate + review-feedback loop + merge-order |
@@ -274,8 +273,6 @@ Every skill is slash-invocable except ISA, which workflows invoke; the canonical
 | `/refresh-project-context` | Sync CLAUDE.md + project docs with reality |
 | `/damage-control` | Install/configure defense-in-depth blocking security hooks |
 | `/audit-code-map` | (Re)generate `docs/code-map.md` + JSON for the MCP server |
-| `/audit-rules` | Advisory audit of rules and CLAUDE.md for staleness/contradiction |
-| `/audit-task-status` | Align task/epic statuses with the registry (registry is truth) |
 | `/frontend-design` | Design direction (defers to native plugin when installed) |
 
 Full command index: [CHEATSHEET.md](../CHEATSHEET.md)
@@ -333,7 +330,7 @@ Choose scope; Structural mode runs undefined-name checks on Python projects.
 
 Forge Flow's lifecycle doesn't end at the merge. For work in production:
 
-- **`/triage-incident`** — production incident workflow: assess (Sentry/logs) → stabilize → reproduce → fix via `/fix-bug`'s prod fast path → verify in prod → postmortem + prevention tasks filed back to the registry.
+- **`/fix-bug` incident path** — production incidents: assess → stabilize → reproduce → fix → verify in prod → postmortem + prevention tasks filed back to the registry.
 - **Domain rules** (`.claude/rules/`, read on-demand, not auto-loaded): `migrations.md` gates any schema/DDL/model change (Algorithm Gate E — backup verified, paired rollback, expand/contract shape); `release-engineering.md` covers rollback mechanics, staged rollout, and feature-flag inventory before anything ships; `privacy.md` covers POPIA/GDPR — data inventory, lawful basis, and children's/health data handling for any work touching personal data.
 - **Dependency hygiene templates**: `templates/renovate.json` and `templates/dependency-scan.yml` — drop into a project for automated dependency updates and CVE surveillance.
 - **Duplication gate**: `templates/duplication-check.yml` — copy to `.github/workflows/`; fails a pull request that adds any copy-pasted block (jscpd, compared against the base branch, so existing clones don't block adoption). `/new-project` installs it.

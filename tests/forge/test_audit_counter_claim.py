@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "skills" / "audit-task-status" / "scripts"))
+sys.path.insert(0, str(REPO_ROOT / "scripts" / "forge"))
 
 from audit_status import parse_counter_claim  # noqa: E402
 
@@ -84,7 +84,7 @@ def test_falls_back_to_whole_text_when_counter_is_not_on_a_header_line():
 import json  # noqa: E402
 import subprocess  # noqa: E402
 
-AUDIT = REPO_ROOT / "skills" / "audit-task-status" / "scripts" / "audit_status.py"
+AUDIT = REPO_ROOT / "scripts" / "forge" / "audit_status.py"
 
 
 def _fixture_project(tmp_path: Path, epic_body: str) -> Path:

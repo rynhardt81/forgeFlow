@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
 """Audit Forge Flow task-status alignment across the three layers.
 
-The registry (docs/tasks/registry.json) is the source of truth. This script is
-READ-ONLY — it detects drift and prints a report; it never edits anything. The
-fixes (epic-file counters, stale table rows) are small targeted edits the skill
-applies by hand, because epic files are human-authored prose.
+Run as `forge doctor --status`. The registry (docs/tasks/registry.json) is the
+source of truth: reconcile every other layer TO it, never the reverse (a
+registry status that contradicts a merged PR is a `forge task` transition, not
+a doc edit). READ-ONLY — it detects drift; it never edits anything.
+
+How to fix what it reports:
+  - task-file frontmatter: `consistency-banner.py --fix` auto-corrects it.
+  - epic files (human prose): edit by hand — rewrite the counter line, fix the
+    status token of rows that exist (find the Status column by header), and the
+    `**Status:**` header of an all-terminal epic. Do not backfill missing rows;
+    epics may list only headline tasks.
+  - missing body files: `forge task reconcile-files` (dry run), then `--apply`.
+Treat findings as candidates: spot-check each against the registry and file.
 
 Reports:
   1. task-file frontmatter `status:` that disagrees with the registry
@@ -382,7 +391,7 @@ def backlog_health(root: Path) -> dict:
     return {"epics": epics, "violations": violations}
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--project-root", type=Path, default=None)
     ap.add_argument("--json", action="store_true", help="machine-readable output")
@@ -391,7 +400,7 @@ def main() -> int:
         action="store_true",
         help="also fail (rc=1) on stale counters / missing body files",
     )
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     root = args.project_root or find_project_root(Path.cwd())
     tasks = load_registry(root)
