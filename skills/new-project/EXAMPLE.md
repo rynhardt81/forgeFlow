@@ -13,10 +13,14 @@ Illustrative only: question count, stack choices, epic and task counts all come 
 ```
 User: /new-project "Invoice tracker for a small workshop — customers, invoices, payment status"
 
-Phase 2 Discovery (5 questions):
-  what's the smallest shippable version? who uses it (owner only, or staff)?
+Phase 2 Discovery — /grilling rounds, each question with a recommended answer:
+  round 1: smallest shippable version? who uses it (owner only, or staff)?
   stack preference? any accounting-system integration? personal data → yes
   (customer names/contacts) → rules/privacy.md flagged, recorded in PRD.
+  round 2 (stateful-policy checklist, per invoice and per payment):
+  sent invoice editable? → no, credit note only (recommended, accepted).
+  paid invoice reopenable? → no. customer with invoices deletable? →
+  deactivate only. payment allocated to a voided invoice? → refused.
 
 Phase 3 PRD → docs/prd.md
   Vision / Goals (G1 track invoices, G2 payment status at a glance) /
