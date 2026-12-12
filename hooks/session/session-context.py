@@ -338,7 +338,6 @@ def main():
             agent_workflow = extract_from_table(session_content, 'Active Agent', 'Workflow') or 'unknown'
             agent_phase = extract_from_table(session_content, 'Active Agent', 'Phase') or 'unknown'
             context.append(f'AG:{active_agent}@{agent_workflow}:{agent_phase}')
-            context.append(f'->Reload {active_agent} summary to resume')
             write_env_var(env_file, 'FORGE_ACTIVE_AGENT', active_agent)
     else:
         context.append('S:NONE')
@@ -354,7 +353,10 @@ def main():
         done = sum(1 for t in tasks if t.get('status') == 'completed')
         total = len(tasks)
 
-        context.append(f'T:{done}/{total}|R{ready}|A{prog}')
+        nxt = [t for t in tasks if t.get('status') == 'in_progress'] or sorted(
+            (t for t in tasks if t.get('status') == 'ready'),
+            key=lambda t: (t.get('priority') if isinstance(t.get('priority'), int) else 99, str(t.get('id'))))
+        context.append(f'T:{done}/{total}|R{ready}|A{prog}' + (f'|next:{nxt[0].get("id")}' if nxt else ''))
         write_env_var(env_file, 'FORGE_TASKS_READY', str(ready))
         write_env_var(env_file, 'FORGE_TASKS_IN_PROGRESS', str(prog))
         write_env_var(env_file, 'FORGE_TASKS_COMPLETED', str(done))
@@ -440,32 +442,6 @@ def main():
                 context.append(facts_content)
                 context.append('===')
         except (OSError, IOError):
-            pass
-
-    # --- Code Map Injection ---
-    # Auto-regenerate if stale and inject summary block so Claude knows project
-    # structure on every session start. Cap runtime so a slow regen never blocks.
-    # Try both layouts: deployed (skills under .claude/) and framework-dev (skills at root).
-    code_map_tool = None
-    for candidate in (
-        claude_dir / 'skills' / 'audit-code-map' / 'Tools' / 'code_map.py',
-        project_root / 'skills' / 'audit-code-map' / 'Tools' / 'code_map.py',
-    ):
-        if candidate.exists():
-            code_map_tool = candidate
-            break
-    if code_map_tool:
-        try:
-            result = subprocess.run(
-                ['python3', str(code_map_tool), '--ensure-fresh', '--root', str(project_root)],
-                capture_output=True, text=True, timeout=8,
-            )
-            map_summary = (result.stdout or result.stderr).strip()
-            if map_summary:
-                context.append('')
-                context.append(map_summary)
-        except (subprocess.SubprocessError, OSError):
-            # Never block SessionStart on code-map issues
             pass
 
     # --- Path-Scoped Skills Surfacing ---

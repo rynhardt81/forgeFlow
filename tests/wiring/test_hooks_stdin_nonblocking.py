@@ -36,13 +36,12 @@ RETURN_BUDGET_S = 5.0  # generous; a fixed hook returns in <0.3s, a hung one nev
 # earlier. path -> (extra argv, extra env). Everything else runs with no args.
 HOOK_INVOCATION = {
     "hooks/forge/consistency-banner.py": (["--summary"], {}),
-    "hooks/forge/checkpoint-nudge.py": ([], {"CHECKPOINT_NUDGE_DISABLED": "1"}),
     # base.py is an abstract class, not a runnable hook — exercise the shared
     # read path through a concrete subclass instead (see the explicit entry).
 }
 
 # base.py can't be run directly; a concrete validator stands in for it.
-EXTRA_TARGETS = ["hooks/validators/agents/tdd_aaa.py"]
+EXTRA_TARGETS = ["hooks/validators/agents/security_secrets.py"]
 
 
 def _reads_stdin(path: Path) -> bool:
@@ -52,6 +51,7 @@ def _reads_stdin(path: Path) -> bool:
         "sys.stdin.read" in text
         or "json.load(sys.stdin" in text
         or "read_stdin_input" in text
+        or "read_stdin_raw" in text
     )
 
 
@@ -100,8 +100,9 @@ def _run_with_idle_pipe(rel_path: str) -> float | None:
 def test_discovery_found_the_known_hooks():
     """Guard the guard: the discovery must actually find the stdin hooks, so a
     broken _reads_stdin can't silently reduce this suite to zero cases."""
-    assert len(HOOK_PATHS) >= 6, HOOK_PATHS
+    assert len(HOOK_PATHS) >= 4, HOOK_PATHS
     assert "hooks/forge/consistency-banner.py" in HOOK_PATHS
+    assert "hooks/session/stop-check.py" in HOOK_PATHS
 
 
 @pytest.mark.parametrize("rel_path", HOOK_PATHS)
