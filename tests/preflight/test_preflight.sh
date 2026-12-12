@@ -200,15 +200,14 @@ else
     fail "ISC-9b" "preflight.py or script_generator.py fails to import siblings when run as a script (hook would fail at push time)"
 fi
 
-# ------------- ISC-10: shared classifier referenced, not embedded ------------
-if [[ -f skills/_shared/ci-failure-classifier.md ]] && \
-   grep -q "pr-test-analyzer" skills/_shared/ci-failure-classifier.md && \
-   [[ $(grep -c "pr-test-analyzer" skills/diagnose-ci/SKILL.md) == "0" ]] && \
-   [[ $(grep -c "pr-test-analyzer" skills/preflight-ci/SKILL.md) == "0" ]]
+# ------------- ISC-10: one failure table (diagnose-ci), preflight points at it --
+if grep -q "## Step 2: Classify" skills/diagnose-ci/SKILL.md && \
+   grep -q "diagnose-ci/SKILL.md" skills/preflight-ci/SKILL.md && \
+   [[ $(grep -c "pr-review-toolkit" skills/diagnose-ci/SKILL.md skills/preflight-ci/SKILL.md | awk -F: '{s+=$2} END {print s}') == "0" ]]
 then
     pass "ISC-10"
 else
-    fail "ISC-10" "classifier not centralized or skills still embed routing table"
+    fail "ISC-10" "failure table not in diagnose-ci, or a skill still routes to pr-review-toolkit"
 fi
 
 # ------------- ISC-11: disable-git-hook idempotency --------------------------
@@ -232,11 +231,11 @@ else
     fail "ISC-12" "create-pr missing Step 3.6 wiring"
 fi
 
-# ------------- ISC-13: CLAUDE.md routing table names /preflight-ci -----------
-if grep -qE '^\|.*`/preflight-ci`' CLAUDE.md; then
+# ------------- ISC-13: the routing table (skills/README.md) names /preflight-ci --
+if grep -qE '^\|.*`/preflight-ci`' skills/README.md; then
     pass "ISC-13"
 else
-    fail "ISC-13" "no /preflight-ci row in CLAUDE.md skills table"
+    fail "ISC-13" "no /preflight-ci row in the skills/README.md routing table"
 fi
 
 # ------------- ISC-14 (anti): no forbidden git/gh push calls -----------------

@@ -14,7 +14,7 @@ Why the mirror exists and how `.forge/preflight/<job>.sh` is generated from the 
 
 ## Why this exists
 
-GitHub Actions monthly minutes cap hard on solo-dev plans. Every push that fails CI burns the full job matrix on a known-red commit. `/diagnose-ci` already closes the post-failure side — read the failed logs, route to the right specialist, propose a fix. This skill closes the pre-push side: catch the same failure class **before** the push, with the exact commands CI runs.
+GitHub Actions monthly minutes cap hard on solo-dev plans. Every push that fails CI burns the full job matrix on a known-red commit. `/diagnose-ci` already closes the post-failure side — read the failed logs, find the cause, propose a fix. This skill closes the pre-push side: catch the same failure class **before** the push, with the exact commands CI runs.
 
 The mirror is **workflow-derived, not hand-maintained**. Whatever your `.github/workflows/*.yml` declares as `run:` steps for PR-trigger jobs, this skill executes locally. Drift between workflow and mirror is detected and surfaced.
 

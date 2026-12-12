@@ -1,6 +1,6 @@
 ---
 name: preflight-ci
-description: Mirrors GitHub Actions CI locally before push. Derives gating jobs from `.github/workflows/*.yml`, generates committed bash scripts at `.forge/preflight/<job>.sh`, executes them, and routes failures to the same `pr-review-toolkit` specialists `/diagnose-ci` uses. Proactive twin of `/diagnose-ci` — exists to keep failing pushes from burning Actions minutes. Local execution only — never pushes, commits, or invokes `gh run rerun`. Use when about to push or open a PR on a repo with GitHub Actions workflows, or after changing a workflow (`--regenerate`). NOT FOR diagnosing a CI run that already failed (/diagnose-ci).
+description: Mirrors GitHub Actions CI locally before push. Derives gating jobs from `.github/workflows/*.yml`, generates committed bash scripts at `.forge/preflight/<job>.sh`, executes them, and diagnoses red jobs inline the way `/diagnose-ci` does. Proactive twin of `/diagnose-ci` — exists to keep failing pushes from burning Actions minutes. Local execution only — never pushes, commits, or invokes `gh run rerun`. Use when about to push or open a PR on a repo with GitHub Actions workflows, or after changing a workflow (`--regenerate`). NOT FOR diagnosing a CI run that already failed (/diagnose-ci).
 ---
 
 # /preflight-ci
@@ -13,7 +13,7 @@ Runs the gating-CI matrix locally before push to spare Actions minutes. The mirr
 |-----------------|------------|
 | `GENERATION.md` | Why this exists; Step 2 — script shape, refused steps, project shims, Compose port/password rewrites and `.env` discovery, `pyproject.toml` overrides, step `if:` translation, gotchas |
 | `REPORT.md` | Step 6 — report template; how self-skipped and `INCOMPLETE` jobs are shown in `--quick`, full and `--json` output |
-| `_shared/ci-failure-classifier.md` | Step 5 — classifying a red job and the specialist dispatch prompt |
+| Step 5 (below) | A red job — classify it with `/diagnose-ci`'s Step 2 table |
 | Exit codes (below) | A caller needs to act on the result |
 
 ## Exit codes
@@ -23,7 +23,7 @@ Runs the gating-CI matrix locally before push to spare Actions minutes. The mirr
 | `0` | All green; safe to push |
 | `2` | Drift detected; refused to execute stale scripts |
 | `3` | At least one gating job failed |
-| `4` | Degraded (no workflows, `pr-review-toolkit` missing, etc.) |
+| `4` | Degraded (no workflows found, etc.) |
 | `5` | Nothing failed, but a job self-skipped or ran without a gating `uses:` step — that coverage did NOT run locally |
 
 `5` is never folded into `0`: machine consumers read only the exit code. The **pre-push hook waves `5` through** with a warning (an absent local stack must not block a push; CI still runs the job); **`/create-pr --preflight` blocks on it** (a PR gate is cheap to re-run).
@@ -80,13 +80,11 @@ For each gating job (or just `--only <name>`), run `bash .forge/preflight/<job>.
 
 ## Step 5: Route failures
 
-For any red job, classify the stderr tail against `skills/_shared/ci-failure-classifier.md` and dispatch the matching `pr-review-toolkit` specialist via the Task tool. Use the shared dispatch prompt template from that file.
-
-**Graceful degradation**: if `pr-review-toolkit` is not installed, fall back to printing the first 80 lines of the failing job's stderr and exit non-zero (4 — degraded).
+For any red job, read its stderr tail here and classify it with `/diagnose-ci`'s Step 2 table: root cause in one sentence, the minimal fix (`file:line`). No subagent: the output is short.
 
 ## Step 6: Report
 
-Per-job ✅/❌/⏭️ summary with branch, job count, duration and drift; specialist diagnosis appended when red (template: REPORT.md).
+Per-job ✅/❌/⏭️ summary with branch, job count, duration and drift; diagnosis appended when red (template: REPORT.md).
 
 - **Self-skipped job** — ran, found its infra absent, printed `FORGE_SKIP: <reason>` and exited 0. Reported as SKIPPED, never green; **the "safe to push" line is withheld whenever anything skipped**; exit `5`. To actually run it, bring the dependency up (`docker compose up -d`) and re-run.
 - **Hollowed job (`INCOMPLETE`)** — its `run:` steps passed but a dropped `uses:` step is not on `LOCALLY_INERT_ACTIONS` (`script_generator.py`; a denylist of inert actions, so an unknown action counts as lost work). Exit `5`.
@@ -96,7 +94,7 @@ Per-job ✅/❌/⏭️ summary with branch, job count, duration and drift; speci
 | Caller | How it invokes |
 |--------|----------------|
 | Direct (user) | `/preflight-ci` in any chat — runs against current branch |
-| `/create-pr` | Step 3.6 (when `--preflight` flag is on) — runs preflight before specialist diff-review |
+| `/create-pr` | Step 3.6 (when `--preflight` flag is on) — runs preflight before the two-axis review |
 | Pre-push hook | `.git/hooks/pre-push` — runs only when a locked in-progress task has `preflight_required: true` |
 
 ## Pre-push hook lifecycle
@@ -112,7 +110,7 @@ The hook is installed by default during `install.sh --mode refresh-v3`. It reads
 
 - **No pushes.** This skill never invokes `git push`, `gh run rerun`, `gh pr create`, or `gh pr edit`. It runs CI locally and reports. The user decides what to push.
 - **Workflow files are source of truth.** No hand-maintained mirror config; drift between `.github/workflows/` and `.forge/preflight/` is detected.
-- **Shared classifier with `/diagnose-ci`.** Failure routing lives in `skills/_shared/ci-failure-classifier.md`. Both skills `@see` it; neither embeds its own copy.
+- **Shared classifier with `/diagnose-ci`.** The failure table lives in `diagnose-ci/SKILL.md` Step 2; this skill points at it.
 - **Generated scripts are committed.** `.forge/preflight/*.sh` lives in the repo so the parity layer is diff-reviewable.
 - **Hook is opt-out per task, not per repo.** Tasks declare `preflight_required` at creation; doc-only commits push silently.
 - **Green is "very likely green on CI", not guaranteed** — `uses:` steps don't mirror and macOS/Ubuntu tooling differs (GENERATION.md → Gotchas).

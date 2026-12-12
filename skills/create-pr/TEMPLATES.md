@@ -198,9 +198,7 @@ When `/create-pr` Step 3.7 surfaces NICE-TO-HAVE findings (or a `--proceed-anywa
 ```markdown
 ## Pre-flight notes
 
-Specialist review (pr-review-toolkit) and the two axes:
-- [code-reviewer] `path/to/file.ts:42` — naming inconsistency, deferred (low risk)
-- [pr-test-analyzer] `tests/auth.test.ts:18` — edge case missing, follow-up T### opened
+The two axes (and security when run):
 - [standards] `src/pricing.ts:88` — possible Feature Envy (judgement call), deferred
 - [spec] scope creep: retry wrapper not asked for by T###, kept (two-way door)
 

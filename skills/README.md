@@ -91,7 +91,6 @@ Route by the first matching row; a skill that hands off to the next one (new-fea
 
 ## Shared infrastructure
 
-- `_shared/ci-failure-classifier.md` — single source of CI-failure routing, used by `/preflight-ci`, `/diagnose-ci`, and `/create-pr`
 - `_shared/continuity-preservation.md` — what a handoff/continuation artifact must preserve across a context boundary, used by `/reflect handoff`, `/reflect resume`, and `templates/session.md`
 - `_shared/skill-authoring.md` — how a skill is laid out (router `SKILL.md` + `## Index`, budgets, one-level references); enforced by `tests/wiring/test_skill_structure.py`
 
