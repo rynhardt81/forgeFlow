@@ -87,7 +87,7 @@ python3 .claude/scripts/forge/forge.py specialist add <name> --domain "..."
 
 ---
 
-## Lifecycle skills (all 24)
+## Lifecycle skills
 
 | Skill | Purpose |
 |-------|---------|
@@ -95,15 +95,15 @@ python3 .claude/scripts/forge/forge.py specialist add <name> --domain "..."
 | `/create-pr` | PR with pre-flight review gate + review-feedback loop + merge-order |
 | `/run-epic E##` | Drain one epic autonomously — caps, 3-failure halt, PR per task |
 | `/fix-bug` | Reproduce → root-cause → fix → regression test → verify |
-| `/new-feature` | Scoped feature flow, ISA at E3+, ships via `/create-pr` |
-| `/new-project` | Initialize project — PRD, ADRs, tasks, populated reference docs |
+| `/new-feature` | Plan → `/tdd` → verify → `/create-pr`, inline |
+| `/new-project` | The one planning entry: grilling → spec → short tickets (`--current`, `--change`) |
 | `/migrate` | Onboard existing project / upgrade framework version |
 | `/refactor` | Risk-scaled refactoring, behavior verified |
 | `/release` | Version + changelog + tag + release-safety checklist |
 | `/build` | Stack-aware build routing (EAS/Vercel/Supabase/Docker) |
 | `/preflight-ci` | Mirror GitHub Actions locally before push; pre-push hook |
 | `/diagnose-ci` | Diagnose failed Actions runs locally — no blind retry-pushing |
-| ISA (skill) | Ideal-state criteria + verification trail (Scaffold, CheckCompleteness, Interview) |
+| `/ISA` | Opt-in separate verification trail (hard-floor tasks) |
 | `/security-audit` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
 | `/audit-code-map` | (Re)generate `docs/code-map.md` + JSON for the MCP server |
 | `/remember` | Manual knowledge capture → `docs/project-memory/` |
@@ -117,8 +117,9 @@ Canonical roster: `skills/skills-manifest.json`. Human index: `skills/README.md`
 
 ## Effort tiers
 
-| Tier | Scope | ISA |
-|------|-------|-----|
+E1 trivial · E2 single-domain · E3 multi-file, planned · E4 architectural. The tier picks the model route for any subagent (`skills/_shared/model-routing.md`); acceptance criteria and checks live in the ticket at every tier.
+
+------|-------|-----|
 | E1 | Trivial, fast-path | none |
 | E2 | Single-domain substantial | inline criteria checklist |
 | E3 | Multi-file, planned | ISA document |

@@ -4,7 +4,7 @@ Forge Flow includes material adapted from the projects below. Each ported file n
 
 ## mattpocock/skills
 
-Source: https://github.com/mattpocock/skills (v1.3.1; `tdd` from v1.3.2). Adapted into the skills, rules and shared guides listed in each file's credits.
+Source: https://github.com/mattpocock/skills (v1.3.1; `tdd` from v1.3.2; `to-spec` and `to-tickets` also v1.3.2). Adapted into the skills, rules and shared guides listed in each file's credits; `to-spec` and `to-tickets` shape `/new-project`'s spec and ticket templates (`templates/prd.md`, `templates/task.md`), and `implement`'s inline build is the default build loop.
 
 ```
 MIT License
@@ -60,7 +60,7 @@ SOFTWARE.
 
 ## obra/superpowers
 
-Source: https://github.com/obra/superpowers (`subagent-driven-development` skill, v6.4.1). The orchestrated-development task loop in `skills/_shared/orchestrated-development.md`: implementer statuses, the per-task spec + quality review, the five-round fix loop with resume-then-escalate, and the breaker.
+Source: https://github.com/obra/superpowers (`subagent-driven-development` skill, v6.4.1). The opt-in orchestrated mode in `skills/_shared/orchestrated-development.md`: implementer statuses and the report contract.
 
 MIT License
 

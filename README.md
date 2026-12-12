@@ -15,8 +15,8 @@ A project-portable framework for AI-assisted, full-cycle software development wi
 | Primitive | What it does |
 |-----------|--------------|
 | **Forge CLI** | Atomic task-state operations — add, lock, pr, complete, move, reconcile — with file-scope conflict detection at lock time and a consistency hook that auto-fixes registry drift on every write. Derived work (bugs, review findings, hardening) defers to a `backlog` epic by default, so reactive work can't crowd out the roadmap |
-| **ISA (Ideal State Articulation)** | A per-task/per-project verification trail: testable criteria (each with a nameable tool probe), required `Anti:` criteria, and a hard rule that `[x]` needs tool evidence — never "tests pass" |
-| **Algorithm** | Phase discipline for genuinely complex work — OBSERVE → THINK → PLAN → BUILD → EXECUTE → VERIFY → LEARN — with reproduce-first gates for bugs, schema gates for migrations, and checkpoint discipline for background agents |
+| **Lean build loop** | Grilling → one spec → short tickets that name their pass/fail checks; each ticket built inline, test-first, then two fresh reviewers (spec; standards with a whole-tree duplicate search). A Stop hook blocks a turn from ending while the project's checks fail; `/run-epic` drains an epic with no typed commands |
+| **Gates** | Reproduce-first for bugs, a schema gate for migrations, mutation proof for money/security/data rules, and hard floors (schema, auth, permissions, real money, security) that are never deferred or auto-merged |
 | **CI economics** | `/preflight-ci` mirrors your GitHub Actions locally before push; `/diagnose-ci` root-causes failed runs locally instead of retry-pushing; `/create-pr` gates pushes on a pre-flight review |
 | **Full-cycle coverage** | Idea and project (`/new-project`, grilling first) → feature/bug/refactor → PR → release (`/release`, rollback-verified) → production (`/fix-bug` incident path, postmortems) |
 | **Production rules** | On-demand directives for the risky parts: database migrations (expand/contract, backup-verified), release engineering (feature flags, staged rollout), data privacy (POPIA/GDPR, children's data), dependency hygiene + CVE surveillance |
@@ -66,7 +66,7 @@ claude
 
 | Command | Purpose |
 |---------|---------|
-| `/new-project` | Initialize — PRD, ADRs, tasks, populated source-of-truth docs |
+| `/new-project` | The one planning entry: grilling → spec → short tickets |
 | `/reflect resume` / `status` / `handoff` | Session continuity across days and machines |
 | `/new-feature` | Scoped feature workflow, verification trail at E3+ |
 | `/fix-bug` | Reproduce → root-cause → fix → regression test |
@@ -91,17 +91,17 @@ your-project/
 │   ├── hooks/                # Session context + consistency + validators (wired hooks never block or spawn LLMs)
 │   ├── reference/            # 4-tier documentation governance (00-10, 13-14)
 │   ├── rules/                # On-demand directives incl. migrations, release-engineering, privacy
-│   ├── templates/            # PRD, ADR, ISA, session, renovate.json, dependency-scan.yml, duplication-check.yml
+│   ├── templates/            # spec, ticket, ADR, session, renovate.json, dependency-scan.yml, duplication-check.yml
 │   ├── scripts/forge/        # Task-state CLI
 │   ├── scripts/install/      # install.sh / install.ps1 / verify.sh
 │   ├── mcp-servers/          # code-map MCP server
 │   └── tests/                # Framework test harness (pytest)
 ├── docs/
 │   ├── tasks/registry.json   # Task state (forge CLI only)
-│   ├── tasks/<id>/ISA.md     # Per-task verification trails
+│   ├── epics/<id>-<slug>/    # Epic bodies and short ticket files
 │   └── project-memory/       # Committed knowledge
 ├── daily/                    # Per-user, gitignored
-└── ISA.md                    # Project verification trail
+└── docs/prd.md               # The spec /new-project writes
 ```
 
 ## Installing / upgrading

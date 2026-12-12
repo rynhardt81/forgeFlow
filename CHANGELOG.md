@@ -4,6 +4,18 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+### Lean loop (round 3)
+
+> Per-task cost was the remaining gap (a re-run on this branch: ~10 min and 3–8 subagent launches per task). Matt Pocock's inline build does the same job cheaper, so it is now the default.
+
+- **Build inline by default.** Subagents only when one of three questions is yes (floods context, needs other tools or model, runs in parallel); orchestrated mode is opt-in (`/run-epic --orchestrate`). Per task: two reviewers, one fix pass, at most one re-review. Security reviewer only for auth, permissions, personal data, real payments.
+- **Definition of done.** Tickets name their checks; a Stop hook (`hooks/session/stop-check.py`, `git config forge.check.*`) blocks a turn from ending while they fail; `/run-epic` prints a `/goal` line with a turn bound. Mutants run in the foreground with a hard timeout (timeout = caught); background jobs get deadlines.
+- **One planning entry point:** `/new-project` (grilling → spec → short tickets; `--change` replaces `/intent`). Matt's spec and ticket templates. ISA is opt-in.
+- **Run close once per run**, not per epic.
+- **Removed:** dashboard; `/vet-idea`, `/compass`, `/intent`; architect, project-manager, quality-engineer and devops agents; five hooks that never reached the model; session-start code-map regeneration and `/run-epic`'s gate on it; `worktree_safe_cleanup.py`; CI specialist routing. **Merged:** `/reconcile-memory` → `/remember prune`, `/audit-task-status` → `forge doctor --status`, `/triage-incident` → `/fix-bug`, `/audit-rules` → built-in `/doctor prompt-audit`, `/security-audit`'s generic pass → built-in `/security-review`.
+- **Context diet:** CLAUDE.md 2,015 → 575 words; `privacy.md` path-scoped; `model-routing.md` 2,295 → 644 words (Haiku 5.5 shipped); seven user-typed skills off the always-on listing; installer stops shipping the framework's `ISA.md`, `CHEATSHEET.md`, `plans/`, `memories/`.
+- **Evals:** by-hand, fixed-run rule for `claude plugin eval`; Δ cases for the kept core rules.
+
 > Lean review, from a head-to-head trial (Dec 2026): Forge Flow passed every hidden scenario but took about twice the time and three times the tokens of a two-reviewer setup, and its nine-reviewer tiers did not change the result. Review drops to two axes; the time moves to checks that caught what review missed. **Behaviour changes to know about:** `/create-pr` no longer fans out `pr-review-toolkit` specialists; `/new-project` discovery is now a grilling interview; `/run-epic` ends an epic with a simplify pass and an adversarial check.
 
 ### Added
