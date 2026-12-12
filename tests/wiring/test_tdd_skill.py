@@ -23,3 +23,9 @@ def test_rule_headers_agree_with_claude_md_on_loading():
     for rule in (ROOT / "rules").glob("*.md"):
         text = rule.read_text(encoding="utf-8")
         assert "with the Read tool only" not in text, rule.name
+
+
+def test_glossary_format_bolds_other_terms():
+    fmt = (ROOT / "skills" / "domain-modeling" / "GLOSSARY-FORMAT.md").read_text(encoding="utf-8")
+    assert "**Bold other glossary terms inside a definition.**" in fmt
+    assert "places an **Order**" in fmt
