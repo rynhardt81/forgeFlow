@@ -4,22 +4,11 @@ Autonomy without limits is reckless. Five guardrails define when the loop is all
 
 ## 1. Iteration cap (`--max-iter`)
 
-Default: **50**. Hard ceiling. The loop never runs more than this many iterations in a single invocation, regardless of how many tasks are still open.
-
-When the cap is hit:
-- Print remaining open task count.
-- Suggest: `/run-epic <E##>` to continue (a fresh invocation, fresh cap).
-- Do not auto-restart.
-
-This exists for two reasons. First, a runaway loop spawning new tasks faster than it completes them needs a hard stop. Second, an explicit re-invoke is a natural human checkpoint — the user can glance at what was filed and what's queued before authorizing more autonomy.
+Default **50**, a hard ceiling per invocation. When hit: print the open task count, suggest `/run-epic <E##>` (a fresh cap), never auto-restart. It stops a loop filing tasks faster than it finishes them, and the re-invoke is a human checkpoint on what was filed.
 
 ## 2. Consecutive-failure circuit breaker
 
-If **three iterations in a row** fail (verification fails, PR fails to open, classification ambiguity, etc.), halt with `escalation: consecutive-failure` and surface the three failure summaries. Do not silently move on.
-
-A "failure" is any iteration that did not reach a successful PR (or `forge task complete` under `--no-pr`). A skipped iteration (lock conflict, deferred task) is not a failure.
-
-The threshold is intentionally low. The pattern this catches is a class of related tasks all hitting the same underlying blocker — better to surface it once after three than to burn 20 tasks all failing the same way.
+**Three failed iterations in a row** (verification failed, PR failed to open, classification ambiguity…) → halt with `escalation: consecutive-failure` and the three failure summaries. A failure is any iteration that did not reach a PR (or `forge task complete` under `--no-pr`); a skip (lock conflict, deferred task) is not. The low threshold catches a class of tasks hitting one blocker before it burns twenty.
 
 ## 3. Escalation gates (immediate halt, not a failure)
 
@@ -38,18 +27,14 @@ When escalating, file (or update) a follow-up task with the specific decision ne
 
 ## 4. Task-creation rate limiter
 
-Auto-filing follow-up tasks is the loop's most powerful capability and its most dangerous one. The rate limiter:
+- **Per iteration: 5 new tasks.** More means the work was wrongly scoped — halt with `escalation: scope-explosion` instead of filing.
+- **Per run: 30 new tasks.** The epic's scope has been rewritten on the fly — halt and let the human re-plan.
 
-- **Per-iteration cap: 5 new tasks.** A single iteration that wants to file more than five follow-ups is a sign the work was wrongly scoped — halt with `escalation: scope-explosion` instead of filing.
-- **Per-run cap: 30 new tasks.** A run that has filed 30 new tasks total has effectively rewritten the epic's scope on the fly — halt and let the human re-plan.
-
-These are aggressive caps by design. The autonomy is for *draining* an epic, not *expanding* it indefinitely.
+The autonomy is for *draining* an epic, not expanding it.
 
 ## 5. Spawn budget (`--parallel` only)
 
-`--max-agents` caps a *batch*. It does not cap a *run*. A long drain spawns up to `--max-agents` per iteration across many iterations, and those accumulate: the defaults alone project `3 × 50 = 150` agent spawns for one invocation. Nothing in the loop counted them, so a run that exhausted an environment's subagent budget discovered it mid-epic — the failure mode being a half-drained epic and a "finish the remaining work directly" message, which is the worst moment to learn about a ceiling.
-
-The loop counts its own spawns and checks headroom **before** the batch, not after the refusal.
+`--max-agents` caps a *batch*, not a *run*: the defaults project `3 × 50 = 150` spawns, and a run that exhausts the environment's subagent budget mid-epic leaves a half-drained epic. So the loop counts its spawns and checks headroom **before** each batch.
 
 **At init (Step 1, with `--parallel`), project and report:**
 
@@ -58,15 +43,15 @@ Spawn projection:  --max-agents 3 x --max-iter 50 = up to 150 agent spawns
 Environment caps:  concurrent=6 (set)  depth=1 (set)  per-session=40 (set)
 ```
 
-Read each cap from the environment rather than assuming a default — `echo "${CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS:-unset}"` and the same for `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`. `unset` means the documented default applies (see `skills/_shared/model-routing.md`), not that no cap exists.
+Read each cap from the environment (`echo "${CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS:-unset}"`, same for `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`); `unset` means the documented default applies (`skills/_shared/model-routing.md`), not that there is no cap.
 
 **Before each batch:**
 
-- Clamp `--max-agents` to the concurrency cap when the environment sets one lower. A `--max-agents` above it is not an error; it is a ceiling that can never be reached, and silently pretending otherwise hides the real parallelism from the halt summary.
-- Keep a running `spawned` count for the invocation and print it in the halt summary.
-- Where the environment declares a per-session total, warn as soon as `spawned + --max-agents` would exceed it, and **degrade to serial** — drop to the main-loop-only body and keep draining — rather than spawning into a refusal. A degraded run is slower; a refused one is a halt with work in flight.
+- Clamp `--max-agents` to a lower concurrency cap, and say so in the halt summary.
+- Keep a running `spawned` count and print it in the halt summary.
+- Where a per-session total is declared, warn when `spawned + --max-agents` would exceed it and **degrade to serial** (main loop only, keep draining) rather than spawn into a refusal.
 
-**Anti:** a guardrail whose only trigger is a per-session environment variable existing. That variable is environment-specific and outside the documented cap set (see `model-routing.md`), so the projection and the `spawned` count must be reported whether or not it is set. Their value is that the human sees the number 150 before the run, not that any particular variable catches it.
+**Anti:** a guardrail that triggers only when a per-session variable exists. Report the projection and the `spawned` count whether or not it is set: the point is that the human sees 150 before the run.
 
 ## Halt summary format
 
