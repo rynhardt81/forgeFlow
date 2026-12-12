@@ -90,7 +90,7 @@ your-project/
 ├── .claude/                  # The framework (this repo)
 │   ├── CLAUDE.md             # Entry point — modes, tiers, roster
 │   ├── ALGORITHM/v1.2.0.md   # Phase doctrine (LATEST)
-│   ├── agents/               # 5 framework agents + specialists/ (yours, never touched)
+│   ├── agents/               # 7 framework agents (5 + 2 tier workers) + specialists/ (yours, never touched)
 │   ├── skills/               # Workflow skills + skills-manifest.json
 │   ├── hooks/                # Session context + consistency + validators (wired hooks never block or spawn LLMs)
 │   ├── reference/            # 4-tier documentation governance (00-10, 13-14)
@@ -134,7 +134,7 @@ The installer backs up before overwriting and never touches user content (`agent
 
 ## Versioning
 
-**Current:** v4.1.0 (Forge Flow) — see [RELEASES.md](RELEASES.md) for the full release history.
+**Current version:** the [`VERSION`](VERSION) file — see [RELEASES.md](RELEASES.md) for the full release history.
 
 ## Contributing & security
 
