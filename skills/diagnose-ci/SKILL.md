@@ -1,6 +1,6 @@
 ---
 name: diagnose-ci
-description: Diagnoses a failed GitHub Actions run locally and routes to the correct pr-review-toolkit specialist agent. Reads run logs via `gh run view --log-failed`, classifies the failure, dispatches the matching specialist, and outputs a proposed fix plan. Does not push, commit, or modify files without explicit user approval — diagnosis is advisory. Use when a GitHub Actions run has failed and the cause needs diagnosing before another push. NOT FOR pre-push CI mirroring (/preflight-ci) or production incidents (/triage-incident).
+description: Diagnoses a failed GitHub Actions run locally and routes to the correct pr-review-toolkit specialist agent. Reads run logs via `gh run view --log-failed`, classifies the failure, dispatches the matching specialist, and outputs a proposed fix plan. Does not push, commit, or modify files without explicit user approval — diagnosis is advisory. Use when a GitHub Actions run has failed and the cause needs diagnosing before another push. NOT FOR pre-push CI mirroring (/preflight-ci) or production incidents (/fix-bug).
 hooks:
   Stop:
     - hooks:

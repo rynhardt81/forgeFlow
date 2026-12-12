@@ -47,7 +47,7 @@ Invoke via `/<skill-name>`. Canonical roster: `skills/skills-manifest.json`; hum
 
 Each skill's own one-line purpose is already in the session's skill listing, so it is not repeated here.
 
-**What to run when.** Skills are selected by request shape, not by the user remembering a name. Route by the first matching row; a skill that hands off to the next one (new-feature → create-pr, triage-incident → fix-bug) does so itself.
+**What to run when.** Skills are selected by request shape, not by the user remembering a name. Route by the first matching row; a skill that hands off to the next one (new-feature → create-pr, fix-bug → create-pr) does so itself.
 
 | Request shape | Run |
 |---------------|-----|
@@ -58,12 +58,12 @@ Each skill's own one-line purpose is already in the session's skill listing, so 
 | Small, clear change with the engineer at the terminal | `/new-feature`, `/fix-bug`, or `/refactor` directly — an intent here is ceremony |
 | Writing tests, or any test-first work | `/tdd` |
 | Bug with a reproduction, found in development | `/fix-bug` |
-| Something broken for users in production | `/triage-incident` |
+| Something broken for users in production | `/fix-bug` (its incident path) |
 | CI red | `/diagnose-ci`; before pushing, `/preflight-ci` |
 | Ship | `/create-pr`, then the user types `/steward` to watch the PR, then `/release` |
 | Learned something the team needs next session | `/remember` |
-| Memory files have grown expensive — SessionStart injects a wall of text | `/reconcile-memory` |
-| Not sure the framework is healthy | `forge doctor`; the user types `/doctor prompt-audit` (prompts written for older models) and `/skill-doctor` (per-skill context cost and use) |
+| Memory files have grown expensive — SessionStart injects a wall of text | `/remember prune` |
+| Not sure the framework is healthy | `forge doctor` (`--status` for task/epic drift); the user types `/doctor prompt-audit` (prompts written for older models) and `/skill-doctor` (per-skill context cost and use) |
 
 Work discovered *while* running any of these follows `skills/_shared/task-triage.md`. A follow-up larger than a bounded fix goes back in through `/intent`, not straight into the queue.
 

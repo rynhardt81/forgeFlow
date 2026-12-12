@@ -1,6 +1,6 @@
 # Shared Task-Triage Rule
 
-> Single source of truth for **what happens when work discovers more work**. Binding on every site that files a derived task — `/fix-bug`, `/create-pr` deferrals, `/security-audit`, `/triage-incident`, `/run-epic` mid-epic discoveries, and ALGORITHM's phased hardening. Update this file; consumers inherit.
+> Single source of truth for **what happens when work discovers more work**. Binding on every site that files a derived task — `/fix-bug`, `/create-pr` deferrals, `/security-audit`, `/run-epic` mid-epic discoveries, and ALGORITHM's phased hardening. Update this file; consumers inherit.
 
 ## The problem this exists to prevent
 
@@ -43,7 +43,7 @@ forge task add T### --epic E99 --name "..."
 
 Schema, auth, money paths, and security findings are **blocker-or-next**, never Deferred by the default answer. (CLAUDE.md operational rules — hard floors never scale down.) This is the mechanical form of "unless it is a requirement to fix it right now."
 
-Deferring a hard-floor finding is a deliberate, stated exception, not a default. `/audit-task-status` flags any deferred task carrying a security severity code as a **triage-rule violation**.
+Deferring a hard-floor finding is a deliberate, stated exception, not a default. `forge doctor --status` flags any deferred task carrying a security severity code as a **triage-rule violation**.
 
 ## The backlog epic
 

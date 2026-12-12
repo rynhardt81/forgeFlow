@@ -1,6 +1,6 @@
 ---
 name: remember
-description: Saves and retrieves project knowledge that persists across sessions — bug patterns, technical decisions, key facts, and code patterns. Use whenever the user wants to record a lesson learned, save a debugging insight, document a technical choice, note a convention, or search past memories.
+description: Saves, retrieves and prunes project knowledge that persists across sessions — bug patterns, technical decisions, key facts, code patterns. Use when the user wants to record a lesson, document a choice, search past memories, or shrink memory files that have grown expensive (`prune`; also when `forge doctor` warns about memory size).
 ---
 
 # Remember
@@ -15,6 +15,7 @@ description: Saves and retrieves project knowledge that persists across sessions
 | Commands | Picking add, search, show, or archive |
 | Adding an entry | Writing an entry — dedup, format, confirm, reindex |
 | Searching / Archiving | Retrieving entries or moving stale ones out |
+| `PRUNE.md` | `/remember prune` — memory files have grown expensive or disorganised |
 | Read path | Knowing which files load at SessionStart vs on demand |
 
 ## Types
@@ -38,6 +39,7 @@ Not memory: architecture truth (Tier 2 `reference/02` wins) and **never secrets/
 | `/remember search "query"` (`--archive` to include archived) | Search memories |
 | `/remember show [category]` | Show a file's entries |
 | `/remember archive [--before YYYY-MM-DD] [--dry-run]` | Move stale entries to `archive.md` |
+| `/remember prune` | Shrink injected memory to what earns its per-session cost (`PRUNE.md`) |
 
 ## Adding an entry
 

@@ -17,12 +17,12 @@
 | `/post-implementation-check` | `/create-pr` Step 3.7 pre-flight (runs on every PR) |
 | `/visualize` slash-skill, `forge dashboard` | removed; `forge task ls` and the SessionStart summary show task state |
 | `security/` command pipeline + `security-check.py` | `/damage-control` hooks (the one blocking layer) |
-| `claude-md-reflect.py` Stop hook | `/audit-rules`, run manually |
+| `claude-md-reflect.py` Stop hook | built-in `/doctor prompt-audit`, run manually |
 | ISC floors / thinking floors / feature-count floors | Judgment, gated by the splitting test + quality gates |
 | Emoji phase banners + mandatory final format | Plain prose; the checks survive, the formats don't |
 | ALGORITHM v1.1.0 | v1.2.0 (`ALGORITHM/LATEST`) |
 
-**Added in v4:** `/triage-incident`; `rules/migrations.md`, `rules/release-engineering.md`, `rules/privacy.md`; `templates/renovate.json` + `templates/dependency-scan.yml`; Algorithm Gate E (schema changes); validator advice now reaches the model via `additionalContext`.
+**Added in v4:** `/triage-incident` (folded into `/fix-bug` in v4.11); `rules/migrations.md`, `rules/release-engineering.md`, `rules/privacy.md`; `templates/renovate.json` + `templates/dependency-scan.yml`; Algorithm Gate E (schema changes); validator advice now reaches the model via `additionalContext`.
 
 **Behavior change to expect:** Native mode is the default; Algorithm fires on explicit signals (multi-file work, debugging, schema/auth/money paths, `/e3`+). If you relied on every session opening with phase banners — that was the bug, not the feature.
 

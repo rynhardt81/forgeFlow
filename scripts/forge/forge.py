@@ -235,7 +235,7 @@ def cmd_epic_complete(args, project_root: Path) -> int:
     """Transition an epic's registry status to completed (T622).
 
     Guarded: refuses unless every task under the epic is terminal.
-    Registry-only; the epic file header is reconciled by /audit-task-status.
+    Registry-only; the epic file header is reported by `forge doctor --status`.
     """
     epic, non_terminal = ops.complete_epic(
         _registry_path(project_root),
@@ -948,6 +948,9 @@ def cmd_memory_reindex(args, project_root: Path) -> int:
 def cmd_doctor(args, project_root: Path) -> int:
     """Read-only install health check — see scripts/forge/doctor.py."""
     import doctor
+    if getattr(args, "status", False):
+        import audit_status
+        return audit_status.main(["--project-root", str(project_root)] + (["--json"] if args.json else []))
 
     if args.banner:
         return doctor.run_banner(project_root)
@@ -1229,7 +1232,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Transition an epic's registry status to completed. Refuses unless "
             "every task under it is terminal (completed/superseded/closed). "
             "Registry-only — the epic file header is reconciled by "
-            "/audit-task-status."
+            "forge doctor --status."
         ),
     )
     ec.add_argument("id", help="Epic ID, e.g. E33")
@@ -1373,6 +1376,9 @@ def build_parser() -> argparse.ArgumentParser:
     doc.add_argument("--banner", action="store_true",
                       help="SessionStart banner: cheap version+orphans check, silent when "
                            "healthy, one line when not, always exits 0")
+    doc.add_argument("--status", action="store_true",
+                      help="task-status audit: task files, epic counters/rows/headers and "
+                           "missing body files vs the registry (read-only; was /audit-task-status)")
     doc.set_defaults(func=cmd_doctor)
 
     return p

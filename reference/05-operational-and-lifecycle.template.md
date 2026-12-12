@@ -127,11 +127,11 @@ npm run deploy:prod
 ### Escalation Path
 
 <!-- CUSTOMIZE to your actual team size. For a solo/small team this is typically:
-     1. You (triage via /triage-incident)
+     1. You (triage via /fix-bug's incident path)
      2. Platform support (Supabase/Vercel/store) when the fault is theirs
      Fictional org-chart ladders help nobody in an incident. -->
 
-1. [Who triages — for solo projects: you, via `/triage-incident`]
+1. [Who triages — for solo projects: you, via `/fix-bug`'s incident path]
 2. [Who/what you escalate to when the fault is upstream — platform support, ISP, payment provider]
 
 ---

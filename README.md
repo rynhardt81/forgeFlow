@@ -18,7 +18,7 @@ A project-portable framework for AI-assisted, full-cycle software development wi
 | **ISA (Ideal State Articulation)** | A per-task/per-project verification trail: testable criteria (each with a nameable tool probe), required `Anti:` criteria, and a hard rule that `[x]` needs tool evidence — never "tests pass" |
 | **Algorithm** | Phase discipline for genuinely complex work — OBSERVE → THINK → PLAN → BUILD → EXECUTE → VERIFY → LEARN — with reproduce-first gates for bugs, schema gates for migrations, and checkpoint discipline for background agents |
 | **CI economics** | `/preflight-ci` mirrors your GitHub Actions locally before push; `/diagnose-ci` root-causes failed runs locally instead of retry-pushing; `/create-pr` gates pushes on a pre-flight review |
-| **Full-cycle coverage** | Idea and project (`/new-project`, grilling first) → feature/bug/refactor → PR → release (`/release`, rollback-verified) → production (`/triage-incident`, postmortems) |
+| **Full-cycle coverage** | Idea and project (`/new-project`, grilling first) → feature/bug/refactor → PR → release (`/release`, rollback-verified) → production (`/fix-bug` incident path, postmortems) |
 | **Production rules** | On-demand directives for the risky parts: database migrations (expand/contract, backup-verified), release engineering (feature flags, staged rollout), data privacy (POPIA/GDPR, children's data), dependency hygiene + CVE surveillance |
 | **3 framework agents** | `security-boss` (the conditional security reviewer, bound to a secrets validator) and the `worker-e1`/`worker-e2` tier workers the review subagents route to |
 | **Project memory** | `/remember` writes committed knowledge to `docs/project-memory/`; the SessionStart hook loads it back. Manual and intentional — no silent transcript capture, no hook ever spawns an LLM |
@@ -74,7 +74,6 @@ claude
 | `/create-pr` | PR with a two-axis pre-flight review (spec + standards; security reviewer for one-way or security-sensitive changes), review-feedback triage loop, merge-order for multi-PR days |
 | `/preflight-ci` / `/diagnose-ci` | Local CI mirror + local failure diagnosis — protect your Actions minutes |
 | `/release` | Version + changelog + tag + release-safety checklist (rollback verified before deploy) |
-| `/triage-incident` | Production incident → stabilize → fix → verify in prod → postmortem |
 | `/security-audit` | Business-logic security pass + secrets scan before shipping |
 | `/remember` | Capture a bug/decision/pattern/fact into committed project memory |
 

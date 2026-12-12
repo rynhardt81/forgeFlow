@@ -95,7 +95,6 @@ python3 .claude/scripts/forge/forge.py specialist add <name> --domain "..."
 | `/create-pr` | PR with pre-flight review gate + review-feedback loop + merge-order |
 | `/run-epic E##` | Drain one epic autonomously — caps, 3-failure halt, PR per task |
 | `/fix-bug` | Reproduce → root-cause → fix → regression test → verify |
-| `/triage-incident` | Production incident → stabilize → fix → verify in prod → postmortem |
 | `/new-feature` | Scoped feature flow, ISA at E3+, ships via `/create-pr` |
 | `/new-project` | Initialize project — PRD, ADRs, tasks, populated reference docs |
 | `/migrate` | Onboard existing project / upgrade framework version |
@@ -106,8 +105,6 @@ python3 .claude/scripts/forge/forge.py specialist add <name> --domain "..."
 | `/diagnose-ci` | Diagnose failed Actions runs locally — no blind retry-pushing |
 | ISA (skill) | Ideal-state criteria + verification trail (Scaffold, CheckCompleteness, Interview) |
 | `/security-audit` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
-| `/audit-rules` | Advisory audit of CLAUDE.md + rules for staleness/contradiction |
-| `/audit-task-status` | Reconcile statuses against the registry (registry is truth) |
 | `/audit-code-map` | (Re)generate `docs/code-map.md` + JSON for the MCP server |
 | `/remember` | Manual knowledge capture → `docs/project-memory/` |
 | `/refresh-project-context` | Sync CLAUDE.md + project docs with reality |
