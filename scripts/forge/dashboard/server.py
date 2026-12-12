@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+import html as html_escape
 import importlib.util
 import sys
 import threading
@@ -162,6 +163,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_error_page(self, code: int, msg: str) -> None:
+        # msg carries request paths and exception text: always escaped, so no
+        # caller can reflect markup into the page.
+        msg = html_escape.escape(msg)
         html = f"""<!DOCTYPE html><html><head><meta charset="utf-8">
 <title>Error {code}</title>
 <style>
@@ -221,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._handle_events()
             if path.startswith("/static/"):
                 return self._handle_static(path[len("/static/"):])
-            return self._send_error_page(404, f"Unknown route: <code>{path}</code>")
+            return self._send_error_page(404, f"Unknown route: {path}")
         except FileNotFoundError as exc:
             self._send_error_page(404, str(exc))
         except Exception as exc:
@@ -336,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
         if not target.is_relative_to(root):
             return self._send_error_page(403, "Forbidden path")
         if not target.is_file():
-            return self._send_error_page(404, f"Static file not found: <code>{relpath}</code>")
+            return self._send_error_page(404, f"Static file not found: {relpath}")
         # Minimal content-type sniffing — only what we serve
         ext = target.suffix.lower()
         ctype = {
