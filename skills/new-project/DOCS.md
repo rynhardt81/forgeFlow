@@ -10,6 +10,18 @@ The Phase 2 question checklist, Task-tool prompts for Phases 3–4, the Phase 5 
 - **Constraints** — deadlines, integrations, compliance, team conventions, budget for external services
 - **Data sensitivity** — what data flows through this system, where it's stored, who can see it
 
+## Stateful-policy checklist (Phase 2)
+
+Ask each item for every stateful thing in the design (a record, setting, period, account, status), with a recommended answer. Unasked, each becomes a silent default, and silent defaults are where holes ship.
+
+- **Undo / reopen** — once done, can it be undone, reversed or reopened? By whom? (A lock date: can it move backwards or be cleared? A closed period: can it reopen? A posted record: edit, or only reverse with a new record?)
+- **Change after first use** — can its configuration change once something depends on it? (Swap the account a ledger posts to after postings exist? Change a tax rate retroactively? Rename a code other records reference?)
+- **Delete / deactivate / reactivate** — what may be deleted outright, what only deactivated, and can a deactivated thing come back? What happens to records that point at it?
+- **Allowed where** — which records, accounts or types are allowed in which place? (Which account types a line may use; whether a control account may take manual entries; which statuses a transition may start from.)
+- **Who** — which role may do each of the above, and is it audited?
+
+Each answer is a PRD rule, and each rule a money, security or data-integrity rule the implementer must prove with a failing test (the implementer rules, §3).
+
 ## PRD drafting (Phase 3)
 
 Alternative headers the validator accepts for its four sections: Overview/Problem Statement; Objectives/Requirements; Users/Personas/Target Audience; Acceptance Criteria/Definition of Done/Metrics.

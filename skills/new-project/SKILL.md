@@ -50,15 +50,16 @@ No other ceremony or checkpoint banners.
 
 Existing `docs/prd.md` or populated registry → re-run: report what exists, offer to resume from the first gap.
 
-## Phase 2 — Discovery
+## Phase 2 — Discovery (grilling)
 
-Ask targeted questions. Greenfield: interview the user. `--current`: confirm what the code says; ask only what it can't answer.
+Run the `/grilling` interview (`skills/grilling/SKILL.md`) before any PRD text exists: walk the design tree with the user, every question carrying your **recommended answer** so a "yes" settles it. Greenfield: grill the user. `--current`: confirm what the code says; grill only what it can't answer.
 
-Cover what, who (and who is NOT a user), stack, constraints and data sensitivity (checklist: DOCS.md), plus:
+The tree's branches always include the discovery checklist (DOCS.md: what, who and who is NOT a user, stack, constraints, data sensitivity), plus:
 
 - **Privacy** — ask verbatim: *"Does this handle personal data, children's data, or health data?"* → if yes, flag `rules/privacy.md` as an active directive for all subsequent work on this project and record the answer in the PRD's constraints.
+- **The stateful-policy checklist** (DOCS.md) — for every stateful thing the project has (records, settings, periods, accounts, statuses), one question per item. Never settle these silently: a policy chosen by default is how holes ship.
 
-Capture explicit **non-goals** — Out of Scope keeps task seeding honest. 4-8 questions is normal; don't re-ask what's answered.
+Capture explicit **non-goals** (Out of Scope keeps task seeding honest). Done when the grilling frontier is empty. Every policy answer goes into the PRD (Phase 3) as a rule the tasks must enforce.
 
 ## Phase 3 — PRD
 
