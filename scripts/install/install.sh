@@ -1069,7 +1069,7 @@ MCP_EOF
     # node_modules — committing it creates churn.
     local gi="$PROJECT_DIR/.gitignore"
     if [ -f "$gi" ] && ! grep -qE "^docs/code-map\.json$" "$gi"; then
-        printf '\n# Generated code-map JSON (regenerated on SessionStart, consumed by forge-code-map MCP server)\ndocs/code-map.json\n' >> "$gi"
+        printf '\n# Generated code-map JSON (from /audit-code-map, consumed by forge-code-map MCP server)\ndocs/code-map.json\n' >> "$gi"
         ok "Added docs/code-map.json to .gitignore"
     fi
 }

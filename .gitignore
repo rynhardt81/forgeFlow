@@ -75,8 +75,8 @@ docs/processed/*-audit-*.md
 # at the end of this file).
 docs/project-memory/
 
-# Generated code-map JSON artifact (regenerated on every SessionStart via
-# the audit-code-map skill's --ensure-fresh path; opt-in companion to the
+# Generated code-map JSON artifact (on demand via /audit-code-map;
+# opt-in companion to the
 # committed docs/code-map.md). Consumed by the forge-code-map MCP server.
 docs/code-map.json
 
