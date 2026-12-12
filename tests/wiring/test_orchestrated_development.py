@@ -29,7 +29,8 @@ def test_loop_execute_dispatches_when_orchestrated_and_keeps_inline_path():
 
 def test_orchestrator_never_fixes_and_verifies_itself():
     assert "never fixes findings itself" in DOC
-    assert "run the covering tests yourself" in DOC
+    assert "run the full suite yourself once" in DOC
+    assert "suite green at <head7>" in DOC  # /create-pr Step 3 reuses this run
     assert "rules/agent-verification.md" in DOC
 
 

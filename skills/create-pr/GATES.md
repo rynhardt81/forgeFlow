@@ -17,7 +17,7 @@ git config forge.reviewBot    # e.g. "cc @codex — please review."  (post-PR me
 git config forge.localReview  # e.g. "codex review --base {base}"  (pre-push gate, Step 3.8)
 ```
 
-The two are independent and complementary: `localReview` runs the reviewer on your machine before the branch is pushed, `reviewBot` mentions it on the PR afterwards. Setting both is the intended configuration — the local pass absorbs the fix rounds that would otherwise each trigger CI.
+The two are independent: `localReview` runs the reviewer on your machine before the push, `reviewBot` mentions it on the PR afterwards. The local pass is **opt-in per PR** (`/create-pr --local-review`): it is a third reviewer on top of the two-axis review, so it is off the default and `/run-epic` per-task path. Use it on PRs where the bot's post-PR rounds have been expensive.
 
 To enable on a repo with a Codex-style reviewer installed: `git config forge.reviewBot "cc @codex — please review."`
 
@@ -37,7 +37,7 @@ Catches review-class issues *before* the push instead of burning CI minutes on f
 | Change | Review set | Second pass |
 |--------|------------|-------------|
 | **Two-way**, not security-sensitive | **Spec** + **Standards** axes | only if MUST-FIX fixes changed code: the axes that raised them, over the fix diff |
-| **Security-sensitive** or **one-way** | the two axes + **security reviewer** (subagent_type `security-boss`, given the diff) | **one-way:** after MUST-FIX fixes, a **second full pass over the whole diff** (all three reviewers) before the push, not only the fix diff. Security-sensitive two-way: as the row above, plus `security-boss` on the fix diff when it raised the finding |
+| **Security-sensitive** or **one-way** | the two axes + **security reviewer** (subagent_type `security-boss`, given the diff and asked for business-logic flaws — IDOR, races, tampering, skipped steps — as well as OWASP; it is the one security review per change) | **one-way:** after MUST-FIX fixes, a **second full pass over the whole diff** (all three reviewers) before the push, not only the fix diff. Security-sensitive two-way: as the row above, plus `security-boss` on the fix diff when it raised the finding |
 
 One pass is the default; the second exists only to review code the first pass caused. Name the set and the signal that chose it in Pre-flight notes (`Review: axes + security — migration 021, one-way`). When unsure whether the diff is one-way or security-sensitive, take the larger set: an extra reviewer costs minutes, a missed one-way finding costs a rollback that may not exist. A user can drop the security reviewer only with a stated reason, recorded in Pre-flight notes; the one-way second full pass is a hard floor and is never dropped.
 
@@ -49,7 +49,7 @@ One pass is the default; the second exists only to review code the first pass ca
 
 ---
 
-## Step 3.8: Local review-bot gate
+## Step 3.8: Local review-bot gate (opt-in, `--local-review`)
 
 Same idea as 3.7, aimed at the one reviewer that otherwise costs CI minutes to consult. The configured review bot only ever sees the code **after** the PR exists, so every finding it raises is paid for with a full Actions run: fix → push → the whole matrix re-runs → the bot re-scans → repeat. A PR that takes 19 review rounds burns 19 matrices. Running the same reviewer locally, before the branch is pushed, moves that loop off Actions entirely.
 

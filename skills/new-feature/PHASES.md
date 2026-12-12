@@ -81,34 +81,13 @@ Use the Task tool:
 
 **Discipline:** `_shared/implementer-rules.md` — look before writing, test red first, prove each money/security/data-integrity rule's test fails by breaking the code once, prefer table-driven tests; Arrange/Act/Assert (the `tdd_aaa.py` validator surfaces drift on Write).
 
-**Supporting Agents:**
-- `@security-boss` for security-critical features (auth, payments, data handling)
-
 **Orchestrated (Step 1 answer yes, the default):** each plan step is a task for an implementer subagent; dispatch, review and fix per `_shared/orchestrated-development.md`, then verify yourself. Phase 5 below still runs on the combined diff; Phase 6 is covered by the per-step task reviews (the same two-axis review `/create-pr` reuses). **Inline (no):** the actions below.
 
 **Actions:**
 1. Work through the plan in order
 2. For each step: write test → implement → verify test passes
-3. For security-critical code, run `/security-audit` (orchestrates `@security-boss` OWASP + secrets, then the business-logic-flaw pass). For features touching money / access control / multi-step state, the business-logic pass is the one that catches IDOR, race, and tampering flaws a plain OWASP review misses.
 
-**Wiring (security-critical code only):**
-
-```
-Use the Task tool:
-- subagent_type: "security-boss"
-- description: "Review <feature> for security flaws"
-- prompt: |
-    Feature: <name>
-    Trigger: <auth | payments | data-handling>
-    Files changed: <list>
-
-    Review against OWASP Top 10. Check for: input validation,
-    parameterized queries, secrets handling, session/token strategy,
-    CSRF/XSS protections, rate limiting where relevant. Defer to
-    .claude/reference/03-security-auth-and-access.md +
-    .claude/reference/08-security-model.md. Output: severity-tagged
-    findings + recommended remediations.
-```
+**Security review is not a step here.** When the change touches auth, permissions, money movement or personal data, or is one-way, the single conditional security reviewer (`security-boss`) runs in the two-axis review — per task under orchestration, else at `/create-pr` Step 3.7. Run `/security-audit` separately only when the user asks for a full audit.
 
 **Output:** Code complete, tests passing
 
@@ -151,36 +130,9 @@ Use the Task tool:
 
 ## Phase 6: Review
 
-**Runs for:** Medium, Large
+**Runs for:** Medium, Large — as the two-axis review, not a separate reviewer.
 
-**Agents:**
-- `@quality-engineer` — primary reviewer; significant refactor concerns go to the `/refactor` skill
-
-**Actions:**
-1. Invoke `@quality-engineer` to review all changes made — security issues, edge cases, code quality
-2. If significant refactor opportunities surface, invoke the `/refactor` skill (risk-scaled refactor process)
-3. Done when every MUST-FIX finding is fixed or filed as a task (`_shared/task-triage.md` rules), and the outcome — findings, what was fixed, what was filed — is recorded in the ISA `## Verification` section (or the task body below E3)
-
-**Wiring (review):**
-
-```
-Use the Task tool:
-- subagent_type: "quality-engineer"
-- description: "Review <feature> changes for quality + correctness"
-- prompt: |
-    Feature: <name>
-    Files changed: <list — from git diff>
-    Test coverage report: <path or stdin>
-
-    Review for: correctness, edge cases, error handling, test coverage
-    gaps, code style adherence to .claude/reference/04-development-
-    standards-and-structure.md. The `quality_coverage.py` validator
-    will fire on any test-file Write — its findings are advisory
-    inputs to your review. Output: per-file findings tagged
-    [must-fix | should-fix | nit].
-```
-
-**Output:** Review complete, adjustments made, code quality verified
+The review is `/create-pr` Step 3.7 (spec + standards, plus the security reviewer when its triggers hold), or the per-step task reviews under orchestration, which Step 3.7 reuses. No extra `@quality-engineer` pass: it covered the same ground a second time. Done when every MUST-FIX is fixed or filed (`_shared/task-triage.md`) and the outcome is recorded in the ISA `## Verification` section (or the task body below E3). A significant refactor that surfaces goes to `/refactor`.
 
 ---
 
