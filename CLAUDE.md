@@ -14,7 +14,7 @@ Decision rule: architecture decision → `reference/06`; tech-stack constraint �
 
 ## Modes
 
-**Native is the default.** Reply directly, use tools, keep the loop tight: intent → change → verify. Most work — questions, single-domain edits, routine task execution — lives here.
+**Native is the default:** intent → change → verify. Questions, single-domain edits and routine task execution live here.
 
 **Algorithm mode** (read `.claude/ALGORITHM/LATEST` and follow it through all phases) fires on explicit signals only:
 
@@ -24,7 +24,7 @@ Decision rule: architecture decision → `reference/06`; tech-stack constraint �
 - Architectural/doctrine work
 - The user asks for rigor or sets `/e3`–`/e4`
 
-When in doubt, stay Native and escalate the moment the work reveals multi-file/multi-risk shape — escalation mid-task is cheap; ceremony on a simple task is pure cost.
+When in doubt, stay Native and escalate when the work turns multi-file or multi-risk: escalating mid-task is cheap, ceremony on a simple task is pure cost.
 
 **Effort tiers** (user-overridable with `/e1`–`/e4`):
 
@@ -69,9 +69,9 @@ Each skill's own one-line purpose is already in the session's skill listing, so 
 
 Work discovered *while* running any of these follows `skills/_shared/task-triage.md`. A follow-up larger than a bounded fix goes back in through `/intent`, not straight into the queue.
 
-`python3 .claude/scripts/forge/evals.py` is not a skill either: it replays recorded prompts against the current config to catch behaviour regressions a wiring test cannot see (`tests/evals/README.md`). **It spawns `claude` and spends money** — it refuses to start without `FORGE_EVALS_BILLING=api`, refuses inside a hook or loop, and no hook may invoke it.
+`python3 .claude/scripts/forge/evals.py` (not a skill) replays recorded prompts to catch behaviour regressions (`tests/evals/README.md`). **It spawns `claude` and spends money**: it refuses without `FORGE_EVALS_BILLING=api` or inside a hook or loop, and no hook may invoke it.
 
-`forge dashboard` is not a skill: it serves a local cockpit at `http://127.0.0.1:4847/` — tasks, code map, ISAs, memory, registry, burndown (read-only, SSE live-reload). `forge` = `python3 .claude/scripts/forge/forge.py`; alias it once per machine. In a shell call, define it as a function — `forge() { python3 .claude/scripts/forge/forge.py "$@"; }` — never as a variable: zsh does not word-split `$FORGE`, so `$FORGE task ls` looks up the whole string as one command and fails.
+`forge dashboard` (not a skill) serves a read-only local cockpit at `http://127.0.0.1:4847/`. `forge` = `python3 .claude/scripts/forge/forge.py`. In a shell call, define it as a function — `forge() { python3 .claude/scripts/forge/forge.py "$@"; }` — never as a variable: zsh does not word-split `$FORGE`, so `$FORGE task ls` looks up the whole string as one command and fails.
 
 ## Agents
 
@@ -85,7 +85,7 @@ Scaffold specialists: `python3 .claude/scripts/forge/forge.py specialist add <na
 
 Manual and intentional: `/remember bug|decision|pattern|fact "..."` writes to `docs/project-memory/`; the SessionStart hook injects `index.md` + `key-facts.md` back. Schema: `MEMORY-SCHEMA.md`. There is no automatic transcript capture.
 
-**Three stores, three jobs — don't cross-file.** `docs/project-memory/` is the project's durable record: committed, team-shared, cross-machine. The harness's own auto-memory (`~/.claude/projects/<slug>/memory/`) is per-machine and uncommitted — working context, not the record; a fact the team needs goes in the former. `memories/` and `daily/` are **continuity, not memory** — resume state and reflection logs that `/reflect resume|handoff` reads. `/reflect` learnings go to a skill's `SKILL.local.md`; never a framework `SKILL.md`, which refresh overwrites.
+**Three stores — don't cross-file.** `docs/project-memory/` is the durable, committed, team-shared record. The harness auto-memory (`~/.claude/projects/<slug>/memory/`) is per-machine working context; a fact the team needs goes in the former. `memories/` and `daily/` are **continuity, not memory** (resume state and logs for `/reflect resume|handoff`). `/reflect` learnings go to a skill's `SKILL.local.md`, never a framework `SKILL.md`.
 
 ## Task lifecycle
 
