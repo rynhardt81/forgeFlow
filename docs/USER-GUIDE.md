@@ -368,6 +368,7 @@ Forge Flow's lifecycle doesn't end at the merge. For work in production:
 - **`/triage-incident`** — production incident workflow: assess (Sentry/logs) → stabilize → reproduce → fix via `/fix-bug`'s prod fast path → verify in prod → postmortem + prevention tasks filed back to the registry.
 - **Domain rules** (`.claude/rules/`, read on-demand, not auto-loaded): `migrations.md` gates any schema/DDL/model change (Algorithm Gate E — backup verified, paired rollback, expand/contract shape); `release-engineering.md` covers rollback mechanics, staged rollout, and feature-flag inventory before anything ships; `privacy.md` covers POPIA/GDPR — data inventory, lawful basis, and children's/health data handling for any work touching personal data.
 - **Dependency hygiene templates**: `templates/renovate.json` and `templates/dependency-scan.yml` — drop into a project for automated dependency updates and CVE surveillance.
+- **Duplication gate**: `templates/duplication-check.yml` — copy to `.github/workflows/`; fails a pull request that adds any copy-pasted block (jscpd, compared against the base branch, so existing clones don't block adoption). `/new-project` installs it.
 
 ---
 

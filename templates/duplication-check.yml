@@ -1,0 +1,49 @@
+# Forge Flow template — duplication (DRY) gate.
+# Copy to .github/workflows/duplication-check.yml in the consumer project.
+#
+# Fails a pull request that ADDS any copy-pasted block (a clone absent from the
+# base branch). Clones already on the base branch are tolerated, so the gate can
+# land on an existing codebase without a clean-up first; new code must be clone-free.
+# Exact copies are a machine's job; the standards reviewer looks for the semantic
+# ones (skills/create-pr/TWO-AXIS.md -> DRY across the whole source tree).
+#
+# How "zero new clones" works: jscpd 5 scans the base ref's tree with the
+# same settings (--baseline-from-ref) and exits 1 when more than N clones are new
+# (--fail-on-new-clones with no N means N = 0). --threshold is a percentage of the
+# whole repo, so it cannot express "none in new code"; don't use it for this.
+#
+# Tuning (pass the same flags locally):
+#   SRC_DIRS     the source roots to scan (default: src). Tests are included if listed.
+#   --min-tokens smallest block counted as a clone (jscpd default 50). Lower = stricter.
+#   An intentional copy: wrap it in `// jscpd:ignore-start` / `// jscpd:ignore-end`
+#   and say why in the PR body.
+# Local check before pushing (same result as CI):
+#   bunx jscpd@5.4.3 --baseline-from-ref origin/main --fail-on-new-clones src
+#   (npx --yes jscpd@5.4.3 ... on npm projects)
+name: duplication-check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  jscpd:
+    runs-on: ubuntu-latest
+    env:
+      JSCPD_VERSION: "5.4.3" # exact pin; published 2026-11-08 (rules/dependencies.md cool-down)
+      SRC_DIRS: "src"
+      BASE_REF: origin/${{ github.base_ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the base ref's tree must be present for the comparison
+      - uses: oven-sh/setup-bun@v2
+        if: ${{ hashFiles('**/bun.lock', '**/bun.lockb') != '' }}
+      - name: Fail on new clones (bun)
+        if: ${{ hashFiles('**/bun.lock', '**/bun.lockb') != '' }}
+        run: bunx "jscpd@${JSCPD_VERSION}" --baseline-from-ref "$BASE_REF" --fail-on-new-clones $SRC_DIRS
+      - name: Fail on new clones (npm)
+        if: ${{ hashFiles('**/bun.lock', '**/bun.lockb') == '' }}
+        run: npx --yes "jscpd@${JSCPD_VERSION}" --baseline-from-ref "$BASE_REF" --fail-on-new-clones $SRC_DIRS
