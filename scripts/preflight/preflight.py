@@ -6,7 +6,7 @@ Single entry point reused by `/preflight-ci`, the pre-push git hook, and
     0 — all gating jobs green
     2 — drift detected (refuses to execute until --regenerate)
     3 — at least one gating job red
-    4 — degraded (e.g. no workflows found, pr-review-toolkit absent on red)
+    4 — degraded (e.g. no workflows found)
     5 — nothing failed, but a job self-skipped: green is NOT the whole story,
         that job's coverage did not run (see JOB_SKIP_MARKER)
 
@@ -310,7 +310,7 @@ def format_human(report: PreflightReport) -> str:
     elif report.jobs_run:
         lines.append("")
         lines.append("✗ preflight failed — fix above before pushing")
-        lines.append("  failure routing: see skills/_shared/ci-failure-classifier.md")
+        lines.append("  diagnose: see skills/diagnose-ci/SKILL.md (Step 2 table)")
     return "\n".join(lines)
 
 

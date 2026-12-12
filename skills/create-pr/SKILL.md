@@ -20,7 +20,6 @@ Opens a PR behind pre-push gates, then triages review feedback. Flow: Analyze �
 | `GATES.md` | Review-bot setup; Step 3.7 review set, task-review reuse, dispatch; Step 3.8 mechanics and rationale |
 | `TWO-AXIS.md` | Step 3.7 and `review-since` — Standards + Spec axes, smell baseline, dispatches, bucketing |
 | `REVIEW.md` | Steps 6–7 — fetch commands, Codex endpoints, security re-review, merge order |
-| `_shared/ci-failure-classifier.md` | Step 3.6 exits 3 — routing failures |
 | `_shared/task-triage.md` | Deferring a finding as a follow-up task |
 | `_shared/domain-docs.md` | PR wording: glossary terms |
 
@@ -78,7 +77,7 @@ python3 .claude/scripts/preflight/preflight.py --project-root . --regenerate
 |------|-----------|
 | 0 (green) | Continue |
 | 2 (drift) | Exit with `error: workflow drift — run /preflight-ci --regenerate first` |
-| 3 (red) | **Block PR creation.** Per-job summary, route via `_shared/ci-failure-classifier.md`; user fixes or passes `--skip-checks` |
+| 3 (red) | **Block PR creation.** Per-job summary, diagnose inline (`/diagnose-ci` Step 2 table); user fixes or passes `--skip-checks` |
 | 4 (degraded) | Warn `preflight degraded — continuing without local mirror`, continue |
 | 5 (incomplete) | **Block PR creation.** Coverage did not run: `jobs_skipped` (infra absent → `docker compose up -d`, re-run) or `jobs_incomplete` (a gating `uses:` step — user decides). `--skip-checks` overrides. |
 

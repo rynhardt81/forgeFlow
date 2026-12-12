@@ -25,8 +25,8 @@ The Step 6 report format and how self-skipped and hollowed (`INCOMPLETE`) jobs a
 - ⏭️ test (0.04s) — SKIPPED
      postgres not reachable (compose stack down) — …
 
-#### Specialist diagnosis (only when red)
-<output from the matched pr-review-toolkit specialist>
+#### Diagnosis (only when red)
+<root cause, minimal fix file:line, wider issue yes/no>
 ```
 
 ## Self-skipped jobs

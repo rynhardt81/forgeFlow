@@ -160,3 +160,6 @@ skills/reconcile-memory/
 skills/audit-task-status/
 skills/triage-incident/
 skills/audit-rules/
+
+# 2026-12-12 — CI failures are diagnosed inline; no specialist routing table.
+skills/_shared/ci-failure-classifier.md
