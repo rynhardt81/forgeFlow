@@ -15,7 +15,7 @@
 | `/pdf` | Claude Code's native Read tool (handles PDFs) |
 | `/permissions` | Claude Code's native `/permissions` |
 | `/post-implementation-check` | `/create-pr` Step 3.7 pre-flight (runs on every PR) |
-| `/visualize` slash-skill | `forge dashboard` (same renderers, one UI) |
+| `/visualize` slash-skill, `forge dashboard` | removed; `forge task ls` and the SessionStart summary show task state |
 | `security/` command pipeline + `security-check.py` | `/damage-control` hooks (the one blocking layer) |
 | `claude-md-reflect.py` Stop hook | `/audit-rules`, run manually |
 | ISC floors / thinking floors / feature-count floors | Judgment, gated by the splitting test + quality gates |

@@ -71,7 +71,7 @@ Work discovered *while* running any of these follows `skills/_shared/task-triage
 
 `python3 .claude/scripts/forge/evals.py` (not a skill) replays recorded prompts to catch behaviour regressions (`tests/evals/README.md`). **It spawns `claude` and spends money**: it refuses without `FORGE_EVALS_BILLING=api` or inside a hook or loop, and no hook may invoke it.
 
-`forge dashboard` (not a skill) serves a read-only local cockpit at `http://127.0.0.1:4847/`. `forge` = `python3 .claude/scripts/forge/forge.py`. In a shell call, define it as a function — `forge() { python3 .claude/scripts/forge/forge.py "$@"; }` — never as a variable: zsh does not word-split `$FORGE`, so `$FORGE task ls` looks up the whole string as one command and fails.
+`forge` = `python3 .claude/scripts/forge/forge.py`. In a shell call, define it as a function — `forge() { python3 .claude/scripts/forge/forge.py "$@"; }` — never as a variable: zsh does not word-split `$FORGE`, so `$FORGE task ls` looks up the whole string as one command and fails.
 
 ## Agents
 

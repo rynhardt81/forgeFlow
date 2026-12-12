@@ -5,7 +5,7 @@ Thanks for considering a contribution. Forge Flow is a deterministic spine for A
 ## Getting started
 
 1. Read [README.md](README.md) for what the framework is and how it's structured.
-2. Run the test suite: `python3 -m pytest tests/` (suites: `forge/`, `wiring/`, `dashboard/`, `preflight/`).
+2. Run the test suite: `python3 -m pytest tests/` (suites: `forge/`, `wiring/`, `preflight/`).
 3. Make a scoped change, add/update tests, and open a PR.
 
 > **A note on paths.** This is the framework *source* repo, so the framework lives at the repo root: `reference/`, `agents/`, `skills/`, `rules/`, etc. When the framework is *installed* into a consumer project it lives under `.claude/` — so docs that reference `.claude/reference/…` or `.claude/agents/…` describe the **installed** layout. In this source checkout, drop the `.claude/` prefix.
@@ -48,7 +48,7 @@ Framework dev planning history (v2→v3 migration notes, dated audits, dev plans
 
 ## Tests guard this
 
-`tests/dashboard/test_root_resolution.py` synthesizes a vendored install on disk and asserts each false-positive marker is ignored. Add a new test there whenever you introduce a new resolver — synthetic vendored install + assert it resolves to the project root, not `.claude/`.
+Whenever you introduce a new root resolver, add a test that synthesizes a vendored install on disk and asserts it resolves to the project root, not `.claude/`.
 
 ## The rules budget
 

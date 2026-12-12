@@ -555,7 +555,7 @@ def resolve_file_edges(infos: list[FileInfo]) -> list[dict]:
       - Go / Rust: skipped (import strings are package paths, not file paths).
         Module-level grouping in the existing Mermaid graph covers them.
 
-    Output is consumed by the Forge Dashboard code-map generator's Layer 3
+    Output is consumed by the code-map MCP server's
     (per-file mini-graph). External or unresolvable imports drop out — they
     remain visible in the per-file `imports` array.
     """

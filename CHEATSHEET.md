@@ -83,8 +83,6 @@ python3 .claude/scripts/forge/forge.py epic status E99 in_progress     # promote
 # Specialists (per-project domain experts, never touched by refresh)
 python3 .claude/scripts/forge/forge.py specialist add <name> --domain "..."
 
-# Dashboard
-python3 .claude/scripts/forge/forge.py dashboard              # http://127.0.0.1:4847/
 ```
 
 ---
@@ -116,7 +114,6 @@ python3 .claude/scripts/forge/forge.py dashboard              # http://127.0.0.1
 | `/refresh-project-context` | Sync CLAUDE.md + project docs with reality |
 | `/frontend-design` | Design direction (defers to native plugin when installed) |
 | `/damage-control` | Install defense-in-depth blocking security hooks |
-| `forge dashboard` | Local cockpit at `http://127.0.0.1:4847/` (`forge` = `python3 .claude/scripts/forge/forge.py` — alias it) |
 
 Canonical roster: `skills/skills-manifest.json`. Human index: `skills/README.md`.
 
@@ -178,23 +175,6 @@ Specialists (project-owned, never touched by refresh): `python3 .claude/scripts/
 
 ---
 
-## Dashboard (`forge dashboard`)
-
-Read-only cockpit at `http://127.0.0.1:4847/`; mutation flows only through the forge CLI.
-
-| Tab | Source |
-|-----|--------|
-| Tasks | `docs/tasks/registry.json` (kanban) |
-| Code Map | `docs/code-map.json` (graph) |
-| ISAs | `docs/tasks/<id>/ISA.md` |
-| Memory | `docs/project-memory/{bugs,decisions,patterns,key-facts,index}.md` |
-| Daily | `daily/YYYY-MM-DD.md` (seven newest) |
-| Registry | Raw `docs/tasks/registry.json` tree |
-| Burndown | `git log` + registry history → completions SVG |
-
-Flags: `--host`, `--port`, `--no-open`, `--once` (CI/snapshot). SSE live-reload; zero external deps.
-
----
 
 ## Documentation governance (4-tier)
 
@@ -225,7 +205,7 @@ Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `archive`.
 ## Tests
 
 ```bash
-python3 -m pytest .claude/tests/ -v      # whole suite (forge, wiring, dashboard, etc. — read-only static analysis)
+python3 -m pytest .claude/tests/ -v      # whole suite (forge, wiring, preflight, etc. — read-only static analysis)
 ```
 
 ---

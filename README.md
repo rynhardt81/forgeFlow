@@ -22,7 +22,6 @@ A project-portable framework for AI-assisted, full-cycle software development wi
 | **Production rules** | On-demand directives for the risky parts: database migrations (expand/contract, backup-verified), release engineering (feature flags, staged rollout), data privacy (POPIA/GDPR, children's data), dependency hygiene + CVE surveillance |
 | **7 framework agents** | architect, project-manager, quality-engineer, security-boss, devops, plus the `worker-e1`/`worker-e2` tier workers subagent dispatch routes to — with bound validators whose advice actually reaches the model |
 | **Project memory** | `/remember` writes committed knowledge to `docs/project-memory/`; the SessionStart hook loads it back. Manual and intentional — no silent transcript capture, no hook ever spawns an LLM |
-| **Forge Dashboard** | `forge dashboard` (`forge` = `python3 .claude/scripts/forge/forge.py`; alias it) — local cockpit at `http://127.0.0.1:4847/` with live-reloading tabs for tasks, code map, ISAs, memory, registry, burndown. Zero external dependencies |
 | **Code map + MCP** | `/audit-code-map` generates a queryable inventory (`find_definition`, `dependents_of`, …) served by a framework-shipped MCP server |
 
 ## Quick Start
@@ -79,7 +78,6 @@ claude
 | `/vet-idea` | Adversarial GO / NO-GO / RECONSIDER verdict before you build |
 | `/security-audit` | Business-logic security pass + secrets scan before shipping |
 | `/remember` | Capture a bug/decision/pattern/fact into committed project memory |
-| `python3 .claude/scripts/forge/forge.py dashboard` | One-URL local cockpit for every artifact (alias `forge` for daily use) |
 
 Full roster: [skills/README.md](skills/README.md) · machine-readable: `skills/skills-manifest.json`.
 
@@ -96,7 +94,7 @@ your-project/
 │   ├── reference/            # 4-tier documentation governance (00-10, 13-14)
 │   ├── rules/                # On-demand directives incl. migrations, release-engineering, privacy
 │   ├── templates/            # PRD, ADR, ISA, session, renovate.json, dependency-scan.yml, duplication-check.yml
-│   ├── scripts/forge/        # Task-state CLI + dashboard
+│   ├── scripts/forge/        # Task-state CLI
 │   ├── scripts/install/      # install.sh / install.ps1 / verify.sh
 │   ├── mcp-servers/          # code-map MCP server
 │   └── tests/                # Framework test harness (pytest)
@@ -130,7 +128,6 @@ The installer backs up before overwriting and never touches user content (`agent
 | ISA spec | `.claude/skills/ISA/SKILL.md` |
 | Memory schema | [MEMORY-SCHEMA.md](MEMORY-SCHEMA.md) |
 | Migration guide | [MIGRATION-GUIDE.md](MIGRATION-GUIDE.md) |
-| Dashboard | `scripts/forge/dashboard/README.md` |
 
 ## Versioning
 

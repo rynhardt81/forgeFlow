@@ -2,7 +2,7 @@
 
 > Install Forge Flow into your project and ship your first feature in about 30 minutes.
 
-After this guide you will have Forge Flow installed, a task in the registry with an ISA, and know how to use the core skills and dashboard.
+After this guide you will have Forge Flow installed, a task in the registry with an ISA, and know how to use the core skills.
 
 ## Prerequisites
 
@@ -182,17 +182,6 @@ Invoke with `/skill-name` inside Claude Code — workflow primitives like `/new-
 
 Five framework agents (architect, project-manager, quality-engineer, security-boss, devops) fire automatically on high-value flows. User-owned **specialists** live in `.claude/agents/specialists/` and survive framework refresh.
 
-### Dashboard
-
-Read-only local cockpit — all artifacts in one browser UI:
-
-```bash
-python3 .claude/scripts/forge/forge.py dashboard
-# → http://127.0.0.1:4847/
-```
-
-Details: [scripts/forge/dashboard/README.md](../scripts/forge/dashboard/README.md)
-
 ---
 
 ## 3. First feature walkthrough
@@ -295,25 +284,6 @@ Full command index: [CHEATSHEET.md](../CHEATSHEET.md)
 
 ---
 
-## 6. Dashboard tour
-
-Seven tabs at `http://127.0.0.1:4847/`:
-
-| Tab | Shows |
-|-----|-------|
-| **Tasks** | Kanban by epic and status |
-| **Code Map** | Module graph and DRY hotspots |
-| **ISAs** | Task ideal-state docs with verification trails |
-| **Memory** | Compiled project knowledge |
-| **Daily** | Recent conversation digests |
-| **Registry** | Raw `registry.json` tree |
-| **Burndown** | Completions over time from git history |
-
-The dashboard is **read-only** — mutate state only through `forge task ...` or skills.
-
-Flags: `--port`, `--host`, `--no-open`, `--once`.
-
----
 
 ## 7. Specialists
 
@@ -346,7 +316,7 @@ Follows reproduce → root-cause → fix → verify. Fires `@quality-engineer` a
 ### Ship a feature
 
 ```
-/new-feature "Export CSV from dashboard"
+/new-feature "Export CSV from the reports page"
 /reflect resume T###
 /create-pr
 ```
@@ -378,7 +348,6 @@ Forge Flow's lifecycle doesn't end at the merge. For work in production:
 |---------|-----|
 | Not sure what state the install is in | Run `forge doctor` — reports installed version, retired paths still on disk, registry consistency, and hook wiring (read-only; `--all DIR` sweeps every install under a directory) |
 | Consistency banner reports drift | Run `forge task ls`; read banner summary; use `task reconcile-files --apply` or `task reconcile-from-files` |
-| Dashboard `/tasks` empty | Confirm `docs/tasks/registry.json` exists at **project root**, not under `.claude/` |
 | Hook errors at SessionStart | Re-run `verify.sh --fix`; check `.claude/settings.json` hook paths |
 | Tests fail after refresh | Expected if you modified framework skills locally — diff against backup in `.claude/backups/` |
 | `forge task lock` conflict | Another session holds overlapping scope — `/reflect status` to see locks |
@@ -399,7 +368,6 @@ Migration issues: [MIGRATION-GUIDE.md](../MIGRATION-GUIDE.md)
 | Contributing | [CONTRIBUTING.md](../CONTRIBUTING.md) |
 | Framework ISA (meta) | [ISA.md](../ISA.md) |
 | Hook internals | [hooks/README.md](../hooks/README.md) |
-| Dashboard internals | [scripts/forge/dashboard/README.md](../scripts/forge/dashboard/README.md) |
 | Skill bodies | `skills/<name>/SKILL.md` |
 | Project source-of-truth | `.claude/reference/01-09.md` (populated at setup) |
 

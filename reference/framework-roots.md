@@ -31,8 +31,8 @@ A function that needs to find one root and is *implemented* by walking up the di
 
 ```python
 def framework_root() -> Path:
-    # This file is at <fr>/scripts/forge/dashboard/server.py → parents[3]
-    return Path(__file__).resolve().parents[3]
+    # This file is at <fr>/scripts/forge/forge.py → parents[2]
+    return Path(__file__).resolve().parents[2]
 
 def project_root() -> Path:
     fr = framework_root()

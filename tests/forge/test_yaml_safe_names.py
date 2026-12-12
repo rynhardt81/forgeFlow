@@ -15,7 +15,6 @@ import yaml
 import registry_ops as ops
 import task_file
 from conftest import base_registry, make_repo
-from dashboard.render import markdown
 
 NAMES = [
     "Fix: login 500",
@@ -68,9 +67,3 @@ def test_task_body_and_isa_frontmatter_are_yaml_safe(tmp_path, name):
     assert _frontmatter(isa)["name"] == name
     # Headings keep the raw name; only the frontmatter line is quoted.
     assert f"# T1 — {name}\n" in body
-
-
-def test_dashboard_shows_the_decoded_name_not_the_escapes():
-    quoted = task_file.quote("Fix: a \"quoted\" name")
-    fm, _ = markdown.parse_frontmatter(f"---\nname: {quoted}\n---\nbody\n")
-    assert fm["name"] == 'Fix: a "quoted" name'
