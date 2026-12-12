@@ -32,7 +32,7 @@ Fills the root CLAUDE.md `## Project context` skeleton (lean) and moves detailed
 /refresh-project-context           # Update project sections in CLAUDE.md
 /refresh-project-context --quick   # CLAUDE.md project sections only
 /refresh-project-context --prd     # Include PRD update
-/refresh-project-context --full    # Full refresh with @project-manager re-interview
+/refresh-project-context --full    # Full refresh with a re-interview
 ```
 
 ---

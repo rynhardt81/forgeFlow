@@ -165,11 +165,7 @@ Project-specific content goes in sidecar `rules/<name>.local.md` files — frame
 
 | Agent | Specialization | Bound validator |
 |-------|----------------|-----------------|
-| `@architect` | System design, ADRs, tech-stack | `architect_adr.py` |
-| `@project-manager` | Requirements, scope, PRDs | — |
-| `@quality-engineer` | Test strategy, code review | `quality_coverage.py`, `tdd_aaa.py` |
 | `@security-boss` | Auth, secrets, security review | `security_secrets.py` |
-| `@devops` | CI/CD, deployment, infra | `build_deps.py` |
 
 Specialists (project-owned, never touched by refresh): `python3 .claude/scripts/forge/forge.py specialist add <name> --domain "..."`.
 

@@ -24,11 +24,7 @@ hooks/
 ├── validators/             # Domain validators bound via agent/skill frontmatter
 │   ├── base.py                 # Base validator class (PostToolUse → additionalContext)
 │   ├── agents/                 # Agent-bound validators
-│   │   ├── security_secrets.py     # Secret detection
-│   │   ├── architect_adr.py        # ADR format
-│   │   ├── quality_coverage.py     # Test coverage
-│   │   ├── tdd_aaa.py              # AAA pattern
-│   │   └── build_deps.py           # Dependency validation
+│   │   └── security_secrets.py     # Secret detection (bound to security-boss)
 │   └── skills/                 # Skill-bound validators
 │       ├── fix_bug_regression.py   # Regression test check
 │       ├── create_pr_format.py     # PR description format

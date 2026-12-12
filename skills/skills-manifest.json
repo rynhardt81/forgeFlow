@@ -61,9 +61,7 @@
       "command": "/build",
       "path": "skills/build/SKILL.md",
       "category": "deployment",
-      "agents": [
-        "devops"
-      ],
+      "agents": [],
       "phases": [
         "detect-stack",
         "route",
@@ -288,8 +286,7 @@
       "path": "skills/new-feature/SKILL.md",
       "category": "development",
       "agents": [
-        "security-boss",
-        "quality-engineer"
+        "security-boss"
       ],
       "phases": [
         "analysis",
@@ -318,8 +315,6 @@
       "path": "skills/new-project/SKILL.md",
       "category": "initialization",
       "agents": [
-        "project-manager",
-        "architect",
         "security-boss"
       ],
       "phases": [
@@ -388,9 +383,7 @@
       "command": "/refactor",
       "path": "skills/refactor/SKILL.md",
       "category": "development",
-      "agents": [
-        "quality-engineer"
-      ],
+      "agents": [],
       "phases": [
         "analysis",
         "planning",
@@ -498,10 +491,7 @@
       "command": "/run-epic",
       "path": "skills/run-epic/SKILL.md",
       "category": "automation",
-      "agents": [
-        "quality-engineer",
-        "architect"
-      ],
+      "agents": [],
       "phases": [
         "validate-epic",
         "session-start",

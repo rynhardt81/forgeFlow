@@ -180,7 +180,7 @@ Invoke with `/skill-name` inside Claude Code — workflow primitives like `/new-
 
 ### Agents
 
-Five framework agents (architect, project-manager, quality-engineer, security-boss, devops) fire automatically on high-value flows. User-owned **specialists** live in `.claude/agents/specialists/` and survive framework refresh.
+Three framework agents: `security-boss` (the conditional security reviewer) and the `worker-e1`/`worker-e2` tier workers. User-owned **specialists** live in `.claude/agents/specialists/` and survive framework refresh.
 
 ---
 
@@ -311,7 +311,7 @@ Specialists are never overwritten by `install.sh --mode refresh-v3`.
 /fix-bug "Login fails when email contains plus sign"
 ```
 
-Follows reproduce → root-cause → fix → verify. Fires `@quality-engineer` and `@security-boss` where appropriate.
+Follows reproduce → root-cause → fix → verify. UI bugs are checked in the real app with `/run`.
 
 ### Ship a feature
 

@@ -39,7 +39,7 @@ A **seam** is the public boundary you test at: the interface where you observe b
 
 ## Coverage priorities
 
-Critical paths — auth, payments, validation, error handling, API endpoints — get the deepest coverage. Test the failure modes, not just the happy path. Coverage-gap findings are surfaced advisorily by `quality_coverage.py` on `@quality-engineer` writes.
+Critical paths — auth, payments, validation, error handling, API endpoints — get the deepest coverage. Test the failure modes, not just the happy path.
 
 ## Adversarial floor (not just conformity)
 
@@ -86,5 +86,4 @@ Mock at **system boundaries** only: external APIs (payment, email), time and ran
 
 ## See also
 
-- `agents/README.md` — `@quality-engineer` is the test-strategy agent
 - `rules/error-handling.md` — error-path and edge-case coverage expectations

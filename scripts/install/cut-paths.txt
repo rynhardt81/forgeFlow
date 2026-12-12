@@ -137,3 +137,15 @@ hooks/validation/validate-edit.py
 hooks/forge/checkpoint-nudge.py
 hooks/forge/isa-reflection-emit.py
 hooks/context/user-prompt-submit.py
+
+# 2026-12-12 — lean loop: agents nothing needs (work runs inline) and their validators.
+agents/architect.md
+agents/devops.md
+agents/project-manager.md
+agents/quality-engineer.md
+hooks/validators/agents/architect_adr.py
+hooks/validators/agents/build_deps.py
+hooks/validators/agents/quality_coverage.py
+hooks/validators/agents/tdd_aaa.py
+reference/14-agent-delegation.md
+skills/fix-bug/FAN-OUT.md
