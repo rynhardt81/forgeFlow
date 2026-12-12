@@ -30,13 +30,14 @@ The loop's execute step follows `/fix-bug`, `/new-feature` (its phase guide) or 
 ## Invocation
 
 ```
-/run-epic E37 [--max-iter=20] [--dry-run] [--no-pr] [--resume] [--close] [--parallel [--max-agents=3]]
+/run-epic E37 [--max-iter=20] [--dry-run] [--no-pr | --auto-merge] [--resume] [--close] [--parallel [--max-agents=3]]
 ```
 
 - `E##` — required; the single epic to drain.
 - `--max-iter=<n>` — hard cap on iterations this run. Default: 50.
 - `--dry-run` — list what would be done (next task, discipline, projected parallel groups); no mutations.
 - `--no-pr` — skip `/create-pr` per task; `forge task complete` and continue (batched-PR workflows).
+- `--auto-merge` — merge each task's PR once CI is green, then `forge task complete`, so the next task builds on it and the epic close runs automatically after the last merge. Never for one-way or hard-floor PRs (LOOP.md → Merge). Confirmed at Step 1.
 - `--close` — run only the epic close (Step 3.5) — e.g. after the epic's PRs merge.
 - `--resume` — explicitly opt in to picking up interrupted (`in_progress`/`pr_pending`) tasks.
 - `--parallel` — spawn background agents in isolated worktrees for scope-disjoint ready tasks while the main loop drives the primary task; each agent runs on a model and effort matched to its task's effort tier (`skills/_shared/model-routing.md`). See [PARALLEL.md](PARALLEL.md).
@@ -53,7 +54,7 @@ Read `docs/code-map.md` (regenerated each SessionStart); without it the loop re-
 3. **Refuse to start** if all four are 0 — nothing to do — unless `--close` (then skip to Step 3.5).
 4. **Refuse to start** if `in_progress > 0` without `--resume` — interrupted runs deserve a human glance before clobbering.
 5. With `--parallel`: probe the environment's subagent caps and compute the spawn projection ([GUARDRAILS.md](GUARDRAILS.md) §5). `--max-agents` caps a batch, not the run.
-6. Print the drain plan (counts + cap, and the spawn projection under `--parallel`) and confirm once with the user. In the same confirmation ask the **subagent-driven development** question (`_shared/orchestrated-development.md`; default yes) and record the answer in the session file.
+6. Print the drain plan (counts + cap, and the spawn projection under `--parallel`) and confirm once with the user. In the same confirmation ask the **subagent-driven development** question (`_shared/orchestrated-development.md`; default yes) and record the answer in the session file. With `--auto-merge`, name it in the plan ("PRs merge on green; one-way and hard-floor PRs wait for you") so the confirmation covers it; record `auto-merge: yes` in the session file.
 
 ## Step 2: Session start
 
@@ -74,7 +75,7 @@ The loop terminates when any of these is true:
 
 ## Step 3.5: Epic close
 
-When the loop ends `epic-empty`, run the close once ([CLOSE.md](CLOSE.md)): a `/simplify` pass across everything the epic touched, then an adversarial check — one agent with only the brief, the standards and a clean clone tries to break every rule through the public API. BROKEN rules become tasks in this epic and the loop resumes to drain them; close does not repeat in the same invocation.
+When the loop ends `epic-empty`, run the close once ([CLOSE.md](CLOSE.md)) — automatically under `--no-pr` or `--auto-merge`, since every task is then merged: a `/simplify` pass across everything the epic touched, then an adversarial check — one agent with only the brief, the standards and a clean clone tries to break every rule through the public API. BROKEN rules become tasks in this epic and the loop resumes to drain them; close does not repeat in the same invocation. Last, `/refresh-project-context` once for the epic (`/create-pr` Step 3.9 is skipped per task).
 
 ## Step 4: Loop end
 
@@ -83,6 +84,7 @@ Print the halt summary (format in [GUARDRAILS.md](GUARDRAILS.md)): completed, PR
 ## Hard rules
 
 - **Never silently mutate registry.json** — all state changes via `forge task ...`.
+- **Never auto-merge without `--auto-merge` confirmed at Step 1**, and never a one-way or hard-floor PR even with it.
 - **Never skip `/create-pr` failures** — a PR failure halts on that task; don't move on with uncommitted work.
 - **Never run forever** — `--max-iter` is the ceiling; consecutive-failure is the circuit breaker.
 - **Never spawn into a refusal** — with `--parallel`, check spawn-budget headroom before each batch and degrade to serial rather than failing mid-epic (GUARDRAILS.md §5).

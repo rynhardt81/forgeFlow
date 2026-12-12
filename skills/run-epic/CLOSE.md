@@ -1,17 +1,24 @@
 # Run-Epic Close
 
-Runs once per invocation, when the loop ends with `epic-empty` (never on `--max-iter`, consecutive-failure or escalation halts), or on its own with `--close`. Two passes, in this order, so the adversary attacks the code that will ship:
+Runs once per invocation, when the loop ends with `epic-empty` (never on `--max-iter`, consecutive-failure or escalation halts), or on its own with `--close`. Three passes, in this order, so the adversary attacks the code that will ship and the docs describe it:
 
 1. **Simplify** — merge what grew separately across tasks.
 2. **Adversarial check** — try to break every rule from outside.
+3. **Docs** — `/refresh-project-context`, once for the epic.
 
 Per-task review judges each diff against its own spec. Neither pass can be done per task: duplication across tasks only exists once several have landed, and a rule the spec itself got wrong passes every review that judges against that spec.
 
 ## The ref
 
-Both passes need one ref holding every task's commits: the current branch's `HEAD` when the epic's tasks were committed on one branch (always so under `--no-pr`), otherwise the target branch once the epic's PRs are merged. The **epic base** is the `epic-base:` SHA in the epic body file, written once by the first run (Step 2). Missing (an epic started before this step existed) → use the merge-base of the epic's first task commit, and say so.
+Both passes need one ref holding every task's commits. The test is the registry, not a guess:
 
-No single ref holds them all → do not fake it. In the default PR mode this is the usual case at the end of an unattended run: tasks sit in `pr_pending` on separate branches until they merge. Skip both passes and print `Epic close: pending — run /run-epic E## --close after the PRs merge` in the halt summary.
+```bash
+python3 .claude/scripts/forge/forge.py task ls --epic <E##> --status ready,in_progress,pending,pr_pending --json
+```
+
+`[]` means every task is `completed`: under `--no-pr` the ref is the current branch's `HEAD`; under `--auto-merge` (each PR merged on green, then `forge task complete`) it is the target branch after `git checkout <target> && git pull --ff-only`. So with `--auto-merge` the close runs automatically right after the last task's PR merges. The **epic base** is the `epic-base:` SHA in the epic body file, written once by the first run (Step 2). Missing (an epic started before this step existed) → use the merge-base of the epic's first task commit, and say so.
+
+Any task still listed (in practice `pr_pending`: default PR mode without `--auto-merge`, or a PR the loop refused to auto-merge) → no single ref holds the work; do not fake it. Skip both passes and print `Epic close: pending — run /run-epic E## --close after the PRs merge` in the halt summary.
 
 ## 1. Simplify
 
@@ -49,5 +56,9 @@ Use the Task tool:
 ```
 
 **Findings:** each BROKEN rule becomes a task in this epic through the auto-file rules (see the Index in SKILL.md) — always in this epic, never deferred to E99: it is the epic's own brief failing — with the probe pasted in as its failing test, a hard-floor category when the rule is money, auth or data integrity, and the rate limits applying as for any iteration. Each ambiguous rule is a question for the human, listed in the halt summary — never settled by the loop. Then the loop resumes (Step 3) and drains the new tasks; close does not run a second time in this invocation.
+
+## 3. Docs, once
+
+Last, run `/refresh-project-context` once over the epic's diff (README, API docs, CHANGELOG Unreleased). It replaces the per-PR `/create-pr` Step 3.9, which `/run-epic` skips; changes ship like the simplify commit.
 
 Record the result in the halt summary: `Epic close: simplify <done|nothing|pending>, adversarial <N> rules — <H> held, <B> broken → T###…, <A> ambiguous`.

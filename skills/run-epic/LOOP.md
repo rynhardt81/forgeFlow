@@ -54,7 +54,20 @@ New work discovered (bug found mid-fix, missing prerequisite, oversized sub-task
 
 ## PR
 
-Unless `--no-pr`: invoke `Skill("create-pr")`. It runs its own pre-flight gates; on success it flips the task to `pr_pending` via `forge task pr <T###>`. If PR creation fails, the iteration fails — do not move on with uncommitted work. Completion happens externally on merge.
+Unless `--no-pr`: invoke `Skill("create-pr")`. It runs its own pre-flight gates; on success it flips the task to `pr_pending` via `forge task pr <T###>`. If PR creation fails, the iteration fails — do not move on with uncommitted work. Without `--auto-merge`, completion happens externally on merge.
+
+## Merge (only on `--auto-merge`)
+
+The user opted in at Step 1 to merge each PR on green, so the next task builds on it:
+
+```bash
+gh pr checks "<N>" --watch --fail-fast          # wait for CI; red → the iteration fails
+gh pr merge "<N>" --squash --delete-branch
+git checkout "<target>" && git pull --ff-only
+python3 .claude/scripts/forge/forge.py task complete <T###>
+```
+
+**Never auto-merge** a PR that is one-way or in a hard-floor domain (schema, auth, money paths, security), or one with an unresolved MUST-FIX or a `--proceed-anyway` override: leave it `pr_pending` for a human and say so in the halt summary. Those tasks keep the close pending until they merge.
 
 ## Complete (only on `--no-pr`)
 
