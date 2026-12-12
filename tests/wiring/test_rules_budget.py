@@ -56,7 +56,7 @@ def test_every_rule_states_how_it_loads():
 # that make it relevant, or it silently never loads.
 SCOPED = {
     "release-engineering.md", "testing.md", "hooks.md", "error-handling.md",
-    "observability.md", "patterns.md", "coding-style.md",
+    "observability.md", "patterns.md", "coding-style.md", "privacy.md",
 }
 
 
@@ -113,7 +113,9 @@ def test_sidecar_paragraph_is_one_line_not_a_repeated_essay():
 def test_hard_floor_rules_are_not_path_scoped():
     """Scoped rules load on Read, and auto mode prefers Bash — so a scoped
     hard-floor rule is dark in exactly the sessions that touch its domain."""
-    HARD_FLOORS = {"migrations.md", "security.md", "privacy.md", "dependencies.md",
+    # privacy.md is scoped by owner decision (Dec 2026); CLAUDE.md names it as a
+    # must-read for personal-data work instead (test below).
+    HARD_FLOORS = {"migrations.md", "security.md", "dependencies.md",
                    "agent-verification.md", "framework-vs-project-root.md", "git-workflow.md"}
     scoped = [
         f.name for f in RULES
@@ -122,3 +124,8 @@ def test_hard_floor_rules_are_not_path_scoped():
     assert not scoped, (
         f"these must load unconditionally; path-scoping would hide them: {scoped}"
     )
+
+
+def test_scoped_privacy_rule_is_still_named_in_claude_md():
+    claude = (REPO_ROOT / "CLAUDE.md").read_text()
+    assert "personal data" in claude and "rules/privacy.md" in claude
