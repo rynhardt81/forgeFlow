@@ -1711,7 +1711,7 @@ def list_tasks(
     hidden = set() if (include_backlog or epic_filter) else backlog_epic_ids(registry)
     out = []
     for t in registry.get("tasks", []):
-        if status_filter and t.get("status") != status_filter:
+        if status_filter and t.get("status") not in status_filter.split(","):
             continue
         if epic_filter and t.get("epic") != epic_filter:
             continue

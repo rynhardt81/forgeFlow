@@ -1272,3 +1272,16 @@ def test_lock_allows_disjoint_scope_or_same_session(tmp_path, held, new, session
     repo = _two_tasks(tmp_path, held, new)
     task = ops.lock_task(_registry_path(repo), repo, "T2", session_id=session)
     assert task["status"] == "in_progress"
+
+
+def test_list_tasks_status_filter_accepts_a_comma_list(tmp_path):
+    """run-epic's loop-termination check passes `--status ready,in_progress,pending`;
+    a single-value filter matched nothing, so the check always read 'epic empty'."""
+    repo = make_repo(tmp_path, base_registry(tasks=[
+        {"id": "T1", "status": "ready", "dependencies": [], "lock": None},
+        {"id": "T2", "status": "pr_pending", "dependencies": [], "lock": None},
+        {"id": "T3", "status": "completed", "dependencies": [], "lock": None},
+    ]))
+    got = ops.list_tasks(_registry_path(repo), status_filter="ready,in_progress,pending,pr_pending")
+    assert sorted(t["id"] for t in got) == ["T1", "T2"]
+    assert [t["id"] for t in ops.list_tasks(_registry_path(repo), status_filter="completed")] == ["T3"]

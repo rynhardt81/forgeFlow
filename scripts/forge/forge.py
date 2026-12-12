@@ -1105,7 +1105,7 @@ def build_parser() -> argparse.ArgumentParser:
     ls.add_argument("--pr-pending", dest="pr_pending", action="store_true")
     ls.add_argument("--completed", action="store_true")
     ls.add_argument("--continuation", action="store_true")
-    ls.add_argument("--status", help="Filter by arbitrary status")
+    ls.add_argument("--status", help="Filter by status; comma-separated for several (ready,pending)")
     ls.add_argument("--epic", help="Filter by epic ID")
     ls.add_argument("--locked", action="store_true", help="Only locked tasks")
     ls.add_argument("--json", action="store_true")
