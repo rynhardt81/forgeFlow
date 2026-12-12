@@ -31,7 +31,7 @@ This discipline governs whatever debugging plugins are installed. Two hard gates
 | `scripts/hitl-loop.template.sh` | Step 2, last resort — **copy and edit** when a human must act |
 | 3. Minimise · 4. Hypothesise and instrument | Before writing any fix |
 | 5. Fix + regression test | Writing the fix; the correct-seam rule and optional test lock |
-| 6. Verify and clean up · `FAN-OUT.md` | After the fix; `FAN-OUT.md` for the E2E / security dispatches |
+| 6. Verify and clean up | After the fix |
 | Production incident fast path · `INCIDENT.md` | The bug is live in production |
 | `_shared/task-triage.md` | Fast path step 5 / no-seam finding — filing a follow-up |
 | Debug doc · `DEBUG-DOC.md` | The investigation spans hypotheses or sessions |
@@ -99,7 +99,7 @@ Once it's red, shrink the repro to the **smallest scenario that still goes red**
 - [ ] All `[DEBUG-...]` instrumentation removed — grep the prefix, zero hits.
 - [ ] Throwaway harnesses deleted (or moved to a clearly-marked debug location).
 - [ ] The hypothesis that turned out correct is stated in the commit / PR message, so the next debugger learns.
-- UI / critical-flow bugs → E2E regression pass; security bugs → review of the fix. Dispatch blocks: `FAN-OUT.md`.
+- UI / critical-flow bugs → drive the real flow with `/run` (inline). Security bugs → `/create-pr` adds the security reviewer (its review set).
 
 ## Production incident fast path
 

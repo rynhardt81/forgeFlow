@@ -16,7 +16,7 @@ Some discoveries are worth a human glance before continuing. The loop halts clea
 
 | Trigger | Why escalate |
 |---------|--------------|
-| Task surfaces an architecture decision (new ADR needed) | ADRs are a `@architect` call, not autonomy |
+| Task surfaces an architecture decision (new ADR needed) | ADRs are a human call, not autonomy |
 | Task touches Tier 2 source-of-truth docs (`reference/01-09.md`) | Source-of-truth changes deserve human review |
 | Task adds a dependency or modifies CI config | Supply-chain/build changes — never silent |
 | Task fails security validation (`security-boss` flag) | Security findings always get a human eye |

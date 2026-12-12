@@ -67,7 +67,7 @@ All must pass before Gate 1:
 | Branch | on `main`/`master`/`release/*` (override via config `allowed_branches`) |
 | Remote sync | `git fetch` then not behind remote |
 
-On failure: report which check failed with its output, then fix-and-retry or abort — never proceed. Build/CI failures route to `@devops` (Task tool) for diagnosis.
+On failure: report which check failed with its output, then fix-and-retry or abort — never proceed.
 
 ## Release safety (pre-Gate-1 checklist)
 

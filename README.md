@@ -20,7 +20,7 @@ A project-portable framework for AI-assisted, full-cycle software development wi
 | **CI economics** | `/preflight-ci` mirrors your GitHub Actions locally before push; `/diagnose-ci` root-causes failed runs locally instead of retry-pushing; `/create-pr` gates pushes on a pre-flight review |
 | **Full-cycle coverage** | Idea (`/vet-idea`) → project (`/new-project`) → feature/bug/refactor → PR → release (`/release`, rollback-verified) → production (`/triage-incident`, postmortems) |
 | **Production rules** | On-demand directives for the risky parts: database migrations (expand/contract, backup-verified), release engineering (feature flags, staged rollout), data privacy (POPIA/GDPR, children's data), dependency hygiene + CVE surveillance |
-| **7 framework agents** | architect, project-manager, quality-engineer, security-boss, devops, plus the `worker-e1`/`worker-e2` tier workers subagent dispatch routes to — with bound validators whose advice actually reaches the model |
+| **3 framework agents** | `security-boss` (the conditional security reviewer, bound to a secrets validator) and the `worker-e1`/`worker-e2` tier workers the review subagents route to |
 | **Project memory** | `/remember` writes committed knowledge to `docs/project-memory/`; the SessionStart hook loads it back. Manual and intentional — no silent transcript capture, no hook ever spawns an LLM |
 | **Code map + MCP** | `/audit-code-map` generates a queryable inventory (`find_definition`, `dependents_of`, …) served by a framework-shipped MCP server |
 
@@ -88,7 +88,7 @@ your-project/
 ├── .claude/                  # The framework (this repo)
 │   ├── CLAUDE.md             # Entry point — modes, tiers, roster
 │   ├── ALGORITHM/v1.2.0.md   # Phase doctrine (LATEST)
-│   ├── agents/               # 7 framework agents (5 + 2 tier workers) + specialists/ (yours, never touched)
+│   ├── agents/               # 3 framework agents (security-boss + 2 tier workers) + specialists/ (yours, never touched)
 │   ├── skills/               # Workflow skills + skills-manifest.json
 │   ├── hooks/                # Session context + consistency + validators (wired hooks never block or spawn LLMs)
 │   ├── reference/            # 4-tier documentation governance (00-10, 13-14)

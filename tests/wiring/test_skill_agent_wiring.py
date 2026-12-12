@@ -26,8 +26,6 @@ VALIDATORS_DIR = REPO_ROOT / "hooks" / "validators" / "agents"
 # fire at least one framework agent (asserted per-skill below) — no count
 # floor; v4 removed numeric floors as padding engines.
 WIRED_SKILLS = [
-    "new-project",
-    "fix-bug",
     "create-pr",
 ]
 
@@ -35,11 +33,7 @@ WIRED_SKILLS = [
 # in a wired skill is a wiring error — either a typo or a leftover cut
 # agent that survived B7's re-mapping pass.
 FRAMEWORK_AGENTS = {
-    "architect",
-    "project-manager",
-    "quality-engineer",
     "security-boss",
-    "devops",
     "worker-e1",
     "worker-e2",
 }
@@ -145,14 +139,9 @@ def test_agent_has_required_frontmatter(agent_name):
     )
 
 
-# Per inventory: project-manager has no validator binding; the other 4
-# bind to specific files in hooks/validators/agents/.
+# security-boss binds the secrets validator in hooks/validators/agents/.
 EXPECTED_VALIDATOR_BINDINGS = {
-    "architect": ["architect_adr.py"],
-    "project-manager": [],
-    "quality-engineer": ["quality_coverage.py", "tdd_aaa.py"],
     "security-boss": ["security_secrets.py"],
-    "devops": ["build_deps.py"],
     # Tier workers do generic bounded edits; no domain validator fits.
     "worker-e1": [],
     "worker-e2": [],
@@ -164,14 +153,14 @@ def test_agent_validator_binding_files_exist(agent_name):
     """Every validator path declared in an agent's hooks: frontmatter
     block resolves to a real file in hooks/validators/agents/.
 
-    For project-manager (no binding), this test passes vacuously.
+    For the tier workers (no binding), this test passes vacuously.
     """
     agent_path = AGENTS_DIR / f"{agent_name}.md"
     text = agent_path.read_text()
     expected = EXPECTED_VALIDATOR_BINDINGS[agent_name]
 
     if not expected:
-        # project-manager: no hooks: block expected
+        # tier workers: no hooks: block expected
         assert "validators/agents/" not in text, (
             f"agent {agent_name} unexpectedly cites a validator binding"
         )

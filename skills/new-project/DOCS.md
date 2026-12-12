@@ -25,39 +25,6 @@ Each answer is a PRD rule, and each rule a money, security or data-integrity rul
 ## PRD drafting (Phase 3)
 
 Alternative headers the validator accepts for its four sections: Overview/Problem Statement; Objectives/Requirements; Users/Personas/Target Audience; Acceptance Criteria/Definition of Done/Metrics.
-
-For substantial projects, delegate drafting via the Task tool; write it inline for small ones:
-
-```
-Use the Task tool:
-- subagent_type: "project-manager"
-- description: "Draft PRD from discovery"
-- prompt: |
-    Project: <name>   Mode: <new | --current>
-    Discovery answers: <summarized>
-
-    Draft docs/prd.md from templates/prd.md. Keep the validator's four
-    sections (Vision, Goals, User Stories, Success Criteria). Include
-    Non-Goals. Defer NFR detail to reference/07 once populated.
-```
-
-## ADR seeding (Phase 4)
-
-Delegation for multi-service or unfamiliar-stack projects:
-
-```
-Use the Task tool:
-- subagent_type: "architect"
-- description: "Seed ADRs from PRD"
-- prompt: |
-    Project: <name>. Read docs/prd.md first.
-    Seed ADRs for the stack/architecture choices the PRD implies (Nygard
-    format, templates/adr-template.md). Append to
-    .claude/reference/06-architecture-decisions.md; update
-    .claude/reference/02-architecture-and-tech-stack.md with the
-    canonical stack. Seed only decisions actually being made.
-```
-
 ## Reference docs 01–09 (Phase 5)
 
 | Doc | Populated from |

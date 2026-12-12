@@ -48,7 +48,7 @@ Forge Flow v3 rebuilds the framework around deterministic primitives:
 - **Algorithm** — phase-disciplined doctrine (OBSERVE → LEARN)
 - **ISA** — ideal-state articulation per task and per project
 - **Forge CLI** — atomic task-state operations with consistency-banner drift repair
-- **5 thinned agents** — architect, project-manager, quality-engineer, security-boss, devops
+- **5 thinned agents** — architect, project-manager, quality-engineer, security-boss, devops (v4.11: only security-boss remains, plus the tier workers)
 - **Rules on-demand** — `.claude/rules/` are active directives read when needed, not auto-loaded at session start
 - **Removed v2 surfaces** — legacy `commands/`, `features/`, 13 ghost agents, `.claude/cross-repo/` config
 

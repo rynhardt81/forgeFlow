@@ -77,7 +77,7 @@ After structural changes, refresh `docs/code-map.md` via `/audit-code-map`.
 
 ## 5. Ship
 
-Commit as `refactor: <description>` (reference the scope doc for Medium/High). Present the commit message for approval, then invoke `Skill("create-pr")` — never raw `gh pr create`; the pre-flight review (Step 3.7) is what catches behavior drift across moved/renamed symbols. Deeper code-smell or pattern review afterwards: Task tool with `subagent_type: "quality-engineer"`.
+Commit as `refactor: <description>` (reference the scope doc for Medium/High). Present the commit message for approval, then invoke `Skill("create-pr")` — never raw `gh pr create`; the pre-flight review (Step 3.7) is what catches behavior drift across moved/renamed symbols.
 
 Present the deferred-improvements list at the end — the user decides what becomes follow-up tasks.
 

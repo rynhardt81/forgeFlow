@@ -69,15 +69,13 @@ Generate `docs/prd.md` from `templates/prd.md`.
 - Fill Non-Goals / Out of Scope from Discovery. Record the privacy answer under constraints.
 - `docs/prd.md` is a **Tier 2 master document** — downstream docs defer to it.
 
-For substantial projects, delegate drafting to `project-manager` via the Task tool (prompt: DOCS.md); write it inline for small ones.
-
 **CONFIRM #1:** present the PRD summary (goals, personas, story count, non-goals); user approves or amends before anything builds on it.
 
 ## Phase 4 — ADR Seeds
 
 For each real stack/architecture choice the PRD implies, seed an ADR from `templates/adr-template.md` into `.claude/reference/06-architecture-decisions.md` (Nygard shape: Status / Context / Decision / Consequences / Alternatives). Seed only decisions actually being made (frontend, API style, database, auth, deploy target).
 
-An ADR with an empty Context is worse than none — a genuinely open choice is a `TODO(user)` in `reference/02`. For multi-service or unfamiliar-stack projects, delegate to `architect` (prompt: DOCS.md).
+An ADR with an empty Context is worse than none — a genuinely open choice is a `TODO(user)` in `reference/02`.
 
 **Security review (conditional):** if the project involves auth, payments, sensitive/personal data, or compliance requirements, have `@security-boss` review the auth/data ADRs — validate token/session strategy, define the threat model (assets / actors / vectors / mitigations) in `reference/08-security-model.md`, and update `reference/03-security-auth-and-access.md`. Unmitigated concerns get flagged to the user, not buried.
 
