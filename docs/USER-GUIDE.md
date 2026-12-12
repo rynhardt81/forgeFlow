@@ -107,7 +107,6 @@ Never write project data under `.claude/`. See [rules/framework-vs-project-root.
 When Algorithm mode fires, Claude follows seven phases: **OBSERVE → THINK → PLAN → BUILD → EXECUTE → VERIFY → LEARN**, reading `.claude/ALGORITHM/LATEST` and following it through.
 
 At higher effort tiers (E3/E4) the Algorithm offers three optional, skippable steps that never fire on trivial work:
-- **Idea-vetting** (`/vet-idea`) at OBSERVE — vet *whether* an idea is worth building before scaffolding; a NO-GO halts the run.
 - **Design Interview** (ISA `Interview` workflow) at OBSERVE — a dependency-ordered design interview that resolves design decisions before the ISCs freeze.
 - **Assumption stress-test** in THINK — pressure the riskiest assumptions (make measurable → counter-evidence → survival check → hedge).
 
@@ -269,7 +268,6 @@ Every skill is slash-invocable except ISA, which workflows invoke; the canonical
 | `/build` | Stack-aware production build routing (EAS/Vercel/Supabase/Docker) |
 | `/reflect resume` | Resume task with full context |
 | `/reflect handoff` | Read-only cold-start brief for a fresh session |
-| `/vet-idea "idea"` | Vet an idea *before* building → GO/NO-GO/RECONSIDER verdict |
 | `/security-audit` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
 | `/migrate` | Onboard an existing project or upgrade framework version |
 | `/remember` | Manual knowledge capture → `docs/project-memory/` |

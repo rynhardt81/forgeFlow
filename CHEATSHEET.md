@@ -104,7 +104,6 @@ python3 .claude/scripts/forge/forge.py specialist add <name> --domain "..."
 | `/build` | Stack-aware build routing (EAS/Vercel/Supabase/Docker) |
 | `/preflight-ci` | Mirror GitHub Actions locally before push; pre-push hook |
 | `/diagnose-ci` | Diagnose failed Actions runs locally — no blind retry-pushing |
-| `/vet-idea` | GO / NO-GO / RECONSIDER council verdict BEFORE building |
 | ISA (skill) | Ideal-state criteria + verification trail (Scaffold, CheckCompleteness, Interview) |
 | `/security-audit` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
 | `/audit-rules` | Advisory audit of CLAUDE.md + rules for staleness/contradiction |

@@ -149,3 +149,8 @@ hooks/validators/agents/quality_coverage.py
 hooks/validators/agents/tdd_aaa.py
 reference/14-agent-delegation.md
 skills/fix-bug/FAN-OUT.md
+
+# 2026-12-12 — lean loop: one planning entry point (/new-project with grilling).
+skills/vet-idea/
+skills/compass/
+scripts/forge/worktree_safe_cleanup.py
