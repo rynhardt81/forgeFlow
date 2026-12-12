@@ -73,7 +73,7 @@ After the Commit phase, invoke the canonical PR skill:
 Skill("create-pr")
 ```
 
-`/create-pr` runs the DRY hotspot check, the `pr-review-toolkit` specialist pre-flight (Step 3.7), the local review gate (Step 3.8), and adds the review-bot mention when `forge.reviewBot` is configured. Do **not** use raw `gh pr create` — it bypasses every one of those gates.
+`/create-pr` runs the DRY hotspot check, the two-axis pre-flight review (Step 3.7), the local review gate (Step 3.8), and adds the review-bot mention when `forge.reviewBot` is configured. Do **not** use raw `gh pr create` — it bypasses every one of those gates.
 
 If the user has explicitly asked for no PR (rare; usually a local-only experiment), say so and stop. Otherwise, `/create-pr` is the default wrap-up.
 

@@ -82,18 +82,16 @@ Some skills invoke specialist agents shipped by external Claude Code plugins, no
 
 ### `pr-review-toolkit:*`
 
-**Skills that fan them out:** `/create-pr` (Step 3.7 pre-flight) and `/diagnose-ci` (CI-failure routing).
+**Skill that fans them out:** `/diagnose-ci` (CI-failure routing). `/create-pr` no longer does: its Step 3.7 runs the framework's own two-axis review (`skills/create-pr/TWO-AXIS.md`) plus `security-boss` for one-way or security-sensitive changes.
 
 | Specialist | `subagent_type` | When invoked |
 |------------|-----------------|--------------|
-| code-reviewer | `pr-review-toolkit:code-reviewer` | Always (general quality); CI lint failure |
-| pr-test-analyzer | `pr-review-toolkit:pr-test-analyzer` | Test files in diff; CI test failure |
-| type-design-analyzer | `pr-review-toolkit:type-design-analyzer` | New types in diff; CI type-check failure |
-| silent-failure-hunter | `pr-review-toolkit:silent-failure-hunter` | Error-handling changes in diff; uncaught/swallowed errors in CI |
-| comment-analyzer | `pr-review-toolkit:comment-analyzer` | Comments / docstrings touched |
-| code-simplifier | `pr-review-toolkit:code-simplifier` | Final pass after MUST-FIX cleared |
+| code-reviewer | `pr-review-toolkit:code-reviewer` | CI lint failure |
+| pr-test-analyzer | `pr-review-toolkit:pr-test-analyzer` | CI test failure |
+| type-design-analyzer | `pr-review-toolkit:type-design-analyzer` | CI type-check failure |
+| silent-failure-hunter | `pr-review-toolkit:silent-failure-hunter` | Uncaught/swallowed errors in CI |
 
-**Install** the plugin into Claude Code at user scope; it then surfaces in every project automatically. Forge Flow detects its presence via `~/.claude/plugins/installed_plugins.json` and skips the fan-out gracefully when absent — `/create-pr` continues with the original flow plus a one-line note.
+**Install** the plugin into Claude Code at user scope; it then surfaces in every project automatically. Forge Flow detects its presence via `~/.claude/plugins/installed_plugins.json` and `/diagnose-ci` falls back to its own diagnosis when it is absent.
 
 **Anti-criterion:** the framework does NOT fork these into `agents/` or `agents/specialists/`. Forking would create a maintenance liability against an externally-maintained source.
 
@@ -102,4 +100,4 @@ Some skills invoke specialist agents shipped by external Claude Code plugins, no
 - `reference/14-agent-delegation.md` — how skills delegate (Task-tool wiring, multi-agent flows, v2-to-v3 routing for legacy agent references)
 - `hooks/validators/agents/*.py` — the validators bound to each framework agent
 - `skills/<name>/SKILL.md` — skills that auto-fire framework agents
-- `skills/create-pr/GATES.md` → Step 3.7 "Agent selection" — the diff-pattern → agent matrix
+- `skills/create-pr/GATES.md` → Step 3.7 "Review set" — which reviewers run on a PR
