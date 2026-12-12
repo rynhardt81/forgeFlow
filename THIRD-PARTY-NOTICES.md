@@ -4,7 +4,7 @@ Forge Flow includes material adapted from the projects below. Each ported file n
 
 ## mattpocock/skills
 
-Source: https://github.com/mattpocock/skills (v1.3.1). Adapted into the skills, rules and shared guides listed in each file's credits.
+Source: https://github.com/mattpocock/skills (v1.3.1; `tdd` from v1.3.2). Adapted into the skills, rules and shared guides listed in each file's credits.
 
 ```
 MIT License
