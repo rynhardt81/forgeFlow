@@ -5,7 +5,6 @@
 The one non-redundant capability here is the ordering — any capable model asks clarifying questions; an undirected interview reliably settles decisions before their prerequisites. Scope boundaries:
 
 - **Design-tree interviewing only** — resolving *how* the work should be shaped.
-- **NOT idea-vetting** — go/no-go is `/vet-idea`, not this.
 - **NOT a premortem** — failure-mode enumeration belongs to Algorithm THINK; the interview runs at OBSERVE and feeds the design sections.
 
 The round format, the frontier and the facts-vs-decisions split are adapted from mattpocock/skills `grilling` (MIT, see `THIRD-PARTY-NOTICES.md`); `/grilling` is the same interview without an ISA, at any tier.
@@ -44,7 +43,7 @@ The round format, the frontier and the facts-vs-decisions split are adapted from
 
 - Anti: does NOT auto-fire at E1/E2 — E3/E4 only, skippable even then.
 - Anti: does NOT create a new document — writes back into the existing ISA only.
-- Anti: does NOT emit a go/no-go verdict (that's `/vet-idea`) or re-litigate premortem (that's THINK).
+- Anti: does NOT re-litigate premortem (that's THINK).
 - Anti: does NOT resolve a decision before its dependencies — the topological order is the point.
 - Anti: does NOT ask the user for a fact it could look up.
 - Anti: does NOT renumber existing ISC IDs.

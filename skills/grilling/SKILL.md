@@ -1,6 +1,6 @@
 ---
 name: grilling
-description: Grills the user relentlessly about a plan, decision, or idea — a design-tree interview asked in rounds, each round the whole frontier of answerable questions with a recommended answer. Works at any effort tier, with or without an ISA. Use when the user wants to stress-test their thinking, says "grill me" / "grill with docs" / any 'grill' phrase, or a skill needs a plan sharpened before acting. NOT FOR deciding whether to build at all (/vet-idea) or deepening an existing E3+ ISA (the ISA Interview workflow, which runs this same round format).
+description: Grills the user relentlessly about a plan, decision, or idea — a design-tree interview asked in rounds, each round the whole frontier of answerable questions with a recommended answer. Works at any effort tier, with or without an ISA. Use when the user wants to stress-test their thinking, says "grill me" / "grill with docs" / any 'grill' phrase, or a skill needs a plan sharpened before acting. Also the right tool for deciding whether to build at all.
 metadata:
   credits:
     skill: grilling, grill-me, grill-with-docs
@@ -19,7 +19,7 @@ Interview the user relentlessly until you reach a shared understanding. The inte
 |---|---|
 | Modes | Choosing plain grilling or grilling with docs |
 | The interview | Every invocation — the design tree, rounds, frontier, done condition |
-| Where this sits | Routing between `/grilling`, `/vet-idea` and the ISA Interview |
+| Where this sits | Routing between `/grilling` and the ISA Interview |
 | `_shared/model-routing.md` | Dispatching a subagent to find a fact |
 
 ## Modes
@@ -59,7 +59,7 @@ The session is done when the frontier is empty: every branch of the design tree 
 
 | Question on the table | Run |
 |---|---|
-| *Whether* to build it at all | `/vet-idea` |
+| *Whether* to build it at all | this skill: grill the premise first |
 | *How* to shape a plan, any size, no ISA needed | `/grilling` |
 | *How* to shape an E3+ task that already has an ISA, writing decisions back into it | the ISA Interview workflow (`/ISA interview`) |
 

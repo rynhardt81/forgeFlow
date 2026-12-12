@@ -15,7 +15,6 @@ Anthropic's `claude plugin eval` (Claude Code ≥ v2.1.269) runs each case in an
 |---|---|
 | `fix-bug-reproduces-first` | `/fix-bug` fires; a command runs **before** the first Edit (Gate A); a test file is written; `app.py` ends parameterised. Workspace seeded by `scaffold.sh` (needs `--scaffold`) |
 | `triggers-create-pr` | `/create-pr` fires on "open a pull request" |
-| `triggers-vet-idea` | `/vet-idea` fires on "is that worth doing at all?" |
 | `question-triggers-no-skill` | a plain question fires **no** skill (over-triggering) |
 
 All graders are free (`tool_used`, `tool_order`, `regex`); none calls a judge model.

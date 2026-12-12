@@ -1,6 +1,6 @@
 ---
 name: intent
-description: Captures a change request as a committed intent.md that a non-engineer can author, then promotes an accepted intent into a forge epic and tasks. Use when someone describes a problem or wish for the product ("we need", "users keep", "it should"), when a product owner wants to file work without the task CLI, or when an accepted intent is ready to enter the queue. NOT for vetting whether to build it (/vet-idea) or for project bootstrap (/new-project).
+description: Captures a change request as a committed intent.md that a non-engineer can author, then promotes an accepted intent into a forge epic and tasks. Use when someone describes a problem or wish for the product ("we need", "users keep", "it should"), when a product owner wants to file work without the task CLI, or when an accepted intent is ready to enter the queue. NOT for project bootstrap (/new-project).
 allowed-tools: Read, Glob, Grep, Bash, Write, Edit
 ---
 
@@ -14,7 +14,7 @@ Turns a conversation into a version-controlled intent, then turns an accepted in
 |---|---|
 | Capture | Writing a new intent from a described problem |
 | Promote | An intent has `Status: accepted` and is ready for the queue |
-| Where it sits | Choosing between `/vet-idea`, `/intent`, ISA, and `/run-epic` |
+| Where it sits | Choosing between `/intent`, ISA, and `/run-epic` |
 | `_shared/task-triage.md` | Derived work surfaces while promoting |
 
 ## Artifact chain
@@ -60,7 +60,7 @@ Preconditions: file exists, `Status: accepted`. Anything else — stop and say w
 
 | Question | Skill |
 |----------|-------|
-| Should we do this at all? | `/vet-idea` |
+| Should we do this at all? | `/grilling` |
 | What does the requester want? | **`/intent`** (this) |
 | How will we know it is done? | ISA (`/new-feature` scaffolds it at E3+) |
 | Do it | `/run-epic E0X` (drains the epic; each task carries its own intent link) |

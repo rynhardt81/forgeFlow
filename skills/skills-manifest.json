@@ -565,22 +565,6 @@
       "hooks": {}
     },
     {
-      "name": "vet-idea",
-      "command": "/vet-idea",
-      "path": "skills/vet-idea/SKILL.md",
-      "category": "quality",
-      "agents": [],
-      "flags": [
-        "--isa=<path>",
-        "--roles=<5|7>",
-        "--output=<path>"
-      ],
-      "prerequisites": [],
-      "creates": [
-        "vet-idea-report"
-      ]
-    },
-    {
       "name": "grilling",
       "command": "/grilling",
       "path": "skills/grilling/SKILL.md",
@@ -659,20 +643,6 @@
       "creates": [
         "interactive setup wizard script"
       ]
-    },
-    {
-      "name": "compass",
-      "command": "/compass",
-      "path": "skills/compass/SKILL.md",
-      "category": "quality",
-      "agents": [
-        "worker-e2"
-      ],
-      "flags": [],
-      "prerequisites": [],
-      "creates": [
-        "compass map epic + decision:<type> tickets"
-      ]
     }
   ],
   "categories": {
@@ -738,13 +708,11 @@
       "description": "Quality assurance and auditing",
       "skills": [
         "audit-rules",
-        "vet-idea",
         "audit-code-map",
         "audit-task-status",
         "grilling",
         "codebase-design",
-        "improve-codebase-architecture",
-        "compass"
+        "improve-codebase-architecture"
       ]
     },
     "automation": {
@@ -801,11 +769,6 @@
       "prune rules": "audit-rules",
       "stale rules": "audit-rules",
       "over-prompting": "audit-rules",
-      "vet idea": "vet-idea",
-      "should i build this": "vet-idea",
-      "is this worth it": "vet-idea",
-      "go no-go": "vet-idea",
-      "worth the effort": "vet-idea",
       "security review": "security-audit",
       "review for vulnerabilities": "security-audit",
       "business logic flaws": "security-audit",
@@ -834,10 +797,7 @@
       "does this state model feel right": "prototype",
       "setup wizard": "wizard",
       "walk me through setting up": "wizard",
-      "provision credentials": "wizard",
-      "compass": "compass",
-      "too big for one session": "compass",
-      "chart the way": "compass"
+      "provision credentials": "wizard"
     }
   }
 }

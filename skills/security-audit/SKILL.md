@@ -86,7 +86,6 @@ Write the findings to `memories/security-audit-{date}.md` (or `--output`). For e
 - `agents/security-boss.md` — the OWASP + authn/authz reviewer this skill orchestrates
 - `hooks/validators/agents/security_secrets.py` + `hooks/config/secret-patterns.yaml` — the secrets scan + its (now live) pattern config
 - `rules/security.md` — the authn-vs-authz distinction + when to invoke `@security-boss`
-- `/audit-rules` / `/vet-idea` — sibling advisory, non-mutating, report-only skills this mirrors
 
 ---
 
