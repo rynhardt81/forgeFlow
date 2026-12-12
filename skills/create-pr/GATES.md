@@ -5,7 +5,7 @@ Commands, rationale and details behind the review-bot config and the Step 3.7 / 
 ## Contents
 
 - Review bot configuration
-- Step 3.7: Two-axis review — review set (axes, security reviewer, one-way second pass), task-review reuse, intent compliance, dispatch
+- Step 3.7: Two-axis review — review set (axes, security reviewer, one-way second pass), review reuse, intent compliance, dispatch
 - Step 3.8: Local review-bot gate — rationale, prompt-argument quirk, AGENTS.md, resolve-then-invoke, quoting, background execution, triage, round cap, what it does not change, feedback signal
 
 ---
@@ -31,17 +31,18 @@ Catches review-class issues *before* the push instead of burning CI minutes on f
 
 **Review set** — decide it from the diff before dispatching. The door is the one the PR body's Merge Danger section states, so the review and the description cannot disagree.
 
-- **One-way door** when the diff does anything hard to walk back: a schema migration, data deletion or a destructive script, a published release or version bump, a release gate, an external send (email, webhook, payment), a removed or renamed public API, route, CLI flag or config key. A **hard-floor domain** (schema, auth, money paths, security) is always one-way, whatever the diff looks like.
-- **Security-sensitive** when the diff touches auth, permissions, money movement or personal data.
+- **One-way door** when the diff does anything hard to walk back: a schema migration, data deletion or a destructive script, a published release or version bump, a release gate, an external send (email, webhook, payment), a removed or renamed public API, route, CLI flag or config key.
+- **Security-sensitive** only when the diff touches **auth** (login, sessions, tokens, secrets), **permissions** (roles, access checks, tenancy), **personal data** (collecting, storing, exposing or deleting it), or **real payments** (a call that moves real money through a provider or bank). Internal arithmetic — ledger postings, journals, totals, VAT, rounding, lock dates — is not security-sensitive: the Spec axis and the mutation proof cover it.
 
-| Change | Review set | Second pass |
+| Change | Review set | After fixes |
 |--------|------------|-------------|
-| **Two-way**, not security-sensitive | **Spec** + **Standards** axes | only if MUST-FIX fixes changed code: the axes that raised them, over the fix diff |
-| **Security-sensitive** or **one-way** | the two axes + **security reviewer** (subagent_type `security-boss`, given the diff and asked for business-logic flaws — IDOR, races, tampering, skipped steps — as well as OWASP; it is the one security review per change) | **one-way:** after MUST-FIX fixes, a **second full pass over the whole diff** (all three reviewers) before the push, not only the fix diff. Security-sensitive two-way: as the row above, plus `security-boss` on the fix diff when it raised the finding |
+| Default | **Spec** + **Standards** axes | one re-review over the fix diff, by the axis that raised the MUST-FIX, only when the fix changed code |
+| **One-way** | the two axes | a **second full pass over the whole diff** by both axes before the push |
+| **Security-sensitive** | the two axes + **security reviewer** (subagent_type `security-boss`, given the diff and asked for business-logic flaws — IDOR, races, tampering, skipped steps — as well as OWASP; it is the one security review per change) | as the row above that applies, plus `security-boss` on the fix diff when it raised the finding |
 
-One pass is the default; the second exists only to review code the first pass caused. Name the set and the signal that chose it in Pre-flight notes (`Review: axes + security — migration 021, one-way`). When unsure whether the diff is one-way or security-sensitive, take the larger set: an extra reviewer costs minutes, a missed one-way finding costs a rollback that may not exist. A user can drop the security reviewer only with a stated reason, recorded in Pre-flight notes; the one-way second full pass is a hard floor and is never dropped.
+One review pass, one fix pass, at most one re-review. Name the set and the signal that chose it in Pre-flight notes (`Review: axes, one-way — migration 021`). When unsure whether the diff is security-sensitive by the list above, take the larger set. A user can drop the security reviewer only with a stated reason, recorded in Pre-flight notes; the one-way second full pass is a hard floor and is never dropped.
 
-**Reuse the task review.** Under orchestrated development (`_shared/orchestrated-development.md`) every task already gets both axes, plus the security reviewer when the rows above call for it. When the task file's ledger line records a clean review at `<head7>`, that review's BASE is the merge-base with the target, and `git diff --stat <head7> HEAD -- . ':!docs/tasks/'` is empty (only task-state bookkeeping changed since), Step 3.7 reuses that verdict and dispatches nothing new; say so in Pre-flight notes (`Review: reused task review at <sha7>`). Any code or doc change after the ledgered review, or a PR spanning several tasks, gets a fresh Step 3.7 over the whole diff.
+**Reuse a ledgered review.** When the task file's Notes record a clean review at `<head7>` (written by `--no-pr` runs or `--orchestrate`), that review's BASE is the merge-base with the target, and `git diff --stat <head7> HEAD -- . ':!docs/tasks/'` is empty, Step 3.7 reuses that verdict and dispatches nothing new; say so in Pre-flight notes (`Review: reused task review at <sha7>`). Any later code change, or a PR spanning several tasks, gets a fresh Step 3.7 over the whole diff.
 
 **Intent compliance** is the Spec axis's job: the intent's **Proposed outcome** and **Constraints** are part of the spec it reviews against, alongside the task body and ISA. A diff that is correct but does not do what was asked is `MUST-FIX`. With no spec at all, the Spec axis reviews the diff against its commit messages and hunts correctness bugs (the two-axis file's Spec source).
 

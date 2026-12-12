@@ -32,19 +32,23 @@ Read the task body (`forge task show <T###> --json | jq -r '.file'`). If its Not
 
 ## Execute
 
-**Orchestrated (the Step 1.6 answer was yes, the default):** do not implement here. Dispatch the task to an implementer subagent and run the task review and fix loop per `_shared/orchestrated-development.md`, handing the implementer the matching discipline file below. The orchestrator still verifies, files follow-ups and runs the PR step.
-
-**Inline (answer was no):** follow the matching discipline **inline**, in this context, plus `_shared/implementer-rules.md`:
+**Inline (the default):** follow the matching discipline here, in this conversation, plus `_shared/implementer-rules.md`:
 
 - `bug` → `skills/fix-bug/SKILL.md`
-- `feature` → `skills/new-feature/SKILL.md` (follow its Index to the phase guide)
+- `feature` → `skills/new-feature/SKILL.md`
 - `refactor` → `skills/refactor/SKILL.md`
 
-Inline means: read the discipline file and follow its phases here, never `Skill(...)` (a sub-skill loses the epic context). The skills' user-confirmation stops are replaced by this loop's guardrails — the trade the user accepted by invoking `/run-epic`.
+Inline means: read the discipline file and follow it here, never `Skill(...)` (a sub-skill loses the epic context). The skills' user-confirmation stops are replaced by this loop's guardrails — the trade the user accepted by invoking `/run-epic`. Run typecheck and the touched test file often; the full suite once, at the end of the task.
+
+**Orchestrated (only with `--orchestrate`, or when the context is near full):** dispatch the task to one implementer per `_shared/orchestrated-development.md`.
+
+## Review
+
+Once per task, the two fresh reviewers (`create-pr/TWO-AXIS.md`), plus the security reviewer only when its triggers hold (`create-pr/GATES.md` → Review set). With a PR, this is `/create-pr` Step 3.7. Under `--no-pr` run the same review set here, before `forge task complete`. Fix every MUST-FIX inline in one pass and commit the fixes on top; one re-review of the fix diff by the axis that raised the finding, and only when the fix changed code (a one-way change gets its full second pass, GATES.md). No further rounds: anything still open after the re-review halts the task as an iteration failure.
 
 ## Verify
 
-Per `ALGORITHM/LATEST` (v1.2.0): every ISC/criterion for the task flips `[x]` only with tool-verified evidence in the same block. Forbidden language: "should work", "looks fine", "tests pass" without the actual output.
+Every check the task file names is run and its **output printed** (the `/goal` evaluator and the reviewer can only judge what is in the conversation). Forbidden language: "should work", "looks fine", "tests pass" without the actual output.
 
 Verification failure → the iteration is a failure; see the circuit breaker (Index in SKILL.md).
 

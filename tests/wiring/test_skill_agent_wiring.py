@@ -27,7 +27,6 @@ VALIDATORS_DIR = REPO_ROOT / "hooks" / "validators" / "agents"
 # floor; v4 removed numeric floors as padding engines.
 WIRED_SKILLS = [
     "new-project",
-    "new-feature",
     "fix-bug",
     "create-pr",
 ]

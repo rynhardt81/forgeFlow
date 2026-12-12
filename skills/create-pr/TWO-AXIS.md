@@ -30,7 +30,7 @@ Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so th
 Look for the originating spec, in this order:
 
 1. The forge task for this branch (`forge task show <T###>`): its body's objective, requirements and acceptance criteria, and the intent file its `Intent:` line names (**Proposed outcome** + **Constraints**).
-2. The task ISA (`docs/tasks/<id>/ISA.md`): its ISCs, including `Anti:` criteria.
+2. A legacy task ISA (`docs/tasks/<id>/ISA.md`) when one exists: its criteria, including `Anti:` lines.
 3. A path the user passed.
 4. Nothing found → ask the user where the spec is. If there isn't one, the Spec sub-agent still runs, against the commit messages and PR title as the stated intent, and hunts correctness bugs (wrong results, broken edge cases, swallowed errors, regressions); the report says "no spec: reviewed against commit messages". Never skip it — with no spec it is the only reader looking for bugs.
 
@@ -68,7 +68,7 @@ The diff alone cannot show duplication against code it didn't touch, which is ho
 
 ## The two dispatches
 
-Issue both in the same message as any other Step 3.7 reviewer (the security reviewer, when the review set includes it). **Route:** a diff review is E2 work, so `worker-e2` by default; when the diff is one-way or touches auth, permissions, money movement or personal data, the axes are hard-floor reviews — dispatch them as `general-purpose` at the session model instead (the model-routing hard floors forbid workers there).
+Issue both in the same message as any other Step 3.7 reviewer (the security reviewer, when the review set includes it). **Route:** a diff review is E2 work, so `worker-e2` by default; when the diff is one-way or security-sensitive (SKILL.md Step 3.7), the axes are hard-floor reviews — dispatch them as `general-purpose` at the session model instead (the model-routing hard floors forbid workers there).
 
 ```
 Use the Task tool:

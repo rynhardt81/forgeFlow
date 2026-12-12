@@ -1,6 +1,6 @@
 # Implementer rules
 
-> Read before writing code for a task — by the implementer subagent under orchestrated development, by the main loop when it implements inline, and by every `--parallel` worktree agent. Short on purpose: each rule closed a defect class a head-to-head trial (Dec 2026) found surviving review.
+> Read before writing code for a task — by the main loop (inline is the default), and by any implementer or `--parallel` worktree agent. Short on purpose: each rule closed a defect class a head-to-head trial (Dec 2026) found surviving review.
 
 ## 1. Look before writing
 
@@ -12,7 +12,9 @@ Write each test before the code it covers and **run it to watch it fail** for th
 
 ## 3. Prove the rule tests fail
 
-For every **money, security or data-integrity rule** the task adds (a balance must reconcile, a posted record is immutable, a role cannot reach a route, a lock date only moves forward), **commit first**, then break the code **once on purpose** — invert the check, drop the constraint, skip the guard — run the tests, and confirm at least one fails. Undo the mutation by reverting that one edit (never `git checkout --` on a dirty tree, which also eats uncommitted work), then confirm green and `git diff` empty. Report each one as `rule → mutation → failing test name`. No test fails → the rule is untested: write the test that does, and repeat.
+For every **money, security or data-integrity rule** the task adds (a balance must reconcile, a posted record is immutable, a role cannot reach a route, a lock date only moves forward), **commit first**, then break the code **once on purpose** — invert the check, drop the constraint, skip the guard — and confirm at least one test fails. Undo the mutation by reverting that one edit (never `git checkout --` on a dirty tree, which also eats uncommitted work), then confirm green and `git diff` empty. Report each one as `rule → mutation → failing test name`. No test fails → the rule is untested: write the test that does, and repeat.
+
+How to run a mutant: **in the foreground, one mutant at a time, only the one test file that covers the rule, with a hard timeout** — the runner's own flag (`bun test --timeout 5000`, `pytest --timeout 30` with pytest-timeout, `vitest --testTimeout`) plus a wall-clock limit (`timeout 120 <cmd>` where `timeout` exists, and the Bash tool's `timeout`). A mutant that times out counts as **caught**: a loop the change introduced is a failure the suite noticed.
 
 ## 4. Fewer, stronger tests
 
@@ -21,3 +23,7 @@ Prefer one **table-driven** or **exhaustive** test over many near-copies: a tabl
 ## 5. Keep integrity in the database
 
 Where the stack has a database, enforce invariants there as well as in code: foreign keys on, `CHECK` constraints for ranges and enums, `NOT NULL` where the domain demands it, triggers for immutability of posted or finalised records. Code paths change; constraints hold for every writer.
+
+## 6. Every background job has a deadline
+
+Run tests and checks in the foreground. When something must run in the background (a dev server, a long build), give it a deadline when you start it. Past the deadline, check whether its output is still growing and whether it is using CPU; if it is stuck, kill it and report it as a failure. Never end a turn "waiting for a notification" on a job nobody will check.

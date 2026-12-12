@@ -71,7 +71,7 @@ claude
 | `/reflect resume` / `status` / `handoff` | Session continuity across days and machines |
 | `/new-feature` | Scoped feature workflow, verification trail at E3+ |
 | `/fix-bug` | Reproduce → root-cause → fix → regression test |
-| `/run-epic E##` | Autonomously drain an epic — subagent-driven by default (you orchestrate, subagents implement + review), hard caps, 3-failure halt, PR per task |
+| `/run-epic E##` | Autonomously drain an epic — built inline, two fresh reviewers per task, hard caps, 3-failure halt, PR per task |
 | `/create-pr` | PR with a two-axis pre-flight review (spec + standards; security reviewer for one-way or security-sensitive changes), review-feedback triage loop, merge-order for multi-PR days |
 | `/preflight-ci` / `/diagnose-ci` | Local CI mirror + local failure diagnosis — protect your Actions minutes |
 | `/release` | Version + changelog + tag + release-safety checklist (rollback verified before deploy) |
