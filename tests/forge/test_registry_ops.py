@@ -1236,3 +1236,39 @@ def test_set_deps_never_touches_a_completed_task(tmp_path):
     ops.complete_task(rp, repo, "T1")
     with pytest.raises(ops.RegistryOpError):
         ops.set_task_deps(rp, repo, "T1", ["T2"])
+
+
+# --- lock-time scope conflicts (finding 6: the README claimed this; it did not exist)
+
+
+def _two_tasks(tmp_path, held_scope, new_scope, held_session="s1"):
+    held = {"id": "T1", "status": "in_progress", "dependencies": [],
+            "lock": {"session": held_session, "lockedAt": "2026-12-12T00:00:00Z"}, "scope": held_scope}
+    new = {"id": "T2", "status": "ready", "dependencies": [], "lock": None, "scope": new_scope}
+    return make_repo(tmp_path, base_registry(tasks=[held, new]), task_files={
+        "E1/T1": {"id": "T1", "status": "in_progress"}, "E1/T2": {"id": "T2", "status": "ready"}})
+
+
+@pytest.mark.parametrize("held,new", [
+    ({"directories": ["src/billing"], "files": []}, {"directories": ["src/billing"], "files": []}),
+    ({"directories": ["src"], "files": []}, {"directories": ["src/billing/"], "files": []}),
+    ({"directories": [], "files": ["src/a.ts"]}, {"directories": [], "files": ["./src/a.ts"]}),
+    ({"directories": ["src/billing"], "files": []}, {"directories": [], "files": ["src/billing/x.ts"]}),
+])
+def test_lock_refuses_scope_held_by_another_session(tmp_path, held, new):
+    repo = _two_tasks(tmp_path, held, new)
+    with pytest.raises(ops.ScopeConflict, match="T1"):
+        ops.lock_task(_registry_path(repo), repo, "T2", session_id="s2")
+    assert _read(repo)["tasks"][1]["status"] == "ready"
+
+
+@pytest.mark.parametrize("held,new,session", [
+    ({"directories": ["src/billing"], "files": []}, {"directories": ["src/billingx"], "files": []}, "s2"),
+    ({"directories": ["src/a"], "files": []}, {"directories": ["src/b"], "files": []}, "s2"),
+    ({"directories": ["src"], "files": []}, {"directories": ["src"], "files": []}, "s1"),  # same session
+    ({"directories": [], "files": []}, {"directories": ["src"], "files": []}, "s2"),     # no scope: unknown
+])
+def test_lock_allows_disjoint_scope_or_same_session(tmp_path, held, new, session):
+    repo = _two_tasks(tmp_path, held, new)
+    task = ops.lock_task(_registry_path(repo), repo, "T2", session_id=session)
+    assert task["status"] == "in_progress"

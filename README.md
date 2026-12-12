@@ -6,7 +6,7 @@
 
 A project-portable framework for AI-assisted, full-cycle software development with Claude Code. Drops into any project via `git clone .claude` and works identically on personal and work machines — no dependency on globally-installed plugins, no personal-data wiring. It is the deterministic spine of structured AI development: task state that can't drift, done-criteria that can't be faked, and CI feedback that doesn't burn money.
 
-**v4 design principle: the model is smart; the framework is a harness, not a script.** Everything here either enforces verification, manages state deterministically, or encodes a learned incident. Process narration, output ceremony, and numeric quotas were removed — they measurably made output worse.
+**v4 design principle: the model is smart; the framework is a harness, not a script.** Everything here either supports verification, manages state deterministically, or encodes a learned incident. Wired hooks and skill validators advise; they never block. The hard stops are the forge CLI's state rules (illegal transitions, lock-time scope conflicts), the skills' own gates, CI, and the opt-in `/damage-control` hooks. Process narration, output ceremony, and numeric quotas were removed — they measurably made output worse.
 
 ---
 
