@@ -130,3 +130,10 @@ skills/new-feature/PHASES.md
 # 2026-12-12 — dashboard removed (owner decision): forge dashboard, its renderers.
 scripts/forge/dashboard/
 skills/visualize/
+
+# 2026-12-12 — lean loop: five hooks that never reached the model (or had no reader).
+hooks/validation/pr-skill-reminder.py
+hooks/validation/validate-edit.py
+hooks/forge/checkpoint-nudge.py
+hooks/forge/isa-reflection-emit.py
+hooks/context/user-prompt-submit.py

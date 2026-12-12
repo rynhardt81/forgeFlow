@@ -13,7 +13,7 @@
 
 ## Path warnings (advisory, never blocks)
 
-The `validation/validate-edit.py` PreToolUse hook warns on edits to `.env*`, `.git/`, lockfiles, `node_modules/`, and similar. Defaults to advisory — confirm intent and proceed.
+Edits to `.env*`, `.git/`, lockfiles and `node_modules/` need a stated reason; built-in permissions or `/damage-control` can enforce it.
 
 ## See also
 

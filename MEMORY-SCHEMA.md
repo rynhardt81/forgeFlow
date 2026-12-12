@@ -13,7 +13,6 @@ docs/project-memory/          # Committed, shared with the team
 └── patterns.md               # On-demand: codebase patterns and conventions
 
 daily/                        # Gitignored, per-user
-└── algorithm-reflections.jsonl   # Auto-appended by isa-reflection-emit.py hook
 ```
 
 ## Write path — `/remember`
