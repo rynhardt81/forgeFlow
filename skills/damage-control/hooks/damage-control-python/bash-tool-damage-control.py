@@ -187,6 +187,16 @@ def _match_arith(s: str, i: int) -> int:
     raise ParseError("unterminated arithmetic")
 
 
+_ARITH_CHARS = re.compile(r"[\w\s+\-*/%()<>=!&|^~?:,.\[\]$#]*")
+_ADJACENT_OPERANDS = re.compile(r"[\w\])]\s+[\w\[(]")
+
+
+def _is_arith(body: str) -> bool:
+    """True only for plainly arithmetic `$((…))` content; anything else fails closed."""
+    return (bool(_ARITH_CHARS.fullmatch(body)) and "$(" not in body
+            and not _ADJACENT_OPERANDS.search(body))
+
+
 def _scan(s: str, i: int = 0, in_sub: bool = False):
     """Split a shell string into the command segments that will run.
 
@@ -207,6 +217,16 @@ def _scan(s: str, i: int = 0, in_sub: bool = False):
 
     while i < n:
         ch = s[i]
+        if quote == "$'":  # ANSI-C quoting: \' escapes, unlike '...'
+            if ch == "\\" and i + 1 < n:
+                buf.append(s[i:i + 2])
+                i += 2
+                continue
+            buf.append(ch)
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
         if quote == "'":
             buf.append(ch)
             if ch == "'":
@@ -222,15 +242,27 @@ def _scan(s: str, i: int = 0, in_sub: bool = False):
             quote = None
             i += 1
             continue
+        if quote is None and s.startswith("$'", i):
+            quote = "$'"
+            buf.append("$'")
+            i += 2
+            continue
         if quote is None and ch in "'\"":
             quote = ch
             buf.append(ch)
             i += 1
             continue
         if s.startswith("$((", i):
-            i = _match_arith(s, i + 3)
-            buf.append("0")
-            continue
+            try:
+                j = _match_arith(s, i + 3)
+            except ParseError:
+                j = -1
+            if j != -1 and _is_arith(s[i + 3:j - 2]):
+                buf.append("0")
+                i = j
+                continue
+            # Not plainly arithmetic: bash may run it as $( (…) ) — fail closed
+            # by scanning it as a command substitution.
         if s.startswith("$(", i) or (quote is None and s[i:i + 2] in ("<(", ">(")):
             inner, i = _scan(s, i + 2, in_sub=True)
             segs.extend(inner)
@@ -320,27 +352,37 @@ def _scan(s: str, i: int = 0, in_sub: bool = False):
     return segs, i
 
 
-def _argv(segment: str) -> List[str]:
-    """A segment's argv with assignments, redirects and keywords removed."""
+def _argv(segment: str) -> Tuple[List[str], List[str], bool]:
+    """(argv, env assignments, stdin redirected) for one segment.
+
+    argv has assignments, redirects and keywords removed.
+    """
     tokens = shlex.split(segment)
     out: List[str] = []
+    env: List[str] = []
+    stdin = False
     skip_next = False
     for tok in tokens:
         if skip_next:
             skip_next = False
             continue
         if _REDIRECT_OP.match(tok):
+            stdin = stdin or "<" in tok
             skip_next = True
             continue
+        if _REDIRECT_ATTACHED.match(tok):
+            stdin = stdin or tok.lstrip("0123456789").startswith("<")
+            continue
         if not out:
-            if _REDIRECT_ATTACHED.match(tok) or _ASSIGN.match(tok) or tok in KEYWORDS_DROP:
+            if _ASSIGN.match(tok):
+                env.append(tok.split("=", 1)[0].rstrip("+"))
+                continue
+            if tok in KEYWORDS_DROP:
                 continue
             if tok in KEYWORDS_NO_COMMAND:
-                return []
-        elif _REDIRECT_ATTACHED.match(tok):
-            continue
+                return [], env, stdin
         out.append(tok)
-    return out
+    return out, env, stdin
 
 
 def _package_name(spec: str) -> str:
@@ -350,54 +392,141 @@ def _package_name(spec: str) -> str:
     return spec.split("@", 1)[0]
 
 
+def _looks_like_file(arg: str) -> bool:
+    return "/" in arg or arg.endswith((".py", ".sh", ".js", ".mjs", ".cjs", ".ts"))
+
+
+def _launcher(name: str, args: List[str], allowed: set, depth: int):
+    """sh/bash/zsh: only `-c STRING` (validated) or a script path pass. (names, verdict, reason)"""
+    for idx, arg in enumerate(args):
+        if re.fullmatch(r"-[elxuvc]+", arg):
+            if "c" in arg:
+                if idx + 1 >= len(args):
+                    return [], "block", f"{name} -c without a command"
+                return analyze_command(args[idx + 1], allowed, depth + 1)
+            continue
+        if arg.startswith(("-", "+")):
+            return [], "ask", f"{name} option {arg} is not validated"
+        return [], "allow", ""  # a script path: runs, its contents out of reach
+    return [], "ask", f"{name} with no script reads commands from stdin"
+
+
+def _wrapped(runner: str, rest: List[str], allowed: set, depth: int, package: bool):
+    """A command run through a runner (uv run, poetry run, pnpm exec, npx…)."""
+    if not rest:
+        return [], "ask", f"{runner} with no command"
+    target = _package_name(rest[0]) if package else os.path.basename(rest[0])
+    if not package and _looks_like_file(rest[0]):
+        return [], "allow", ""
+    if target not in allowed:
+        return [], "ask", f"{runner} runs '{rest[0]}', which is not in the allowed commands list"
+    return analyze_command(shlex.join([target] + rest[1:]), allowed, depth + 1)
+
+
+def _after_options(args: List[str], valued: set) -> List[str]:
+    """Drop leading options (and the values of `valued` ones); return the rest."""
+    idx = 0
+    while idx < len(args) and args[idx].startswith("-"):
+        if args[idx] == "--":
+            return args[idx + 1:]
+        idx += 2 if args[idx] in valued else 1
+    return args[idx:]
+
+
+UV_VALUED = {"--with", "--with-requirements", "--with-editable", "--python", "-p",
+             "--project", "--directory", "--env-file", "--extra", "--group",
+             "--only-group", "--no-group", "--package", "--index", "--default-index",
+             "--index-url", "--extra-index-url", "-w"}
+GIT_VALUED = {"-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix"}
+DANGEROUS_ENV = re.compile(
+    r"^(GIT_\w+|PAGER|\w+_PAGER|EDITOR|VISUAL|BASH_ENV|ENV|SHELLOPTS|BASHOPTS|PS4|"
+    r"PROMPT_COMMAND|IFS|PATH|LD_\w+|DYLD_\w+|PYTHONSTARTUP|PYTHONPATH|PYTHONHOME|"
+    r"NODE_OPTIONS|NODE_PATH|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|npm_config_\w+|NPM_CONFIG_\w+)$")
+INFO_ONLY = {"--version", "-V", "--help", "-h", "-v"}
+
+
+def _inline_code(name: str, args: List[str]) -> str:
+    flags = INLINE_CODE_FLAGS[name]
+    letters = "c" if name.startswith("python") else "ep"
+    for arg in args:
+        if not arg.startswith("-"):
+            break  # the script: later flags are its own
+        if (arg in flags or arg == "-" or arg.split("=", 1)[0] in flags
+                or re.fullmatch(rf"-[A-Za-z]*[{letters}][A-Za-z]*", arg)):
+            return f"{name} inline code cannot be validated"
+    if name != "bun" and not any(not a.startswith("-") for a in args):
+        if args and all(a in INFO_ONLY for a in args):
+            return ""
+        return f"{name} with no script reads code from stdin"
+    return ""
+
+
 def analyze_command(command: str, allowed: set, depth: int = 0) -> Tuple[List[str], str, str]:
     """Check every command that would run. Returns (names, verdict, reason).
 
-    verdict is "allow", "ask" or "block".
+    verdict is "allow", "ask" or "block". Where the scanner cannot be sure it
+    fails closed: ask or block, never allow.
     """
     if depth > MAX_DEPTH:
         return [], "block", "Command nesting too deep to validate"
     try:
         segments, _ = _scan(command)
-        invocations = [a for a in (_argv(seg) for seg in segments) if a]
+        parsed = [_argv(seg) for seg in segments]
     except ValueError as exc:
         return [], "block", f"Could not parse command for security validation ({exc})"
 
     names: List[str] = []
-    ask_reason = ""
-    for argv in invocations:
+    asks: List[str] = []
+    if "$'" in command:
+        asks.append("ANSI-C $'…' quoting is not validated")
+
+    def sub(result) -> bool:
+        inner_names, verdict, reason = result
+        names.extend(inner_names)
+        if verdict == "ask":
+            asks.append(reason)
+        return verdict == "block"
+
+    for argv, env, _stdin in parsed:
+        for var in env:
+            if DANGEROUS_ENV.match(var):
+                asks.append(f"setting {var} can change what a command runs")
+        if not argv:
+            continue
         name = os.path.basename(argv[0])
         names.append(name)
         if name not in allowed:
             return names, "block", f"Command '{name}' is not in the allowed commands list"
         args = argv[1:]
+        result = None
 
         if name in SHELL_LAUNCHERS:
-            for idx, arg in enumerate(args):
-                if re.match(r"^-[a-zA-Z]*c[a-zA-Z]*$", arg):
-                    if idx + 1 >= len(args):
-                        return names, "block", f"{name} -c without a command"
-                    inner_names, verdict, reason = analyze_command(args[idx + 1], allowed, depth + 1)
-                    names += inner_names
-                    if verdict == "block":
-                        return names, "block", reason
-                    ask_reason = ask_reason or (reason if verdict == "ask" else "")
-                    break
-                if not arg.startswith("-"):
-                    break  # a script file: runs, but its contents are out of reach
-
-        flags = INLINE_CODE_FLAGS.get(name)
-        if flags and any(a in flags or a == "-" for a in args):
-            ask_reason = ask_reason or f"{name} inline code cannot be validated"
-
+            result = _launcher(name, args, allowed, depth)
+        elif name in INLINE_CODE_FLAGS and _inline_code(name, args):
+            asks.append(_inline_code(name, args))
         if name in PACKAGE_RUNNERS:
-            pkg = next((a for a in args if not a.startswith("-")), "")
-            if pkg and _package_name(pkg) not in allowed:
-                ask_reason = ask_reason or f"{name} runs '{pkg}', which is not in the allowed commands list"
+            result = _wrapped(name, _after_options(args, set()), allowed, depth, package=True)
+        elif name == "npm" and args[:1] in (["exec"], ["x"]):
+            if any(a in ("-c", "--call") or a.startswith("--call=") for a in args):
+                asks.append("npm exec -c runs a shell command")
+            else:
+                result = _wrapped("npm exec", _after_options(args[1:], set()), allowed, depth, package=True)
+        elif name == "pnpm" and args[:1] == ["dlx"]:
+            result = _wrapped("pnpm dlx", _after_options(args[1:], set()), allowed, depth, package=True)
+        elif name == "pnpm" and args[:1] == ["exec"]:
+            result = _wrapped("pnpm exec", _after_options(args[1:], set()), allowed, depth, package=False)
+        elif name == "bun" and args[:1] == ["x"]:
+            result = _wrapped("bun x", _after_options(args[1:], set()), allowed, depth, package=True)
+        elif name == "uv" and args[:1] == ["run"]:
+            result = _wrapped("uv run", _after_options(args[1:], UV_VALUED), allowed, depth, package=False)
+        elif name == "uv" and args[:2] == ["tool", "run"]:
+            result = _wrapped("uv tool run", _after_options(args[2:], UV_VALUED), allowed, depth, package=True)
+        elif name == "poetry" and args[:1] == ["run"]:
+            result = _wrapped("poetry run", _after_options(args[1:], set()), allowed, depth, package=False)
 
         if name == "find":
             if "-delete" in args:
-                ask_reason = ask_reason or "find -delete removes files"
+                asks.append("find -delete removes files")
             for idx, arg in enumerate(args):
                 if arg in FIND_EXEC:
                     rest = args[idx + 1:]
@@ -405,26 +534,34 @@ def analyze_command(command: str, allowed: set, depth: int = 0) -> Tuple[List[st
                     inner = [a for a in rest[:end] if a != "{}"]
                     if not inner:
                         return names, "block", f"find {arg} without a command"
-                    inner_names, verdict, reason = analyze_command(shlex.join(inner), allowed, depth + 1)
-                    names += inner_names
-                    if verdict == "block":
-                        return names, "block", reason
-                    ask_reason = ask_reason or (reason if verdict == "ask" else "")
+                    if sub(analyze_command(shlex.join(inner), allowed, depth + 1)):
+                        return names, "block", "find -exec runs a blocked command"
 
         if name == "git":
-            for idx, arg in enumerate(args):
-                if arg == "--config-env" or arg.startswith("--config-env="):
-                    ask_reason = ask_reason or "git --config-env can run a program"
+            idx = 0
+            while idx < len(args):
+                arg = args[idx]
+                if arg.startswith("--exec-path") or arg.startswith("--config-env"):
+                    asks.append(f"git {arg.split('=', 1)[0]} can run a program")
                 if arg == "-c" and idx + 1 < len(args):
                     key = args[idx + 1].split("=", 1)[0].lower()
                     if not key.startswith(SAFE_GIT_CONFIG):
-                        ask_reason = ask_reason or f"git -c {key} can run a program"
-                if not arg.startswith("-") and (idx == 0 or args[idx - 1] != "-c"):
+                        asks.append(f"git -c {key} can run a program")
+                    idx += 2
+                    continue
+                if arg in GIT_VALUED or arg == "--config-env":
+                    idx += 2
+                    continue
+                if not arg.startswith("-"):
                     break  # the subcommand: later -c is the subcommand's flag
+                idx += 1
+
+        if result is not None and sub(result):
+            return names, "block", result[2]
 
     if not names:
         return [], "block", "Could not parse command for security validation"
-    return names, ("ask" if ask_reason else "allow"), ask_reason
+    return names, ("ask" if asks else "allow"), (asks[0] if asks else "")
 
 
 def extract_commands(command_string: str) -> List[str]:
