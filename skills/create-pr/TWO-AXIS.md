@@ -29,7 +29,7 @@ Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so th
 
 Look for the originating spec, in this order:
 
-1. The forge task for this branch (`forge task show <T###>`): its body's objective, requirements and acceptance criteria, and the intent file its `Intent:` line names (**Proposed outcome** + **Constraints**).
+1. The forge task for this branch (`forge task show <T###>`): its body's what-to-build, acceptance criteria, checks and anti-criteria, the spec it came from, and (legacy) the intent file its `Intent:` line names (**Proposed outcome** + **Constraints**).
 2. A legacy task ISA (`docs/tasks/<id>/ISA.md`) when one exists: its criteria, including `Anti:` lines.
 3. A path the user passed.
 4. Nothing found → ask the user where the spec is. If there isn't one, the Spec sub-agent still runs, against the commit messages and PR title as the stated intent, and hunts correctness bugs (wrong results, broken edge cases, swallowed errors, regressions); the report says "no spec: reviewed against commit messages". Never skip it — with no spec it is the only reader looking for bugs.

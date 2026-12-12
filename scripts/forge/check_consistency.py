@@ -68,7 +68,6 @@ CLS_PENDING_READY = "pending-ready"
 CLS_FILE_VS_REGISTRY_STATUS = "file-vs-registry-status"
 CLS_FILE_VS_REGISTRY_NAME = "file-vs-registry-name"
 CLS_STALE_LOCK = "stale-lock"
-CLS_TASK_WITHOUT_ISA = "task-without-isa"
 CLS_ACTIVE_DEPS_ON_BACKLOG = "active-task-deps-on-backlog"
 
 DEFAULT_LOCK_TIMEOUT = 3600
@@ -404,45 +403,6 @@ def check_stale_lock(
     return findings
 
 
-def check_task_without_isa(
-    registry: dict[str, Any],
-    project_root: Path,
-) -> list[Finding]:
-    """Advisory: in_progress task has no ISA (spec) attached.
-
-    REPORT-ONLY — `severity=SEV_INFO`, `auto_fixable=False`. Never mutates:
-    we do not auto-scaffold ISAs (that would create empty stubs). Fires only
-    for tasks that have actually STARTED (`in_progress`) without a spec, to
-    keep the backlog quiet. A task counts as having an ISA if the registry
-    records an `isa` path OR the canonical `docs/tasks/<id>/ISA.md` exists.
-    """
-    findings = []
-    for t in registry.get("tasks", []):
-        if t.get("status") != "in_progress":
-            continue
-        if t.get("isa"):
-            continue
-        task_id = t.get("id")
-        if not task_id:
-            continue
-        isa_on_disk = project_root / "docs" / "tasks" / task_id / "ISA.md"
-        if isa_on_disk.exists():
-            continue
-        findings.append(Finding(
-            cls=CLS_TASK_WITHOUT_ISA,
-            severity=SEV_INFO,
-            message=(
-                f"advisory: {task_id} is in_progress with no ISA. "
-                f"Substantial work should have a spec — attach via "
-                f"`forge task add {task_id} ... --isa` or `/ISA scaffold`. "
-                f"(report-only; not auto-fixed)"
-            ),
-            auto_fixable=False,
-            target=task_id,
-        ))
-    return findings
-
-
 def check_active_deps_on_backlog(registry: dict[str, Any]) -> list[Finding]:
     """Advisory: an active task is blocked by a task parked in a backlog epic.
 
@@ -513,7 +473,6 @@ def run_all_checks(
     findings.extend(check_file_vs_registry_name(registry, task_files))
     findings.extend(check_stale_lock(registry, lock_timeout))
     # epics_dir is <project_root>/docs/epics — project root is its grandparent.
-    findings.extend(check_task_without_isa(registry, epics_dir.parent.parent))
     findings.extend(check_active_deps_on_backlog(registry))
     return findings, task_files, epic_ids
 

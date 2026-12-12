@@ -63,7 +63,7 @@ The session is done when the frontier is empty: every branch of the design tree 
 | *How* to shape a plan, any size, no ISA needed | `/grilling` |
 | *How* to shape an E3+ task that already has an ISA, writing decisions back into it | the ISA Interview workflow (`/ISA interview`) |
 
-What a finished grilling session feeds: `/intent` for work someone else must accept, `/new-feature` for a small clear change, or `/prototype` when a question can only be settled by something runnable.
+What a finished grilling session feeds: `/new-project --change` for work someone else must accept or that needs several tickets, `/new-feature` for a small clear change, or `/prototype` when a question can only be settled by something runnable.
 
 ---
 

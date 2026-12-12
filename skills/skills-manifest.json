@@ -214,25 +214,6 @@
       ]
     },
     {
-      "name": "intent",
-      "command": "/intent",
-      "path": "skills/intent/SKILL.md",
-      "category": "initialization",
-      "agents": [],
-      "subcommands": [
-        "promote"
-      ],
-      "flags": [
-        "--epic=E0X"
-      ],
-      "prerequisites": [],
-      "creates": [
-        "intent-file",
-        "epics",
-        "tasks"
-      ]
-    },
-    {
       "name": "migrate",
       "command": "/migrate",
       "path": "skills/migrate/SKILL.md",
