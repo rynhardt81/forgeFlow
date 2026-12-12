@@ -226,6 +226,23 @@ _BOLD = re.compile(r"\*\*(.+?)\*\*")
 _ITALIC = re.compile(r"(?<!\*)\*(?!\s)([^*]+?)\*(?!\*)")
 
 
+_SAFE_SCHEMES = ("http", "https", "mailto")
+_SCHEME = re.compile(r"^([a-z][a-z0-9+.-]*):")
+
+
+def _safe_url(url: str) -> str:
+    """Allow http, https, mailto, relative and `#` URLs; anything else -> `#` (S5).
+
+    Browsers ignore whitespace and control characters inside a scheme
+    (`java\tscript:`), so those are stripped before the check.
+    """
+    probe = re.sub(r"[\x00-\x20\x7f]", "", url).lower()
+    m = _SCHEME.match(probe)
+    if m and m.group(1) not in _SAFE_SCHEMES:
+        return "#"
+    return url.strip()
+
+
 def _inline(text: str) -> str:
     """Render inline markdown elements (code, links, bold, italic).
 
@@ -244,12 +261,12 @@ def _inline(text: str) -> str:
 
     # Images
     text = _IMAGE.sub(
-        lambda m: f'<img src="{html_escape.escape(m.group(2))}" alt="{html_escape.escape(m.group(1))}">',
+        lambda m: f'<img src="{html_escape.escape(_safe_url(m.group(2)))}" alt="{html_escape.escape(m.group(1))}">',
         text,
     )
     # Links
     text = _LINK.sub(
-        lambda m: f'<a href="{html_escape.escape(m.group(2))}">{m.group(1)}</a>',
+        lambda m: f'<a href="{html_escape.escape(_safe_url(m.group(2)))}">{m.group(1)}</a>',
         text,
     )
 
