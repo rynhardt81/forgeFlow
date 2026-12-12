@@ -81,8 +81,7 @@ One directory per skill. Each skill's `SKILL.md` is its entry point: frontmatter
 - `_shared/ci-failure-classifier.md` — single source of CI-failure routing, used by `/preflight-ci`, `/diagnose-ci`, and `/create-pr`
 - `_shared/continuity-preservation.md` — what a handoff/continuation artifact must preserve across a context boundary, used by `/reflect handoff`, `/reflect resume`, and `templates/session.md`
 - `_shared/skill-authoring.md` — how a skill is laid out (router `SKILL.md` + `## Index`, budgets, one-level references); enforced by `tests/wiring/test_skill_structure.py`
-- `visualize/Tools/` — dashboard rendering engine (not a skill; `forge dashboard` serves it)
 
 ## Removed in v4
 
-`implement-features` (duplicate task system — use the forge registry + `/run-epic`), `pdf` (native Read handles PDFs), `permissions` (native `/permissions`), `post-implementation-check` (folded into `/create-pr` Step 3.7), `/visualize` slash-skill (use `forge dashboard`). Vendored `frontend-design` course replaced by a routing card.
+`implement-features` (duplicate task system — use the forge registry + `/run-epic`), `pdf` (native Read handles PDFs), `permissions` (native `/permissions`), `post-implementation-check` (folded into `/create-pr` Step 3.7), `/visualize` slash-skill and the `forge dashboard` (removed 2026-12). Vendored `frontend-design` course replaced by a routing card.

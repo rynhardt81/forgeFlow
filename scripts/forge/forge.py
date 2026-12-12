@@ -895,27 +895,6 @@ def cmd_specialist_add(args, project_root: Path) -> int:
     return 0
 
 
-def cmd_dashboard(args, project_root: Path) -> int:
-    """Start the local Forge dashboard HTTP server.
-
-    Imports lazily so `forge --help` doesn't load the dashboard module — most
-    invocations of forge are task ops, not dashboard.
-    """
-    # Lazy import — the dashboard package is sibling to this file (when forge
-    # is invoked as `python3 scripts/forge/forge.py`, `scripts/forge/` is on
-    # sys.path automatically; for `python3 -m forge.forge` it works too).
-    here = Path(__file__).resolve().parent
-    if str(here) not in sys.path:
-        sys.path.insert(0, str(here))
-    from dashboard import server as dashboard_server  # noqa: PLC0415
-    return dashboard_server.run(
-        host=args.host,
-        port=args.port,
-        auto_open=not args.no_open,
-        once=args.once,
-    )
-
-
 def cmd_specialist_list(args, project_root: Path) -> int:
     specialists_dir = project_root / ".claude" / "agents" / "specialists"
     if not specialists_dir.exists():
@@ -1354,28 +1333,6 @@ def build_parser() -> argparse.ArgumentParser:
     spec_list = spec.add_parser("list", help="List specialists in this project")
     spec_list.add_argument("--json", action="store_true")
     spec_list.set_defaults(func=cmd_specialist_list)
-
-    # dashboard — local HTTP server serving a unified Forge Flow view
-    dash = sub.add_parser(
-        "dashboard",
-        help="Start the local Forge Flow dashboard (http://127.0.0.1:4847/)",
-        description=(
-            "Start a local HTTP server serving a tabbed view of this project's "
-            "Forge Flow artifacts: Tasks (kanban), Code Map, ISAs, Memory, "
-            "Daily logs, raw Registry, and Burndown. Live-reloads via SSE when "
-            "underlying files change. Read-only — mutation flows through the "
-            "forge CLI per CLAUDE.md."
-        ),
-    )
-    dash.add_argument("--host", default="127.0.0.1",
-                      help="bind host (default: 127.0.0.1)")
-    dash.add_argument("--port", type=int, default=4847,
-                      help="bind port (default: 4847)")
-    dash.add_argument("--no-open", action="store_true",
-                      help="do not auto-open the browser")
-    dash.add_argument("--once", action="store_true",
-                      help="render the index page to stdout once and exit (no server)")
-    dash.set_defaults(func=cmd_dashboard)
 
     # version — print the framework version from the repo-root VERSION file
     ver = sub.add_parser(

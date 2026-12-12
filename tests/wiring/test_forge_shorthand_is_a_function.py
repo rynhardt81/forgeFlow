@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FUNCTION = 'forge() { python3 .claude/scripts/forge/forge.py "$@"; }'
-VARIABLE_FORM = re.compile(r'FORGE="python3|\$\{?FORGE\}?\s+(task|epic|agent|memory|doctor|dashboard)')
+VARIABLE_FORM = re.compile(r'FORGE="python3|\$\{?FORGE\}?\s+(task|epic|agent|memory|doctor)')
 
 
 def test_claude_md_defines_forge_as_a_function():

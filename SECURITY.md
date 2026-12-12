@@ -48,13 +48,12 @@ We will credit reporters in the release notes when they wish to be named.
 - Vulnerabilities in [Claude Code](https://github.com/anthropics/claude-code/issues) itself — report to Anthropic
 - Consumer-project application code installed alongside Forge Flow
 - Social engineering or physical access attacks
-- Denial-of-service against local-only tools (e.g. `forge dashboard` on localhost) unless exploitable remotely without user action
+- Denial-of-service against local-only tools unless exploitable remotely without user action
 
 ## Safe usage notes
 
 - Framework-wired hooks are informational and never blocking, and no hook ever spawns an LLM subprocess. Blocking enforcement exists only as explicit opt-ins (`/damage-control` hooks, `consistency-banner --strict`) — none of it replaces OS-level access controls.
 - Never commit `.env`, credentials, or secrets to projects using Forge Flow. Use `.gitignore` patterns shipped with the framework.
-- `forge dashboard` binds to `127.0.0.1` by default — do not expose it to untrusted networks without additional authentication.
 
 ## Security updates
 

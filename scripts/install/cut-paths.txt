@@ -126,3 +126,7 @@ skills/security-review/
 
 # 2026-12-12 — lean loop: /new-feature is one file (plan → /tdd → /create-pr).
 skills/new-feature/PHASES.md
+
+# 2026-12-12 — dashboard removed (owner decision): forge dashboard, its renderers.
+scripts/forge/dashboard/
+skills/visualize/
