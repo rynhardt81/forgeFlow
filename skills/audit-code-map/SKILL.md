@@ -13,7 +13,7 @@ Generates `docs/code-map.md` — file inventory, per-file class/function lists, 
 |---|---|
 | Steps 1–4 (below) | Every invocation |
 | `Tools/code_map.py` | **Run** it (step 1) — the analyzer |
-| Flags (below) | Choosing options; when the SessionStart hook co-emits JSON |
+| Flags (below) | Choosing options |
 | Integration with the framework (below) | Checking which hook, agent or skill reads the map before changing its format |
 | `PHASES.md` | Extending the analyzer (skill maintainers) |
 
@@ -91,10 +91,6 @@ Standalone invocations leave the file unstaged so the user can review the diff.
 | `--emit-json` | off | Also write `docs/code-map.json` — structured artifact for the `forge-code-map` MCP server |
 | `--json-output PATH` | `<root>/docs/code-map.json` | Custom JSON output path. Implies `--emit-json`. |
 
-### When does the SessionStart hook co-emit JSON?
-
-The `--ensure-fresh` path used by `hooks/session/session-context.py` co-emits `docs/code-map.json` automatically **when the JSON already exists** alongside the markdown. The contract: if you've opted into the MCP server once (by running `/audit-code-map --emit-json`), every subsequent session keeps the JSON fresh without further intervention. If you don't want the JSON, don't generate it — the hook will only co-emit if it sees an existing JSON to refresh.
-
 ## When to use
 
 - Onboarding into a new or unfamiliar codebase — quick structural overview
@@ -105,31 +101,7 @@ The `--ensure-fresh` path used by `hooks/session/session-context.py` co-emits `d
 
 ## Integration with the framework
 
-The map isn't a static artifact you generate and forget — it's wired into the runtime so agents and skills consult it without prompting:
-
-| Integration | What it does |
-|-------------|--------------|
-| **SessionStart hook** (`hooks/session/session-context.py`) | Calls `code_map.py --ensure-fresh` on every session start. Regenerates `docs/code-map.md` if it's missing or older than the youngest source file, then injects a ~150-token summary block (file count, LOC, language mix, modules, top-10 largest files) into session context. |
-| **Stale-on-load regen** (built into `--ensure-fresh`) | Compares map mtime to the youngest source file. If the map is behind, regenerates it before injecting. The map can never silently lie about the codebase. |
-| **Planning skills** (`/new-feature`, `/run-epic`) | Each has a "Step 0: Map the surface" that reads `docs/code-map.md` before classification or planning. Prevents proposals that duplicate existing capability. |
-| **`forge-code-map` MCP server** (`mcp-servers/code-map/`) | Optional. Reads `docs/code-map.json` and exposes 5 tools (`find_definition`, `find_references`, `dependents_of`, `list_symbols_in_file`, `language_stats`). Opt in by running `/audit-code-map --emit-json` once and registering the server in `.claude/settings.json` — see `mcp-servers/code-map/README.md`. |
-
-The result: agents and skills know what already exists before suggesting changes. No more "build feature X" recommendations when X mostly already lives at `src/lib/x.py`. No more "extract method Y" suggestions when Y already exists in a sibling module.
-
-The summary block injected at SessionStart looks like this:
-
-```
-=== CODE MAP ===
-Files: 42 | LOC: 10,418 | Langs: python:10,418
-Modules: hooks, scripts, security, skills
-Top 10 largest:
-  scripts/forge/check_consistency.py (745 LOC)
-  ...
-Full map: docs/code-map.md
-===
-```
-
-When a deeper read is needed, the model uses `Read docs/code-map.md` to pull the full map (file inventory, per-file symbols, Mermaid import graph).
+On demand only: nothing regenerates the map at session start, and no skill gates on it. Built-in search (`rg`, Glob, the Explore agent) covers everyday navigation. The optional `forge-code-map` MCP server (`mcp-servers/code-map/`) reads `docs/code-map.json` when you have generated it with `--emit-json`; regenerate after structural changes so it is not stale.
 
 ## Limitations (known)
 

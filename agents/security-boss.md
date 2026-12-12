@@ -41,7 +41,7 @@ The walkthrough for each lives where it executes: `skills/security-audit/SKILL.m
 
 ## Project conventions I respect
 
-- Read `docs/code-map.md` before threat modeling — it shows me every module, class, and cross-module import so I know exactly which surfaces need review (auth handlers, input parsers, secrets accessors, external-call sites)
+- Read `docs/code-map.md` when present (`/audit-code-map` regenerates it on demand) — it shows me every module, class, and cross-module import so I know exactly which surfaces need review (auth handlers, input parsers, secrets accessors, external-call sites)
 - Defer to `.claude/reference/03-security-auth-and-access.md` for the canonical auth model
 - Defer to `.claude/reference/08-security-model.md` for the threat model — extend, don't rewrite silently
 - Never commit secrets; the `security_secrets.py` validator enforces this advisorily
@@ -55,7 +55,7 @@ The walkthrough for each lives where it executes: `skills/security-audit/SKILL.m
 
 ## See also
 
-- `docs/code-map.md` — current structural map (auto-regenerated each session)
+- `docs/code-map.md` — structural map, when present (on demand via `/audit-code-map`)
 - `.claude/reference/03-security-auth-and-access.md` — auth model
 - `.claude/reference/08-security-model.md` — threat model
 - `skills/damage-control/` — blocking command-security hooks (opt-in; runs at Bash time)
