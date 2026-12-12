@@ -12,9 +12,11 @@ paths:
 | Type | Max Lines | If Exceeded |
 |------|-----------|-------------|
 | Component | 300 | Split |
-| Service | 400 | Extract |
+| Service | 400 | **Warning only** — see below |
 | Utility | 200 | Break into modules |
 | Test | 500 | Split by concern |
+
+**The service limit is a warning, not a blocker.** Past 400 lines, say so in the task report and split only along a real seam (a separate concept with its own callers). Never split by copying shared logic into a sibling file: a duplicated helper is a review `MUST-FIX` and fails the CI duplication check, so a long file that keeps one copy beats two short files that each carry one.
 
 When a limit is hit, route through `/refactor` (Structural mode) — the skill picks the cleavage and runs `check_undefined_names.py` to catch slicing-bug regressions before they ship.
 
