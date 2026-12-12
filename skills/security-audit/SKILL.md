@@ -31,8 +31,8 @@ What neither covers — and what this skill adds — is **business-logic flaws**
 
 ## When to use
 
-- **Before shipping a feature that touches money, access, or state** — checkout, balance, role changes, multi-step workflows.
-- **At `/new-feature` security review** and in the `/create-pr` Step 3.7 pre-flight for any security-relevant change.
+- **A full audit of an existing money, access or state feature** — checkout, balance, role changes, multi-step workflows.
+- **On request** for a full audit. Routine per-change security review is the single conditional `security-boss` reviewer in `/create-pr` Step 3.7, not this skill.
 - When a reviewer says "the auth looks fine" but the *flow* could be abused.
 
 **Do NOT use it** as a SAST engine or dependency-CVE scanner — those are the consumer project's CI/runtime job (Semgrep, CodeQL, `npm audit`), not this portable framework's. This skill is review *judgment*, not tooling. Skip it too for pure secrets scanning with no logic surface (the `security_secrets.py` validator already fires on writes), and for a change with no money/access/state surface — a normal `@security-boss` review suffices.

@@ -54,9 +54,8 @@ Run each phase sequentially. See [PHASES.md](PHASES.md) for detailed instruction
 | Phase | Invocation | Condition | Purpose |
 |-------|-----------|-----------|---------|
 | Design | `@architect` (Task) | Medium/Large | Architecture decisions, ADRs |
-| Implementation | `@security-boss` (Task) | Security features | Threat-model + security review |
 | Verification | `@quality-engineer` (Task) | UI/user flows | E2E test execution |
-| Review | `@quality-engineer` (Task) | Medium/Large | Code review (correctness, coverage) |
+| Review | `/create-pr` Step 3.7 two-axis review (+ `security-boss` when triggered) | Medium/Large | The one review |
 | Review | `/refactor` (Skill) | Significant refactor surfaces | Risk-scaled refactor |
 | Doc Update | `/refresh-project-context` (Skill) | Medium/Large or public API | Documentation sync |
 
@@ -74,7 +73,7 @@ After the Commit phase, invoke the canonical PR skill:
 Skill("create-pr")
 ```
 
-`/create-pr` runs the DRY hotspot check, the two-axis pre-flight review (Step 3.7), the local review gate (Step 3.8), and adds the review-bot mention when `forge.reviewBot` is configured. Do **not** use raw `gh pr create` — it bypasses every one of those gates.
+`/create-pr` runs the DRY hotspot check, the two-axis pre-flight review (Step 3.7), the opt-in local review gate (Step 3.8), and adds the review-bot mention when `forge.reviewBot` is configured. Do **not** use raw `gh pr create` — it bypasses every one of those gates.
 
 If the user has explicitly asked for no PR (rare; usually a local-only experiment), say so and stop. Otherwise, `/create-pr` is the default wrap-up.
 

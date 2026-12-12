@@ -74,7 +74,7 @@ Triggers on a failed spec verdict, any `MUST-FIX`, or a confirmed ⚠️ gap. `N
 
 ## 5. Complete the task
 
-Delegated output and green tests are inputs to verification, not proof (`rules/agent-verification.md`): before completion, **run the covering tests yourself** and check each ISA criterion's evidence. Then ledger `<T###>: complete (commits <base7>..<head7>, review clean at <head7> | K parked)` in the task file's Notes and continue the calling skill's flow (`/create-pr`, or `forge task complete` on `--no-pr`). Never move on while a `MUST-FIX` is neither fixed nor parked-with-ruling at the cap.
+Delegated output and green tests are inputs to verification, not proof (`rules/agent-verification.md`): before completion, **run the full suite yourself once** — tests, types, lint, the commands `/create-pr` Step 3 would run — and check each ISA criterion's evidence. That is the one orchestrator run per task: the implementer's runs are its own working loop, `/create-pr` Step 3 reuses this one, and CI is the next. Then ledger `<T###>: complete (commits <base7>..<head7>, review clean at <head7>, suite green at <head7> | K parked)` in the task file's Notes and continue the calling skill's flow (`/create-pr`, or `forge task complete` on `--no-pr`). Never move on while a `MUST-FIX` is neither fixed nor parked-with-ruling at the cap.
 
 ## Where it plugs in
 
