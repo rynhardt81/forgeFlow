@@ -56,3 +56,11 @@ def test_foreign_host_header_is_refused(base, host):
 def test_loopback_host_headers_allowed(base, host):
     status, _ = get(base, "/static/dashboard.css", host=host)
     assert status == 200
+
+
+@pytest.mark.parametrize("path", ["/<script>alert(1)</script>", "/static/<img/src=x/onerror=alert(1)>.css",
+                                  "/isa/<svg/onload=alert(1)>", "/isa/<b>x</b>"])
+def test_error_pages_escape_the_requested_path(base, path):
+    status, body = get(base, path)
+    assert status in (403, 404)
+    assert "<script>" not in body and "<img" not in body and "<svg" not in body and "<b>" not in body
