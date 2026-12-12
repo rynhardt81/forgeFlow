@@ -68,11 +68,11 @@ The diff alone cannot show duplication against code it didn't touch, which is ho
 
 ## The two dispatches
 
-Issue both in the same message as any other Step 3.7 reviewer (the security reviewer, when the review set includes it). A diff review is E2 work under the model-routing table.
+Issue both in the same message as any other Step 3.7 reviewer (the security reviewer, when the review set includes it). **Route:** a diff review is E2 work, so `worker-e2` by default; when the diff is one-way or touches auth, permissions, money movement or personal data, the axes are hard-floor reviews — dispatch them as `general-purpose` at the session model instead (the model-routing hard floors forbid workers there).
 
 ```
 Use the Task tool:
-- subagent_type: "worker-e2"
+- subagent_type: "worker-e2"  # "general-purpose" at the session model for a hard-floor diff (Route above)
 - description: "Standards axis review"
 - prompt: |
     Read-only review. Diff: git diff <fixed-point>...HEAD. Commits: <list>.
@@ -90,7 +90,7 @@ Use the Task tool:
 
 ```
 Use the Task tool:
-- subagent_type: "worker-e2"
+- subagent_type: "worker-e2"  # "general-purpose" at the session model for a hard-floor diff (Route above)
 - description: "Spec axis review"
 - prompt: |
     Read-only review. Diff: git diff <fixed-point>...HEAD. Commits: <list>.

@@ -36,7 +36,9 @@ def test_fails_on_any_new_clone_against_the_base_branch():
     for cmd in runs:
         assert "--baseline-from-ref" in cmd and "--fail-on-new-clones" in cmd
         assert "--threshold" not in cmd
-        assert '"$BASE_REF"' in cmd  # quoted, from env, never interpolated
+        assert '"$base"' in cmd  # quoted shell variable, never ${{ }} interpolation
+        assert "${{" not in cmd  # preflight cannot evaluate expressions in run: blocks
+        assert "--fail-on-new-clones 0 " in cmd  # explicit N, or jscpd reads the path as N
     assert not any("jscpd" in s.get("uses", "") for s in job["steps"])
 
 

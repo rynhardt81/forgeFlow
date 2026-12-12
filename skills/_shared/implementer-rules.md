@@ -12,7 +12,7 @@ Write each test before the code it covers and **run it to watch it fail** for th
 
 ## 3. Prove the rule tests fail
 
-For every **money, security or data-integrity rule** the task adds (a balance must reconcile, a posted record is immutable, a role cannot reach a route, a lock date only moves forward), break the code **once on purpose** — invert the check, drop the constraint, skip the guard — run the tests, and confirm at least one fails. Then restore the code and confirm green. Report each one as `rule → mutation → failing test name`. No test fails → the rule is untested: write the test that does, and repeat.
+For every **money, security or data-integrity rule** the task adds (a balance must reconcile, a posted record is immutable, a role cannot reach a route, a lock date only moves forward), **commit first**, then break the code **once on purpose** — invert the check, drop the constraint, skip the guard — run the tests, and confirm at least one fails. Undo the mutation by reverting that one edit (never `git checkout --` on a dirty tree, which also eats uncommitted work), then confirm green and `git diff` empty. Report each one as `rule → mutation → failing test name`. No test fails → the rule is untested: write the test that does, and repeat.
 
 ## 4. Fewer, stronger tests
 

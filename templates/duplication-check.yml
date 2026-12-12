@@ -9,7 +9,7 @@
 #
 # How "zero new clones" works: jscpd 5 scans the base ref's tree with the
 # same settings (--baseline-from-ref) and exits 1 when more than N clones are new
-# (--fail-on-new-clones with no N means N = 0). --threshold is a percentage of the
+# (--fail-on-new-clones 0; always pass the 0 explicitly, or jscpd reads the next path as N). --threshold is a percentage of the
 # whole repo, so it cannot express "none in new code"; don't use it for this.
 #
 # Tuning (pass the same flags locally):
@@ -18,7 +18,7 @@
 #   An intentional copy: wrap it in `// jscpd:ignore-start` / `// jscpd:ignore-end`
 #   and say why in the PR body.
 # Local check before pushing (same result as CI):
-#   bunx jscpd@5.4.3 --baseline-from-ref origin/main --fail-on-new-clones src
+#   bunx jscpd@5.4.3 --baseline-from-ref origin/main --fail-on-new-clones 0 src
 #   (npx --yes jscpd@5.4.3 ... on npm projects)
 name: duplication-check
 
@@ -34,16 +34,18 @@ jobs:
     env:
       JSCPD_VERSION: "5.4.3" # exact pin; published 2026-11-08 (rules/dependencies.md cool-down)
       SRC_DIRS: "src"
-      BASE_REF: origin/${{ github.base_ref }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # the base ref's tree must be present for the comparison
-      - uses: oven-sh/setup-bun@v2
-        if: ${{ hashFiles('**/bun.lock', '**/bun.lockb') != '' }}
-      - name: Fail on new clones (bun)
-        if: ${{ hashFiles('**/bun.lock', '**/bun.lockb') != '' }}
-        run: bunx "jscpd@${JSCPD_VERSION}" --baseline-from-ref "$BASE_REF" --fail-on-new-clones $SRC_DIRS
-      - name: Fail on new clones (npm)
-        if: ${{ hashFiles('**/bun.lock', '**/bun.lockb') == '' }}
-        run: npx --yes "jscpd@${JSCPD_VERSION}" --baseline-from-ref "$BASE_REF" --fail-on-new-clones $SRC_DIRS
+      - name: Fail on new clones
+        # GITHUB_BASE_REF is set by Actions on pull_request. Locally (preflight)
+        # it is unset, so the comparison falls back to origin/main, then main.
+        run: |
+          base="origin/${GITHUB_BASE_REF:-main}"
+          git rev-parse -q --verify "${base}^{commit}" >/dev/null || base="${GITHUB_BASE_REF:-main}"
+          # bunx where bun is installed and the project uses it (local runs);
+          # npx otherwise — the hosted runner ships Node, so CI needs no setup step
+          # (a setup-* action preflight cannot mirror would mark the job INCOMPLETE).
+          if command -v bunx >/dev/null && { [ -f bun.lock ] || [ -f bun.lockb ]; }; then runner="bunx"; else runner="npx --yes"; fi
+          $runner "jscpd@${JSCPD_VERSION}" --baseline-from-ref "$base" --fail-on-new-clones 0 $SRC_DIRS
