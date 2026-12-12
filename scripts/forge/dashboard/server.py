@@ -176,7 +176,26 @@ class Handler(BaseHTTPRequestHandler):
 </body></html>""".encode("utf-8")
         self._send_html(html, status=code)
 
+    def _host_allowed(self) -> bool:
+        """Refuse a foreign Host header (DNS rebinding, S3).
+
+        Loopback names and the bound host are accepted. Binding to a wildcard
+        (`--host 0.0.0.0`) is an explicit choice to serve the LAN, so any
+        Host is accepted then.
+        """
+        bound = self.server.server_address[0]
+        if bound in ("0.0.0.0", "::", ""):
+            return True
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host.startswith("["):
+            host = host[1:host.find("]")] if "]" in host else host
+        elif host.count(":") == 1:
+            host = host.split(":", 1)[0]
+        return host in ("localhost", "127.0.0.1", "::1", str(bound).lower())
+
     def do_GET(self) -> None:  # noqa: N802 — stdlib API
+        if not self._host_allowed():
+            return self._send_error_page(403, "Forbidden host")
         path = self.path.split("?", 1)[0]
 
         try:
@@ -308,11 +327,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def _handle_static(self, relpath: str) -> None:
-        # Block directory traversal
-        if ".." in Path(relpath).parts:
-            return self._send_error_page(403, "Forbidden path")
+        # Block traversal: an absolute path replaces the root in a join, so
+        # check resolved containment, not just `..` parts (S3).
         root = Path(__file__).resolve().parent / "static"
-        target = root / relpath
+        if Path(relpath).is_absolute() or ".." in Path(relpath).parts:
+            return self._send_error_page(403, "Forbidden path")
+        target = (root / relpath).resolve()
+        if not target.is_relative_to(root):
+            return self._send_error_page(403, "Forbidden path")
         if not target.is_file():
             return self._send_error_page(404, f"Static file not found: <code>{relpath}</code>")
         # Minimal content-type sniffing — only what we serve
