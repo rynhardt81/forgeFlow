@@ -520,9 +520,14 @@ install_framework_fresh() {
         "$PROJECT_DIR/.claude/hooks/settings.json" \
         "$PROJECT_DIR/.claude/ISA.md" \
         "$PROJECT_DIR/.claude/CHEATSHEET.md" \
-        "$PROJECT_DIR/.claude/plans" \
         "$PROJECT_DIR/.claude/memories/vet-idea-plugin-distribution-2026-07-03.md" \
         2>/dev/null || true
+    # Framework plan notes older installs shipped: remove only those names, so a
+    # project's own files in .claude/plans/ survive; drop the dir if now empty.
+    for _plan in "$FRAMEWORK_DIR"/plans/*.md; do
+        [ -e "$_plan" ] && rm -f "$PROJECT_DIR/.claude/plans/$(basename "$_plan")"
+    done
+    rmdir "$PROJECT_DIR/.claude/plans" 2>/dev/null || true
     heal_vendored_tests
     install_cut_paths_manifest
     ok "Framework copied to .claude/"
@@ -654,9 +659,14 @@ install_framework_refresh() {
         "$PROJECT_DIR/.claude/hooks/settings.json" \
         "$PROJECT_DIR/.claude/ISA.md" \
         "$PROJECT_DIR/.claude/CHEATSHEET.md" \
-        "$PROJECT_DIR/.claude/plans" \
         "$PROJECT_DIR/.claude/memories/vet-idea-plugin-distribution-2026-07-03.md" \
         2>/dev/null || true
+    # Framework plan notes older installs shipped: remove only those names, so a
+    # project's own files in .claude/plans/ survive; drop the dir if now empty.
+    for _plan in "$FRAMEWORK_DIR"/plans/*.md; do
+        [ -e "$_plan" ] && rm -f "$PROJECT_DIR/.claude/plans/$(basename "$_plan")"
+    done
+    rmdir "$PROJECT_DIR/.claude/plans" 2>/dev/null || true
     heal_vendored_tests
     install_cut_paths_manifest
     ok "Framework files refreshed (settings.json preserved — merge step runs next)"
@@ -1696,9 +1706,14 @@ install_v3_framework_files() {
         "$PROJECT_DIR/.claude/hooks/settings.json" \
         "$PROJECT_DIR/.claude/ISA.md" \
         "$PROJECT_DIR/.claude/CHEATSHEET.md" \
-        "$PROJECT_DIR/.claude/plans" \
         "$PROJECT_DIR/.claude/memories/vet-idea-plugin-distribution-2026-07-03.md" \
         2>/dev/null || true
+    # Framework plan notes older installs shipped: remove only those names, so a
+    # project's own files in .claude/plans/ survive; drop the dir if now empty.
+    for _plan in "$FRAMEWORK_DIR"/plans/*.md; do
+        [ -e "$_plan" ] && rm -f "$PROJECT_DIR/.claude/plans/$(basename "$_plan")"
+    done
+    rmdir "$PROJECT_DIR/.claude/plans" 2>/dev/null || true
 
     seed_preflight_shim_if_missing "$PROJECT_DIR/.claude"
     seed_agents_md_if_missing "$PROJECT_DIR"

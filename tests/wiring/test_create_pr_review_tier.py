@@ -18,7 +18,7 @@ GATES = (SKILL_DIR / "GATES.md").read_text(encoding="utf-8")
 SKILL = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
 TWO_AXIS = (SKILL_DIR / "TWO-AXIS.md").read_text(encoding="utf-8")
 ORCH = (SKILLS / "_shared" / "orchestrated-development.md").read_text(encoding="utf-8")
-REVIEW_SET = GATES[GATES.index("**Review set**"):GATES.index("**Reuse a ledgered review.**")]
+REVIEW_SET = GATES[GATES.index("**Review set**"):GATES.index("**Reuse a review already run.**")]
 STEP_37 = SKILL[SKILL.index("## Step 3.7"):SKILL.index("## Step 3.8")]
 
 
@@ -43,7 +43,9 @@ def test_ledger_maths_does_not_fire_the_security_reviewer():
     assert "security-boss" not in one_way_row  # one-way alone is two reviewers, not three
 
 
-def test_schema_and_release_changes_are_one_way():
+def test_hard_floors_are_always_one_way():
+    assert "schema, auth, permissions, real payments, security" in REVIEW_SET
+    assert "always one-way" in REVIEW_SET
     assert "a schema migration" in REVIEW_SET and "a release gate" in REVIEW_SET
 
 
@@ -77,7 +79,7 @@ def test_spec_axis_never_skipped_without_a_spec():
 
 
 def test_ledgered_review_is_reused_and_orchestrated_mode_uses_the_same_axes():
-    assert "create-pr/TWO-AXIS.md" in ORCH
-    assert "**Reuse a ledgered review.**" in GATES
+    assert "`/create-pr` Step 3.7" in ORCH  # orchestrated mode reviews once, through create-pr
+    assert "**Reuse a review already run.**" in GATES
     assert ":!docs/tasks/" in GATES  # ledger/task-state commits must not defeat reuse
-    assert "reuse a review ledgered clean" in STEP_37
+    assert "reuse a clean review already run in this conversation" in STEP_37

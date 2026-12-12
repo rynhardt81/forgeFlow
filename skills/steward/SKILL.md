@@ -35,7 +35,7 @@ Do not fix these in a watch; post one PR comment naming the finding and why it n
 
 - A security finding (it needs a `@security-boss` re-review in the main loop).
 - Anything touching a schema migration — never edit an applied migration (`rules/migrations.md`).
-- Auth, permissions or money paths beyond the exact line the finding names.
+- Auth, permissions or real payments beyond the exact line the finding names.
 - A fix that would need files outside the PR's existing scope.
 
 ## Never
