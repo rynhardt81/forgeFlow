@@ -163,3 +163,8 @@ skills/audit-rules/
 
 # 2026-12-12 — CI failures are diagnosed inline; no specialist routing table.
 skills/_shared/ci-failure-classifier.md
+
+# 2026-12-12 — /intent folded into /new-project --change; ticket template replaces the long task body.
+skills/intent/
+templates/intent.md
+skills/new-project/EXAMPLE.md

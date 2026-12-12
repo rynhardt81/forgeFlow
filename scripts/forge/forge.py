@@ -375,18 +375,6 @@ def cmd_lock(args, project_root: Path) -> int:
     else:
         lock = task.get("lock") or {}
         print(f"locked {task['id']} (session={lock.get('session')})")
-    # Non-blocking spec nudge: starting work on a task with no ISA. Advisory
-    # only — never changes the exit code or blocks the lock.
-    if not ops.task_has_isa(project_root, task):
-        print(
-            f"⚠ {task['id']} has no ISA. Substantial work should have a "
-            f"spec.\n"
-            f"  Attach one:  forge task add {task['id']} ... --isa\n"
-            f"          or:  /ISA scaffold \"...\"   (then it's picked up on "
-            f"disk)\n"
-            f"  (non-blocking — this is a reminder, not a gate)",
-            file=sys.stderr,
-        )
     return 0
 
 
@@ -1012,7 +1000,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Also scaffold a per-task ISA at docs/tasks/<id>/ISA.md from "
-            "templates/isa.md. Recommended for E2+ tasks."
+            "templates/isa.md. Legacy and opt-in: acceptance criteria and checks belong in the task body."
         ),
     )
     a.add_argument(

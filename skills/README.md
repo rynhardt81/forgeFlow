@@ -9,7 +9,7 @@ Route by the first matching row; a skill that hands off to the next one (new-fea
 | Request shape | Run |
 |---|---|
 | A new product or a big new area: decide what to build | `/new-project` (grilling → spec → tickets) |
-| A change someone else must accept, or whose scope is unknown | `/intent "<problem>"` → owner accepts → `/intent promote` |
+| A change someone else must accept, or that needs several tickets | `/new-project --change "<problem>"` (spec → owner confirms → tickets) |
 | A plan that needs sharpening before anyone builds it | `/grilling` |
 | Ready tasks in an epic | `/run-epic E##` |
 | Small, clear change with the engineer at the terminal | `/new-feature`, `/fix-bug` or `/refactor` |
@@ -36,8 +36,7 @@ Route by the first matching row; a skill that hands off to the next one (new-fea
 
 | Skill | Purpose |
 |-------|---------|
-| `/new-project` | Initialize a project — PRD, ADRs, tasks, populated reference docs |
-| `/intent` | Capture a change request as `intent/<slug>.md`; promote an accepted one into an epic + tasks |
+| `/new-project` | The one planning entry: grilling → spec → short tickets (new project, `--current`, `--change`) |
 | `/migrate` | Onboard an existing project / upgrade framework versions |
 | `/refactor` | Risk-scaled refactoring with behavior verification |
 | `/release` | Version + changelog + tag, with release-safety checklist |
@@ -58,7 +57,7 @@ Route by the first matching row; a skill that hands off to the next one (new-fea
 | `/codebase-design` | Deep-module vocabulary (module, interface, depth, seam, adapter, leverage, locality), deepening and design-it-twice |
 | `/tdd` | Test-first red → green loop, seams, anti-patterns incl. mock drift — available before any test file is open |
 | `/grilling` | Relentless design-tree interview in rounds, recommended answer per question (`--docs` also maintains the glossary + ADRs) |
-| ISA (skill) | Ideal-state criteria + verification trail (Scaffold, CheckCompleteness, Interview) |
+| `/ISA` | Opt-in separate verification trail for a hard-floor task or a project (tickets carry their own criteria by default) |
 | `/security-audit` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
 | `/audit-code-map` | (Re)generate `docs/code-map.md` + JSON for the MCP server |
 

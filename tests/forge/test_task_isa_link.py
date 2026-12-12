@@ -1,5 +1,6 @@
 """Tests for the task→ISA link: set_task_isa, task_has_isa, and the
-advisory task-without-isa consistency check. (T302)
+(T302). The task-without-isa advisory was removed in Dec 2026: tickets
+carry their own acceptance criteria and checks.
 
 These cover the 'track + nudge' tightening — the registry records an ISA
 path, a helper resolves spec-state from registry OR disk, and the
@@ -13,7 +14,6 @@ from __future__ import annotations
 import json
 
 import registry_ops as ops
-import check_consistency as cc
 from conftest import base_registry, make_repo
 
 
@@ -94,46 +94,3 @@ def test_registry_with_no_isa_field_still_operates(tmp_path):
 
 
 # --- advisory consistency check ------------------------------------------
-
-
-def test_check_fires_on_in_progress_without_isa(tmp_path):
-    repo = make_repo(tmp_path, base_registry(
-        tasks=[{"id": "T1", "epic": "E1", "name": "Foo",
-                "status": "in_progress"}],
-    ))
-    findings = cc.check_task_without_isa(_read(repo), repo)
-    assert len(findings) == 1
-    f = findings[0]
-    assert f.cls == cc.CLS_TASK_WITHOUT_ISA
-    assert f.severity == cc.SEV_INFO
-    assert f.auto_fixable is False  # Anti: report-only, never auto-fixed
-    assert f.target == "T1"
-
-
-def test_check_silent_when_isa_present_via_field(tmp_path):
-    repo = make_repo(tmp_path, base_registry(
-        tasks=[{"id": "T1", "epic": "E1", "name": "Foo",
-                "status": "in_progress", "isa": "docs/tasks/T1/ISA.md"}],
-    ))
-    assert cc.check_task_without_isa(_read(repo), repo) == []
-
-
-def test_check_silent_when_isa_present_on_disk(tmp_path):
-    repo = make_repo(tmp_path, base_registry(
-        tasks=[{"id": "T1", "epic": "E1", "name": "Foo",
-                "status": "in_progress"}],
-    ))
-    _make_isa_on_disk(repo, "T1")
-    assert cc.check_task_without_isa(_read(repo), repo) == []
-
-
-def test_check_does_not_fire_on_non_started_tasks(tmp_path):
-    # Backlog quiet: ready/pending/completed without ISA do NOT nudge.
-    repo = make_repo(tmp_path, base_registry(
-        tasks=[
-            {"id": "T1", "epic": "E1", "name": "A", "status": "ready"},
-            {"id": "T2", "epic": "E1", "name": "B", "status": "pending"},
-            {"id": "T3", "epic": "E1", "name": "C", "status": "completed"},
-        ],
-    ))
-    assert cc.check_task_without_isa(_read(repo), repo) == []

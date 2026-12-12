@@ -1,6 +1,6 @@
-# New Project — Delegation Prompts and Reference-Doc Map
+# New Project — Discovery and Spec Checklists
 
-The Phase 2 question checklist, Task-tool prompts for Phases 3–4, the Phase 5 source map and the Phase 8 summary. When to delegate is in SKILL.md.
+The Phase 2 checklists and what the Phase 3 spec must carry.
 
 ## Discovery checklist (Phase 2)
 
@@ -20,34 +20,10 @@ Ask each item for every stateful thing in the design (a record, setting, period,
 - **Allowed where** — which records, accounts or types are allowed in which place? (Which account types a line may use; whether a control account may take manual entries; which statuses a transition may start from.)
 - **Who** — which role may do each of the above, and is it audited?
 
-Each answer is a PRD rule, and each rule a money, security or data-integrity rule the implementer must prove with a failing test (the implementer rules, §3).
+Each answer is a spec rule, and each rule a money, security or data-integrity rule the implementer must prove with a failing test (the implementer rules, §3).
 
-## PRD drafting (Phase 3)
+## What the spec must carry (Phase 3)
 
-Alternative headers the validator accepts for its four sections: Overview/Problem Statement; Objectives/Requirements; Users/Personas/Target Audience; Acceptance Criteria/Definition of Done/Metrics.
-## Reference docs 01–09 (Phase 5)
+The validator (`new_project_prd.py`) checks four sections exist: Problem Statement, Requirements, User Stories, Acceptance Criteria (alternatives accepted: Vision/Overview; Goals/Objectives; Users/Personas; Success Criteria/Definition of Done). It reports via `additionalContext`, never blocks.
 
-| Doc | Populated from |
-|-----|----------------|
-| `01-system-overview` | PRD summary |
-| `02-architecture-and-tech-stack` | canonical stack from ADRs |
-| `03-security-auth-and-access` | auth decisions (+ security-boss input if invoked) |
-| `04-development-standards-and-structure` | conventions — detected from code in `--current` mode |
-| `05-operational-and-lifecycle` | deploy/runbook knowledge, as far as known |
-| `06-architecture-decisions` | already holds the ADR seeds from Phase 4 |
-| `07-non-functional-requirements` | PRD NFRs, made concrete where possible |
-| `08-security-model` | threat model if security-boss ran; skeleton + TODOs otherwise |
-| `09-autonomous-development` | `/run-epic` caps and halt rules for this project, if known |
-
-## Summary template (Phase 8)
-
-```markdown
-## Project Initialized
-
-- PRD: docs/prd.md
-- ADRs: .claude/reference/06-architecture-decisions.md ([N] seeded)
-- Reference docs: 01-09 populated ([M] TODO(user) markers remain)
-- Tasks: [Y] across [X] epics — [Z] ready
-
-**Next:** /reflect resume T001
-```
+Beyond those, the spec is worth its words only where it carries what the tickets cannot: the policy answers as rules, the anti-criteria (what must never happen), where each integrity rule is enforced (code **and** database), the agreed test seams, and what is out of scope. User stories stay short; the acceptance criteria do the work.

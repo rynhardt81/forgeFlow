@@ -95,7 +95,7 @@ Resume from last session with full context.
    ```
 
    File-scope conflicts fail here. The task is now yours.
-5. **Load minimal context:** task objective, requirements, acceptance criteria, files to modify, continuation context (if `continuation`), and the task ISA at `docs/tasks/T###/ISA.md` if present — the ISA is the verification trail for this task.
+5. **Load minimal context:** the ticket (what to build, acceptance criteria, checks, anti-criteria), the spec it came from, continuation context (if `continuation`), and a legacy task ISA at `docs/tasks/T###/ISA.md` if present — the ISA is the verification trail for this task.
 6. **Load relevant project memory** per the task-type table above; note what was loaded (e.g. "3 key facts, 2 relevant bugs").
 7. **Check the session file's `## Active Skill` / `## Active Agent` sections.** If Skill is not "none": **re-invoke that skill via the Skill tool** — do not rely on memory; multi-phase skills lose checkpoints and documentation steps otherwise. Resume from the saved checkpoint, not the beginning. If Agent is not "none": re-read that agent definition from `.claude/agents/` before continuing its work.
 8. **Present task context** — task/epic, status transition (`→ in_progress (locked)`), continuation context + resume point, remaining work, acceptance criteria. "Ready to continue?"

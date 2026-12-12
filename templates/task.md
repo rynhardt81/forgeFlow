@@ -14,27 +14,26 @@ createdAt: {{CREATED_AT}}
 
 # {{TASK_ID}} — {{TASK_NAME}}
 
-> **Length:** Match the length of written documents to what the task needs: cover the substance, but do not pad with filler sections, redundant summaries, or boilerplate. Canonical rule and rationale: `skills/_shared/report-format.md` → Written-document length.
+<!-- A ticket, not a design doc: a few lines per section. No file paths or code — they go stale. State lives in the registry. -->
 
-## Objective
+## What to build
 
-<!-- One paragraph: what this task accomplishes and why it exists. Reference the parent epic if scope crosses files. -->
-
-## Requirements
-
-<!-- Numbered list of concrete deliverables. Each requirement should be testable. -->
-
-1.
-2.
-3.
+<!-- The end-to-end behaviour this ticket makes work, from the user's view — not a layer-by-layer list. Blocked by: see `dependencies` above. -->
 
 ## Acceptance criteria
 
-<!-- Binary statements that decide done/not-done. If a task is E2+, lift these into the task ISA at docs/tasks/{{TASK_ID}}/ISA.md as ISCs. -->
+- [ ]
 
-- [ ]
-- [ ]
+## Checks
+
+<!-- The pass/fail checks that decide done: which test file, which command. Their output is printed before the ticket closes. -->
+
+-
+
+## Anti-criteria
+
+<!-- What must never happen (for each money, security or data-integrity rule). Each gets a test proven to fail by breaking the code once. Delete if none. -->
+
+-
 
 ## Notes
-
-<!-- Context, links to related tasks/ISAs/ADRs, design considerations. Optional. -->

@@ -1,65 +1,41 @@
-# [Project Name] — Product Requirements Document
+# [Name] — Spec
 
-> **Length:** Match the length of written documents to what the task needs: cover the substance, but do not pad with filler sections, redundant summaries, or boilerplate. Canonical rule and rationale: `skills/_shared/report-format.md` → Written-document length.
+> Written by `/new-project` from the grilling. One spec per project or change. No file paths or code snippets (a decision-rich snippet from a prototype is the exception). The validator wants Problem Statement, Requirements, User Stories and Acceptance Criteria headings.
 
-> Operational scaffold read by `/new-project` (Phase 1) to produce `docs/prd.md`. Replace bracketed placeholders with gathered requirements. `docs/prd.md` is a Tier 2 master source-of-truth document. The `new_project_prd.py` validator requires the four `##` sections below (Vision, Goals, User Stories, Success Criteria) — keep their headers intact.
+## Problem Statement
 
-## Vision
+[The problem from the user's point of view. Who feels it, and why it matters.]
 
-> The problem being solved and the world once it's solved. One or two paragraphs.
+## Solution
 
-[What is broken / missing / wanted today? Who feels the pain, and why does it matter? What does success look like at a high level — the "euphoric surprise" when this lands?]
+[The solution from the user's point of view.]
 
-## Goals
+## Requirements
 
-> What we are trying to achieve. Concrete, ideally measurable.
-
-- **G1:** [primary goal]
-- **G2:** [secondary goal]
-- **G3:** [stretch / later goal]
-
-### Non-Goals
-
-- [Explicit cut — what this product is deliberately NOT doing]
+- [What the system must do, grouped by capability]
 
 ## User Stories
 
-> Who the users are and what they need. One persona block per distinct user type.
+1. As a [actor], I want [feature], so that [benefit].
 
-### [Persona name — e.g. "Operations lead"]
+## Rules and anti-criteria
 
-- As a [persona], I want to [action] so that [outcome].
-- As a [persona], I want to [action] so that [outcome].
+[Every policy answer from the grilling, as a rule: what can be undone or reopened, what can change after first use, what may be deleted or reactivated, what is allowed where, and who may do it. Then what must never happen. For each integrity rule, where it is enforced — in code and in the database (foreign keys, CHECK, NOT NULL, immutability triggers).]
 
-### [Second persona, if any]
+## Acceptance Criteria
 
-- As a [persona], I want to [action] so that [outcome].
+- [ ] [An observable, checkable end state]
 
-## Success Criteria
+## Implementation and testing decisions
 
-> How we know it's done and working. Each criterion should be observable or testable.
+- [Modules and their interfaces; schema; API contracts; architectural decisions]
+- Test seams: [the agreed seams — the fewer the better; prior art for the tests]
 
-- [ ] [Criterion 1 — a concrete, checkable end-state]
-- [ ] [Criterion 2]
-- [ ] [Criterion 3]
+## Constraints
 
-## Functional Requirements
+- [Stack, compliance, deadlines. Privacy answer: personal / children's / health data? yes/no.]
+- Accepted by: [name, date] (for a change request)
 
-> What the system must do. Group by capability.
+## Out of Scope
 
-- **FR1:** [capability]
-- **FR2:** [capability]
-
-## Non-Functional Requirements
-
-> Constraints on how the system performs. References Tier 2 `07-non-functional-requirements.md` once populated.
-
-- **Performance:** [e.g. p95 latency target]
-- **Scale:** [e.g. expected load]
-- **Security:** [e.g. auth model, data sensitivity]
-- **Availability:** [e.g. uptime target]
-
-## Constraints & Assumptions
-
-- **Constraints:** [tech stack, budget, timeline, regulatory]
-- **Assumptions:** [what we're taking as given — flag the risky ones]
+- [Explicit cuts]

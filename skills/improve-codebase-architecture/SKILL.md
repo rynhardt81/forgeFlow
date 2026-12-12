@@ -1,6 +1,6 @@
 ---
 name: improve-codebase-architecture
-description: 'Scans a codebase for deepening opportunities — shallow modules whose interface is nearly as complex as their implementation — and presents them as a visual HTML report with before/after diagrams, then grills through whichever one the user picks. Advisory: it changes no code; a chosen candidate leaves through /intent or /refactor. Use when the user wants an architecture review, asks what to restructure, wants the codebase easier for agents to navigate or test, or has a spare moment for codebase health. NOT FOR executing a refactor already chosen (/refactor).'
+description: 'Scans a codebase for deepening opportunities — shallow modules whose interface is nearly as complex as their implementation — and presents them as a visual HTML report with before/after diagrams, then grills through whichever one the user picks. Advisory: it changes no code; a chosen candidate leaves through /new-project --change or /refactor. Use when the user wants an architecture review, asks what to restructure, wants the codebase easier for agents to navigate or test, or has a spare moment for codebase health. NOT FOR executing a refactor already chosen (/refactor).'
 disable-model-invocation: true
 metadata:
   credits:
@@ -90,7 +90,7 @@ Side effects happen inline as decisions crystallize; run `/domain-modeling` alon
 
 ### 4. Leave the survey
 
-The survey changes no code. When the grilling settles a candidate, it leaves through Forge's front door: `/intent` when someone else must accept it or its scope is still large, `/refactor` when it is small, clear, and the engineer is at the terminal. Carry the decisions from the grilling into the intent or the refactor's scope doc, by reference to the glossary and ADR entries they produced.
+The survey changes no code. When the grilling settles a candidate, it leaves through Forge's front door: `/new-project --change` when someone else must accept it or its scope is still large, `/refactor` when it is small, clear, and the engineer is at the terminal. Carry the decisions from the grilling into the spec or the refactor's scope doc, by reference to the glossary and ADR entries they produced.
 
 ---
 

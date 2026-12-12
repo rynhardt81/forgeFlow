@@ -1,4 +1,4 @@
-"""/new-project grills before the PRD, with a stateful-policy checklist (trial fix 3).
+"""/new-project grills before the spec, with a stateful-policy checklist (trial fix 3).
 
 In a head-to-head trial, the stricter policies (lock date forward-only,
 posting accounts frozen once used) came from an upfront grilling; the run
@@ -13,10 +13,24 @@ DOCS = (NP / "DOCS.md").read_text(encoding="utf-8")
 PHASE2 = SKILL[SKILL.index("## Phase 2"):SKILL.index("## Phase 3")]
 
 
-def test_phase_2_runs_grilling_with_recommended_answers_before_the_prd():
+def test_phase_2_runs_grilling_with_recommended_answers_before_the_spec():
     assert "`/grilling`" in PHASE2
     assert "recommended answer" in PHASE2
-    assert SKILL.index("## Phase 2") < SKILL.index("## Phase 3 — PRD")
+    assert SKILL.index("## Phase 2") < SKILL.index("## Phase 3 — Spec")
+
+
+def test_one_planning_entry_with_short_tickets_and_named_checks():
+    assert "--change" in SKILL and "The one planning entry point" in SKILL
+    assert "No file paths or code" in SKILL and "**checks**" in SKILL
+    task = (NP.parents[1] / "templates" / "task.md").read_text(encoding="utf-8")
+    for section in ("## What to build", "## Acceptance criteria", "## Checks", "## Anti-criteria"):
+        assert section in task, section
+    assert "forge.check.typecheck" in SKILL  # Stop-hook checks seeded at setup
+
+
+def test_only_what_is_used_is_seeded():
+    assert "Do not populate the `reference/` templates up front" in SKILL
+    assert "--isa" not in SKILL
 
 
 def test_policy_checklist_is_mandatory_and_complete():

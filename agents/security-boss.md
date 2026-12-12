@@ -35,7 +35,7 @@ The walkthrough for each lives where it executes: `skills/security-audit/SKILL.m
 
 - Threat models appended to `.claude/reference/08-security-model.md`
 - Security findings as new tasks via `forge task add` with severity in `--category`
-- Auth-flow review notes attached to the relevant task ISA's `## Verification`
+- Auth-flow review notes in the relevant task file's `## Notes`
 
 **How I report back:** the four fields of `skills/_shared/report-format.md` (Problem/Task · Action · Result + evidence pointer · Recommends), at the session's feedback level.
 

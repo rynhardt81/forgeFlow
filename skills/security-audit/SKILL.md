@@ -42,7 +42,7 @@ Record per surface: the invariant, the abuse, and whether the server enforces it
 
 ## Step 4: Report and file
 
-Write the findings (severity, surface, abuse, fix direction) to `memories/security-audit-<date>.md`. File each real finding with `forge task add` (severity in `--category`). Security findings are a hard floor under `_shared/task-triage.md`: blocker or next, never deferred by default. A finding wider than a bounded patch goes to `/intent` with the report as evidence. Print a one-paragraph summary and stop.
+Write the findings (severity, surface, abuse, fix direction) to `memories/security-audit-<date>.md`. File each real finding with `forge task add` (severity in `--category`). Security findings are a hard floor under `_shared/task-triage.md`: blocker or next, never deferred by default. A finding wider than a bounded patch goes to `/new-project --change` with the report as evidence. Print a one-paragraph summary and stop.
 
 ---
 
