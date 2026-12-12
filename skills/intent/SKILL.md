@@ -1,6 +1,6 @@
 ---
 name: intent
-description: Captures a change request as a committed intent.md that a non-engineer can author, then promotes an accepted intent into a forge epic and tasks. Use when someone describes a problem or wish for the product ("we need", "users keep", "it should"), when a product owner wants to file work without the task CLI, or when an accepted intent is ready to enter the queue. NOT for project bootstrap (/new-project).
+description: Captures a change request as a committed intent.md a non-engineer can author, then promotes an accepted intent into an epic and tasks. Use when someone describes a problem or wish for the product ("we need", "users keep"), or an accepted intent is ready to enter the queue. NOT for project bootstrap (/new-project).
 allowed-tools: Read, Glob, Grep, Bash, Write, Edit
 ---
 

@@ -328,7 +328,7 @@ def main():
         if active_skill:
             skill_phase = extract_from_table(session_content, 'Active Skill', 'Phase') or 'unknown'
             context.append(f'SK:{active_skill}@{skill_phase}')
-            context.append(f'->Re-invoke {active_skill} via Skill tool to resume')
+            context.append(f'->Resume: read .claude/skills/{active_skill}/SKILL.md and continue')
             write_env_var(env_file, 'FORGE_ACTIVE_SKILL', active_skill)
             write_env_var(env_file, 'FORGE_SKILL_PHASE', skill_phase)
 

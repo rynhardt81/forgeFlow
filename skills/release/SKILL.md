@@ -1,6 +1,7 @@
 ---
 name: release
 description: Release workflow — analyzes conventional commits, infers version bumps, runs pre-release checks and a release-safety checklist (rollback verified, staged rollout, feature-flag inventory), updates CHANGELOG.md, creates git tags, publishes GitHub Releases, and probes the release post-publish. Handles pre-releases (alpha/beta/rc) and hotfixes. Use when cutting a new version, a pre-release, or a hotfix release and publishing it. NOT FOR building artifacts (/build) or mirroring CI locally (/preflight-ci).
+disable-model-invocation: true
 ---
 
 # Release

@@ -1,6 +1,6 @@
 ---
 name: domain-modeling
-description: Builds and sharpens a project's domain model while designing — challenges terms against GLOSSARY.md, sharpens fuzzy language, stress-tests boundaries with invented scenarios, checks claims against the code, writes resolved terms into GLOSSARY.md inline, and offers an ADR in reference/06 only when a decision is hard to reverse, surprising, and a real trade-off. Use when discussing codebase terminology, writing or editing GLOSSARY.md, recording or editing an ADR, or running /grilling --docs. NOT FOR merely reading the glossary for vocabulary (every skill does that via _shared/domain-docs.md).
+description: "Sharpens a project's domain language while designing — challenges terms against GLOSSARY.md, stress-tests boundaries with scenarios, writes resolved terms inline, and offers an ADR only when a decision is hard to reverse and surprising. Use when discussing terminology, editing GLOSSARY.md or an ADR, or running /grilling --docs."
 metadata:
   credits:
     skill: domain-modeling

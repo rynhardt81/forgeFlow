@@ -1,6 +1,6 @@
 ---
 name: reflect
-description: Session continuity for Forge task work — resume an interrupted session, epic or task (`resume`), show task/lock/session status (`status`), print a cold-start brief for a fresh session (`handoff`), release a stale lock (`unlock`/`cleanup`), or capture learnings into a skill's sidecar (this session, or a past one with `retro <session>`). Use when picking work back up, handing off before a context reset, or when a task lock is stuck.
+description: "Session continuity for Forge task work — resume an interrupted session, epic or task, show task/lock status, print a cold-start handoff, release a stale lock, or capture learnings into a skill's sidecar. Use when picking work back up, handing off before a context reset, or when a task lock is stuck."
 ---
 
 # Reflect Skill

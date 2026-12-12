@@ -7,6 +7,7 @@ hooks:
       hooks:
         - type: command
           command: "python3 $CLAUDE_PROJECT_DIR/.claude/hooks/validators/skills/new_project_prd.py"
+disable-model-invocation: true
 ---
 
 # New Project Skill

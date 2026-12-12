@@ -1,6 +1,6 @@
 ---
 name: grilling
-description: Grills the user relentlessly about a plan, decision, or idea — a design-tree interview asked in rounds, each round the whole frontier of answerable questions with a recommended answer. Works at any effort tier, with or without an ISA. Use when the user wants to stress-test their thinking, says "grill me" / "grill with docs" / any 'grill' phrase, or a skill needs a plan sharpened before acting. Also the right tool for deciding whether to build at all.
+description: "Grills the user about a plan, decision or idea — a design-tree interview in rounds, each round the whole frontier of answerable questions with a recommended answer. Use when the user wants to stress-test their thinking, says \"grill me\", wants to decide whether to build at all, or a skill needs a plan sharpened first."
 metadata:
   credits:
     skill: grilling, grill-me, grill-with-docs

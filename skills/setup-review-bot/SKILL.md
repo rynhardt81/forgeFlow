@@ -1,6 +1,7 @@
 ---
 name: setup-review-bot
 description: Configures a repo's AI code reviewers — the post-PR mention bot and the pre-push local reviewer — and writes the AGENTS.md the reviewers read. Interviews the user for what the reviewer should weight, then sets git config forge.reviewBot / forge.localReview and populates AGENTS.md at the project root. Use when a repo has no reviewer configured, when review findings are consistently off-target, or when onboarding a new project.
+disable-model-invocation: true
 ---
 
 # /setup-review-bot

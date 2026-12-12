@@ -1,6 +1,7 @@
 ---
 name: preflight-ci
 description: Mirrors GitHub Actions CI locally before push. Derives gating jobs from `.github/workflows/*.yml`, generates committed bash scripts at `.forge/preflight/<job>.sh`, executes them, and diagnoses red jobs inline the way `/diagnose-ci` does. Proactive twin of `/diagnose-ci` — exists to keep failing pushes from burning Actions minutes. Local execution only — never pushes, commits, or invokes `gh run rerun`. Use when about to push or open a PR on a repo with GitHub Actions workflows, or after changing a workflow (`--regenerate`). NOT FOR diagnosing a CI run that already failed (/diagnose-ci).
+disable-model-invocation: true
 ---
 
 # /preflight-ci
