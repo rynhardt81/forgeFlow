@@ -593,7 +593,7 @@ function renderTaskCard(t) {
           : ""}
       </div>
       ${isBlocked
-        ? `<div class="blocked-by">blocked by ${blockedBy.join(", ")}</div>`
+        ? `<div class="blocked-by">blocked by ${blockedBy.map(escapeHtml).join(", ")}</div>`
         : ""}
     </div>
   `;
