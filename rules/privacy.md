@@ -1,6 +1,22 @@
+---
+paths:
+  - "docs/prd.md"
+  - "**/migrations/**"
+  - "**/schema*"
+  - "**/*.sql"
+  - "**/prisma/**"
+  - "**/models/**"
+  - "**/*user*"
+  - "**/*account*"
+  - "**/*profile*"
+  - "**/*customer*"
+  - "**/*patient*"
+  - "**/*auth*"
+---
+
 # Data Privacy Rules (POPIA / GDPR)
 
-> **Loaded at every session start.** Binding. Written POPIA-first (South Africa's Protection of Personal Information Act — a real regulator with real enforcement); the discipline satisfies GDPR-shaped laws generally.
+> **Loaded when Claude reads a file matching `paths:` above** (and read directly whenever work touches personal data, per CLAUDE.md). Binding. Written POPIA-first (South Africa's Protection of Personal Information Act — a real regulator with real enforcement); the discipline satisfies GDPR-shaped laws generally.
 
 ## When this rule fires
 

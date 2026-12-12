@@ -2,6 +2,25 @@
 
 One directory per skill. Each skill's `SKILL.md` is its entry point: frontmatter (the description drives triggering), the core steps and gates, and an `## Index` that routes to the skill's bundled files. Layout rules: `_shared/skill-authoring.md`. **`skills-manifest.json` is the canonical machine-readable roster** — this README is a human index only. If they disagree, fix the manifest first, then this table.
 
+## What to run when
+
+Route by the first matching row; a skill that hands off to the next one (new-feature → create-pr) does so itself.
+
+| Request shape | Run |
+|---|---|
+| A new product or a big new area: decide what to build | `/new-project` (grilling → spec → tickets) |
+| A change someone else must accept, or whose scope is unknown | `/intent "<problem>"` → owner accepts → `/intent promote` |
+| A plan that needs sharpening before anyone builds it | `/grilling` |
+| Ready tasks in an epic | `/run-epic E##` |
+| Small, clear change with the engineer at the terminal | `/new-feature`, `/fix-bug` or `/refactor` |
+| Any test-first work | `/tdd` |
+| A bug, in development or live in production | `/fix-bug` |
+| CI red | `/diagnose-ci`; before pushing, `/preflight-ci` |
+| Ship | `/create-pr`, then the user types `/steward`, then `/release` |
+| Learned something the team needs next session | `/remember` |
+| Memory has grown expensive | `/remember prune` |
+| Codebase hard to navigate or test | `/improve-codebase-architecture` |
+
 ## Daily spine
 
 | Skill | Purpose |
@@ -11,7 +30,7 @@ One directory per skill. Each skill's `SKILL.md` is its entry point: frontmatter
 | `/steward` | Not a Forge command — repo instructions Claude Code's built-in `/steward` / `/ship` PR watch reads (triage buckets, checks, what to hand back) |
 | `/run-epic` | Autonomously drain one epic with guardrails (caps, 3-failure halt) |
 | `/fix-bug` | Reproduce → root-cause → fix → verify |
-| `/new-feature` | Scoped feature workflow, ISA at E3+, ships via `/create-pr` |
+| `/new-feature` | Plan → `/tdd` → verify → `/create-pr`, inline |
 
 ## Project lifecycle
 
