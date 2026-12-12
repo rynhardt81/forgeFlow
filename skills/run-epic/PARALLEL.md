@@ -28,6 +28,7 @@
      agent ends its turn describing what it would do next, and the parent
      reaps a worktree with no commits) + task body + scope declaration + the
      matching discipline (bug/feature/refactor, same inline rules as the main loop)
+     + skills/_shared/implementer-rules.md
      + the epic's session ID + instruction to follow Background Agent
      Checkpoint Discipline (ALGORITHM v1.2.0) and finish via Skill("create-pr")
    - report: the session's feedback level + report back in the four fields

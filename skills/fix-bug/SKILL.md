@@ -18,7 +18,7 @@ metadata:
 
 `/fix-bug <description>` — an error message, failing test name, or symptom.
 
-This discipline governs whatever debugging plugins are installed. The two hard gates — a red reproduction first, and a regression test — are non-negotiable. (The prod fast path below defines exactly one permitted deferral shape for the regression test; nothing waives it.)
+This discipline governs whatever debugging plugins are installed. Two hard gates, non-negotiable: a red reproduction first, and a regression test (the prod fast path below is its one permitted deferral).
 
 ## Index
 
@@ -87,6 +87,7 @@ Once it's red, shrink the repro to the **smallest scenario that still goes red**
 
 - Smallest fix that addresses the confirmed root cause. No scope creep, no drive-by refactoring — file follow-ups instead.
 - **Regression test required:** a test that fails without the fix and passes with it, asserting on the failure path from step 2. The Stop-hook validator (`fix_bug_regression.py`) checks for it. Write it **before the fix**, at a **correct seam**: one where the test exercises the real bug pattern as it occurs at the call site. A seam too shallow to replicate the chain that triggered the bug gives false confidence — go up a level (integration, the step-2 loop itself) until it reproduces. If no seam at any level can, that itself is the finding: say so, agree it with the user like an impossible reproduction, and file it (`_shared/task-triage.md`) as an `/improve-codebase-architecture` candidate. It is not a way around the gate.
+- `_shared/implementer-rules.md` binds the fix (reuse helpers; on money/security/integrity bugs, prove the test fails).
 - Order: turn the minimised repro into the failing test → watch it fail (if you forced the red by mutating code or a fixture, `diff` against a pristine copy to prove the mutation landed) → apply the fix → watch it pass.
 - **If the project installed the test-lock damage control** (the test-lock recipe in `/damage-control`): commit the failing test, then write its path into `.claude/.test-lock`. That makes the test unwritable while you fix the source — the escape this closes is editing the test until it passes. Skip silently if the hook isn't installed.
 
@@ -119,10 +120,10 @@ If the bug pattern is novel and worth remembering, offer `/remember bug "<title>
 ## Rules
 
 - A red feedback loop before any theory; the same loop goes green after the fix.
-- Hypotheses ranked and falsifiable; root cause confirmed by evidence before any fix lands.
+- Ranked, falsifiable hypotheses; root cause proven before any fix.
 - Regression test always, at a seam that reproduces the real call-site pattern.
 - Fix only this bug — discovered work becomes follow-up tasks.
-- Confirm with the user at exactly two points: reproduction confirmed, and before the PR.
+- Confirm with the user twice: reproduction confirmed, and before the PR.
 
 ---
 

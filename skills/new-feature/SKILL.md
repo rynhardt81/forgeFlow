@@ -13,6 +13,7 @@ description: Orchestrates full feature development workflow from discovery throu
 | `_shared/task-triage.md` | Review phase — filing a finding instead of fixing it |
 | Step 0 · Step 1 · Step 3 · Step 4 · Key Rules (below) | Every run — surface map, scope, checkpoints, PR hand-off |
 | `_shared/orchestrated-development.md` | Step 1 — the subagent-driven development question; Implementation → Review when the answer is yes |
+| `_shared/implementer-rules.md` | Before writing code — look before writing, test red first, prove the rule tests fail |
 | `_shared/domain-docs.md` | Discovery — read the glossary + ADRs in the area; name things in the glossary's terms, flag ADR conflicts |
 
 ## Invocation
