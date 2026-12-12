@@ -16,7 +16,8 @@ def test_close_runs_after_the_loop_only_on_epic_empty():
 def test_simplify_runs_before_the_adversary():
     assert CLOSE.index("## 1. Simplify") < CLOSE.index("## 2. Adversarial check")
     assert "`/simplify`" in CLOSE and "<epic-base>" in CLOSE
-    assert "epic-base:" in SKILL  # recorded at session start, survives compaction
+    assert "epic-base:" in SKILL and "epic body file" in SKILL  # durable, written once
+    assert "unless `--close`" in SKILL  # Step 1 must not refuse a close-only run
 
 
 def test_adversary_sees_only_brief_standards_and_a_clean_clone():

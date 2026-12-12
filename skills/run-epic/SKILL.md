@@ -50,14 +50,14 @@ Read `docs/code-map.md` (auto-regenerated each SessionStart). For an autonomous 
 
 1. `forge task ls --epic <E##> --json` — confirm the epic exists.
 2. Compute the work surface: `ready`, `in_progress`, `pr_pending`, `pending` counts.
-3. **Refuse to start** if all four are 0 — nothing to do.
+3. **Refuse to start** if all four are 0 — nothing to do — unless `--close` (then skip to Step 3.5).
 4. **Refuse to start** if `in_progress > 0` without `--resume` — interrupted runs deserve a human glance before clobbering.
 5. With `--parallel`: probe the environment's subagent caps and compute the spawn projection ([GUARDRAILS.md](GUARDRAILS.md) §5). `--max-agents` caps a batch, not the run.
 6. Print the drain plan (counts + cap, and the spawn projection under `--parallel`) and confirm once with the user. In the same confirmation ask the **subagent-driven development** question (`_shared/orchestrated-development.md`; default yes) and record the answer in the session file.
 
 ## Step 2: Session start
 
-Generate a session ID and declare scope — the union of `scope-dirs` across the epic's tasks. Record `epic-base: <git rev-parse HEAD>` in the session file; the close step diffs from it. Same conflict-scan protocol as any `/reflect` session.
+Generate a session ID and declare scope — the union of `scope-dirs` across the epic's tasks. If the epic body file (`docs/epics/<id>-<slug>/`) has no `epic-base:` line, add `epic-base: <git rev-parse HEAD>` to its Notes — once, on the first run; later runs and `--close` reuse it. Same conflict-scan protocol as any `/reflect` session.
 
 ## Step 3: Run the loop
 

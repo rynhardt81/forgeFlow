@@ -14,6 +14,7 @@ File a new task when execution surfaces:
 | **Duplicate logic discovered** | DRY hotspot that should be extracted | `refactor` (separate task; don't expand current scope) |
 | **Test gap exposed** | Fix landed but coverage is now < threshold | `bug` if regression-prevention; `feature` if new test surface |
 | **`/create-pr` pre-flight finding** | The review pre-flight raises an issue we won't fix in this PR | task with the specific finding + dep on current task's PR |
+| **Epic close: adversarial BROKEN rule** | The adversary broke a brief rule through the public API | `bug` in the **current epic, never E99** (the epic's own brief failing), probe pasted as the failing test |
 | **Architecture decision needed** | Pattern question, no clear precedent | **ESCALATE** (an escalation gate — see the Index in SKILL.md) — do NOT auto-file |
 
 ## When NOT to auto-file
@@ -49,6 +50,7 @@ The task *type* (bug/feature/refactor) is not a CLI flag — it lives in the nam
 | DRY hotspot | `Refactor: extract <thing> (DRY hotspot from T###)` |
 | Test gap | `Test: cover <thing> (gap from T###)` |
 | Review finding | `Followup: <reviewer finding> (from T### PR review)` |
+| Adversarial BROKEN rule | `Broken rule: <rule> (epic close)` |
 
 The "(from T###)" suffix makes the lineage explicit and survives `forge task ls`. A future human reading the registry can trace the auto-filed task back to its trigger without reading commit history.
 

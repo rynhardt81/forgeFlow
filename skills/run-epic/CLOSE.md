@@ -9,9 +9,9 @@ Per-task review judges each diff against its own spec. Neither pass can be done 
 
 ## The ref
 
-Both passes need one ref holding every task's commits: the current branch's `HEAD` when the epic's tasks were committed on one branch (always so under `--no-pr`), otherwise the target branch once the epic's PRs are merged. The **epic base** is the `epic-base:` SHA recorded in the session file at Step 2.
+Both passes need one ref holding every task's commits: the current branch's `HEAD` when the epic's tasks were committed on one branch (always so under `--no-pr`), otherwise the target branch once the epic's PRs are merged. The **epic base** is the `epic-base:` SHA in the epic body file, written once by the first run (Step 2). Missing (an epic started before this step existed) → use the merge-base of the epic's first task commit, and say so.
 
-No single ref holds them all (task PRs still open on separate branches) → do not fake it. Skip both passes and print `Epic close: pending — run /run-epic E## --close after the PRs merge` in the halt summary.
+No single ref holds them all → do not fake it. In the default PR mode this is the usual case at the end of an unattended run: tasks sit in `pr_pending` on separate branches until they merge. Skip both passes and print `Epic close: pending — run /run-epic E## --close after the PRs merge` in the halt summary.
 
 ## 1. Simplify
 
@@ -48,6 +48,6 @@ Use the Task tool:
        brief leaves ambiguous. Under 600 words. Do not fix anything.
 ```
 
-**Findings:** each BROKEN rule becomes a task in this epic through the auto-file rules (see the Index in SKILL.md), with the probe pasted in as its failing test, a hard-floor category when the rule is money, auth or data integrity, and the rate limits applying as for any iteration. Each ambiguous rule is a question for the human, listed in the halt summary — never settled by the loop. Then the loop resumes (Step 3) and drains the new tasks; close does not run a second time in this invocation.
+**Findings:** each BROKEN rule becomes a task in this epic through the auto-file rules (see the Index in SKILL.md) — always in this epic, never deferred to E99: it is the epic's own brief failing — with the probe pasted in as its failing test, a hard-floor category when the rule is money, auth or data integrity, and the rate limits applying as for any iteration. Each ambiguous rule is a question for the human, listed in the halt summary — never settled by the loop. Then the loop resumes (Step 3) and drains the new tasks; close does not run a second time in this invocation.
 
 Record the result in the halt summary: `Epic close: simplify <done|nothing|pending>, adversarial <N> rules — <H> held, <B> broken → T###…, <A> ambiguous`.
