@@ -59,7 +59,7 @@ The loop's execute step follows `/fix-bug`, `/new-feature` (its phase guide) or 
    /goal every task in E## is completed in forge task ls and the last CI run on main is green, or the loop halted on an escalation gate, the circuit breaker or a PR that waits for a human, or stop after <N> turns
    ```
 
-   The evaluator only reads the conversation, so print the output of each check you rely on (the `forge task ls` line, `gh pr checks`, the test command). The project Stop hook (`templates/hooks/stop-check.py`, when installed) blocks a turn from ending while typecheck, lint or the touched tests fail.
+   The evaluator only reads the conversation, so print the output of each check you rely on (the `forge task ls` line, `gh pr checks`, the test command). The Stop hook (`hooks/session/stop-check.py`) blocks a turn from ending while the commands in `git config forge.check.*` fail.
 
 ## Step 2: Session start
 

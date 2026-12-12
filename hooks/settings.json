@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "_note": "Claude Forge v4 — session context, task-registry consistency, and advisory validators. Never blocks. No hook spawns an LLM subprocess.",
+  "_note": "Claude Forge v4 — session context, task-registry consistency, and the Stop check (blocks a turn from ending while the project's configured typecheck/lint/touched tests fail; does nothing until forge.check.* is set). No hook spawns an LLM subprocess.",
   "_deny_note": "Block explicit Read/cat/head/grep on paths that waste context: build outputs, caches, generated code, minified bundles. .gitignored paths are already excluded by built-in search; these deny rules cover paths that show up in greps when checked in OR when an explicit cat/head fires. Recursive searches still match inside these paths — deny only blocks explicit file opens. dist/ and build/ are denied BY EXTENSION, not wholesale: a blanket Read(./**/dist/**) also blocked node_modules/next/dist/docs/, which is documentation and none of the four things this note says the rule exists to block. Cache dirs keep their blanket rule because they never carry docs.",
   "hooks": {
     "SessionStart": [
@@ -124,7 +124,17 @@
       }
     ],
     "PreCompact": [],
-    "Stop": []
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/session/stop-check.py\"",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
   },
   "permissions": {
     "allow": [
@@ -185,7 +195,7 @@
       "Bash(find *)"
     ]
   },
-  "_precompact_stop_note": "PreCompact/Stop are deliberately EMPTY arrays, not absent: the installer's per-event merge overwrites consumer settings per event, so these clear the v3 memory-capture/claude-md-reflect wiring on upgrade. Do not remove.",
+  "_precompact_stop_note": "PreCompact is a deliberately EMPTY array and Stop holds only stop-check.py: the installer's per-event merge overwrites consumer settings per event, so these clear the v3 memory-capture/claude-md-reflect wiring on upgrade. Do not remove.",
   "_permissions_note": "Bash rules: read-only commands (rg/fd/grep/ls/cat/head/tail/git+gh read-only subcommands) are auto-allowed by Claude Code and need no entry. `ask` gates destructive commands even in permissive modes, where a default prompt would not fire. Interpreters (python3/node/bun/npx) are deliberately absent from `allow`: patterns are prefix matches, so `Bash(python3 script.py *)` would also match `python3 script.py && rm -rf ~`. `find` is denied per the house rule that bare `find` has hung this machine — use `fd`. Override per-project in .claude/settings.local.json.",
   "_retired_permissions": {
     "allow": [

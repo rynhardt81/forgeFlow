@@ -1,6 +1,6 @@
 # Claude Code Hooks
 
-Claude Forge hooks are helper scripts that provide context and useful reminders. They never block operations.
+Claude Forge hooks are helper scripts that provide context. One blocks: the Stop check, which keeps Claude working while the project's configured checks fail.
 
 > **Cross-Platform:** All hooks are written in Python for compatibility with Windows, macOS, and Linux.
 
@@ -12,7 +12,7 @@ Hooks are **purely informational**. They:
 - Auto-fix registry/task drift on every Write/Edit
 - Capture conversation context on SessionEnd and PreCompact (memory pipeline)
 - Warn on suspicious Bash commands and edits to sensitive files
-- Never return exit code 2 (never block)
+- Never return exit code 2, except `session/stop-check.py` (below)
 
 ## Directory Structure
 
@@ -20,6 +20,7 @@ Hooks are **purely informational**. They:
 hooks/
 ├── session/                # Session lifecycle
 │   ├── session-context.py      # SessionStart context (informational)
+│   ├── stop-check.py           # Stop: exit 2 while forge.check.* commands fail
 │   └── session-end-cleanup.py  # Final cleanup at SessionEnd
 │
 ├── context/                # Context management
@@ -55,6 +56,19 @@ hooks/
 ├── settings.json           # Default settings template (the only runtime wiring)
 └── README.md               # This documentation
 ```
+
+## Stop check (`session/stop-check.py`)
+
+The definition-of-done gate ("Give Claude a check to run", https://code.claude.com/docs/en/best-practices). Commands come from git config, so the hook stays stack-agnostic and does nothing until a project sets them:
+
+```bash
+git config forge.check.typecheck "bunx tsc --noEmit"
+git config forge.check.lint      "bunx eslint ."
+git config forge.check.test      "bun test {files}"   # {files} = touched test files; skipped when none
+git config forge.check.timeout   60                   # seconds per command
+```
+
+A failing or timed-out command → exit 2 with the output tail on stderr; Claude keeps working. `stop_hook_active` → exit 0, so it cannot loop on a check that never passes (Claude Code also caps consecutive blocks at 8). Keep the commands fast: the full suite belongs in CI and in the task's own verify step.
 
 **Hard rule:** no hook spawns an LLM subprocess. Hooks are deterministic scripts. Knowledge capture is manual and intentional (`/remember`); rule reflection is `/audit-rules`, run by a human.
 
