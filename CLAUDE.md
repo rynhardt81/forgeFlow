@@ -58,6 +58,7 @@ Each skill's own one-line purpose is already in the session's skill listing, so 
 | Codebase hard for agents to navigate or test, or a spare moment for codebase health | `/improve-codebase-architecture` |
 | Ready tasks in an epic | `/run-epic E0X` (routes each task to fix-bug / new-feature / refactor) |
 | Small, clear change with the engineer at the terminal | `/new-feature`, `/fix-bug`, or `/refactor` directly — an intent here is ceremony |
+| Writing tests, or any test-first work | `/tdd` |
 | Bug with a reproduction, found in development | `/fix-bug` |
 | Something broken for users in production | `/triage-incident` |
 | CI red | `/diagnose-ci`; before pushing, `/preflight-ci` |

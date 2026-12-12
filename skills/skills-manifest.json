@@ -603,6 +603,16 @@
       "creates": []
     },
     {
+      "name": "tdd",
+      "command": "/tdd",
+      "path": "skills/tdd/SKILL.md",
+      "category": "quality",
+      "agents": [],
+      "flags": [],
+      "prerequisites": [],
+      "creates": []
+    },
+    {
       "name": "domain-modeling",
       "command": "/domain-modeling",
       "path": "skills/domain-modeling/SKILL.md",
