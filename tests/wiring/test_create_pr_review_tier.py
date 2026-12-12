@@ -74,4 +74,5 @@ def test_task_review_is_the_two_axis_review_and_create_pr_reuses_it():
     assert "create-pr/TWO-AXIS.md" in ORCH
     assert "review clean at <head7>" in ORCH
     assert "**Reuse the task review.**" in GATES
+    assert ":!docs/tasks/" in GATES  # ledger/task-state commits must not defeat reuse
     assert "reuse the orchestrated task review" in STEP_37

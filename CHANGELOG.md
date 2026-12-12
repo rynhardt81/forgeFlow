@@ -18,7 +18,7 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ### Security
 
-- **S1 `/damage-control` bash hook auto-allows only simple commands.** It checked only the first word of each `;` part, so newlines, `$(…)`, `bash -c`, `find -exec`, `git -c alias…`, `python -c` and runners ran anything. Now every command must be allowlisted and simple; substitutions, shells, interpreters, package runners, `find -exec/-delete`, `git -c` and unsafe env assignments ask. **Behaviour change:** the heredoc commit form, `uv run`, `python3 script.py`, `bash script.sh`, `npx` and `git -c user.name=…` now ask. `rg` and `fd` join the allowlist
+- **S1 `/damage-control` bash hook auto-allows only simple commands.** It checked only the first word of each `;` part, so newlines, `$(…)`, `bash -c`, `find -exec`, `git -c alias…`, `python -c` and runners ran anything. Now every command must be allowlisted and simple; substitutions, shells, interpreters, package runners, `find -exec/-delete`, `git -c` and unsafe env assignments ask. **Behaviour change:** multi-line commands (including the heredoc commit form), `uv run`, `python3 …` (so the forge CLI and preflight), `bash script.sh`, `npx`, `docker run`/`exec` and `git -c user.name=…` now ask. `rg` and `fd` join the allowlist. **The hooks are copied at install time and a framework refresh does not update them: re-run `/damage-control install` to get the fix**
 - **S2** session values written to `CLAUDE_ENV_FILE` are shell-quoted (a crafted session file ran commands when sourced)
 - **S3** dashboard: `/static//etc/hosts` read any file; static paths now resolve inside the static root, and a foreign `Host` header is refused (DNS rebinding)
 - **S4** tasks view escapes dependency IDs; **S5** markdown links and images allow only http, https, mailto, relative and `#` URLs
@@ -30,16 +30,14 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 - **Path-scoped rule headers** now say they load on Read, Write, Edit or a single-file Bash read, matching `CLAUDE.md`
 - **Glossary format:** bold other glossary terms inside a definition
 
-### Fixed
-
-- **`/wizard` template** died before its first prompt on a terminal without dim text (`TERM=ansi`)
-
-### Changed (review and trial fixes)
-
 - **`/create-pr` review: two axes replace the three tiers.** Spec + Standards always; the Standards reviewer searches the whole source tree for duplicated helpers (`MUST-FIX`). A security reviewer joins only for one-way changes or diffs touching auth, permissions, money movement or personal data. One pass; a second only when MUST-FIX fixes changed code. One-way changes keep the hard floor of a second full pass over the whole diff. With no spec, the Spec axis still runs against the commit messages and hunts bugs
 - **The orchestrated task review is the same two-axis review**, and Step 3.7 reuses it when the ledger records it clean at the current `HEAD`, so a single-task PR is reviewed once, not twice
 - **`/new-project` Phase 2 runs `/grilling`** (every question with a recommended answer) instead of a 4–8 question discovery
 - **The 400-line service limit is a warning**, and splitting a file by copying shared logic is forbidden
+
+### Fixed
+
+- **`/wizard` template** died before its first prompt on a terminal without dim text (`TERM=ansi`)
 
 ## [v4.10.0] — 2026-12-03
 

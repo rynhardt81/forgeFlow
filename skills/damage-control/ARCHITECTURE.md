@@ -25,14 +25,16 @@ Layer 5: Claude Code Sandbox
 
 Layer 1 auto-allows only **simple commands**: every command in the string (after newlines, `;`, `&&`, `||`, pipes and inside subshells) is on the allowlist, and none can run code the hook cannot see. Anything else **asks**, or blocks where a rule already blocks:
 
-- `$(…)`, backticks, `$'…'`, `<(…)`, `>(…)` anywhere in the string;
-- a shell, interpreter or package runner as the command, whatever its arguments: `sh`, `bash`, `zsh`, `python`, `python3`, `node`, `tsx`, `ts-node`, `npx`, `bunx`; and the runner subcommands `npm exec`/`x`, `pnpm exec`/`dlx`, `bun x`/`run`/`-e`, `uv run`/`tool`, `poetry run`;
+- `$(…)`, backticks, `$'…'`, `<(…)`, `>(…)` or a newline anywhere in the string (comments and heredoc delimiters can desync any scanner from bash);
+- a command named by path (`./ls`), or `bun` with anything but a package or test subcommand (`bun file.ts`);
+- `docker run`/`exec`; `git rebase -x`/`--exec`, `git bisect run`, `git submodule foreach`, `git config alias.*`;
+- a shell, interpreter or package runner as the command, whatever its arguments: `sh`, `bash`, `zsh`, `python`, `python3`, `node`, `tsx`, `ts-node`, `npx`, `bunx`; and the runner subcommands in any argument position: `npm exec`/`x`, `pnpm exec`/`dlx`, `bun x`/`run`/`-e`, `uv run`/`tool`, `poetry run`;
 - `find -exec`/`-execdir`/`-ok`/`-delete`; `git -c`, `--config-env`, `--exec-path`;
 - a leading environment assignment outside `NODE_ENV`, `CI`, `FORCE_COLOR`, `NO_COLOR`, `TZ`, `LANG`, `LC_*`.
 
 A string it cannot parse is blocked. The hook deliberately does not model launchers, interpreter options, arithmetic or quoting tricks: two review rounds found a dozen bypasses in a parser that tried. Where it is unsure it asks.
 
-**What this costs:** common dev commands now ask once per call — the heredoc commit form (`git commit -m "$(cat <<'EOF' …)"`), `uv run …`, `python3 script.py`, `bash script.sh`, `npx …`, `git -c user.name=…`. A project that runs one constantly can allow that exact form in Claude Code's own permission rules; the hook never allows it by default.
+**What this costs:** common dev commands now ask once per call — any multi-line command (including the heredoc commit form), `uv run …`, `python3 …` (so the forge CLI and preflight), `bash script.sh`, `npx …`, `docker run`/`exec`, `git -c user.name=…`. A project that runs one constantly can allow that exact form in Claude Code's own permission rules; the hook never allows it by default.
 
 It cannot see inside files that allowed tools run (a `make` target, an npm script). Keep the allowlist to tools you would let run any file in the repo, and rely on Layer 5 (the sandbox) for the rest.
 
