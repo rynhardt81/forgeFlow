@@ -26,7 +26,10 @@ def test_banner_prints_on_a_tty_without_dim(term, tmp_path):
     master, slave = pty.openpty()
     proc = subprocess.Popen(
         ["bash", str(TEMPLATE)], stdin=subprocess.DEVNULL, stdout=slave, stderr=slave,
-        env={"PATH": os.environ["PATH"], "TERM": term, "ENV_FILE": str(tmp_path / ".env")},
+        # WIZARD_NO_OPEN=1: the example stage must never open a browser or set a
+        # GitHub secret from a test; a /usr/bin:/bin PATH also keeps `gh` out of reach.
+        env={"PATH": "/usr/bin:/bin", "TERM": term, "WIZARD_NO_OPEN": "1",
+             "ENV_FILE": str(tmp_path / ".env")},
         cwd=tmp_path,
     )
     os.close(slave)
@@ -42,3 +45,5 @@ def test_banner_prints_on_a_tty_without_dim(term, tmp_path):
     proc.wait(timeout=20)
     os.close(master)
     assert b"Stripe setup" in out, (proc.returncode, out[-300:])
+    if b"Stage 1/1" in out:  # reached the example stage: the guard must have held
+        assert b"not opened: WIZARD_NO_OPEN=1" in out and b"opening" not in out
