@@ -1,6 +1,6 @@
 ---
 name: steward
-description: Repo instructions for Claude Code's built-in PR watch (/steward, and the watch /ship starts) — how a Forge project triages CI failures and review comments, which checks to run before pushing a fix, and what the watch must stop and hand back. Not a separate command; the built-in /steward reads this file during a watch. Use when a /steward or /ship watch is handling a pull request in this repository.
+description: 'Repo instructions the built-in /steward and /ship PR watch read: how this project triages CI failures and review comments, which checks to run before pushing a fix, and what to hand back. Use when a /steward or /ship watch is handling a pull request here.'
 ---
 
 # Steward — PR watch rules for a Forge project

@@ -1,6 +1,6 @@
 ---
 name: create-pr
-description: Creates pull requests behind pre-push gates — branch-inferred target, size-matched description, draft vs final checks, two-axis (spec / standards) review, plus security review where needed, the configured review bot's mention (git config forge.reviewBot) — then triages review feedback. Use when shipping a branch as a PR, triaging review feedback on open PRs (`review`), sequencing several ready PRs (`merge-order`), or reviewing a branch against its spec and standards without opening a PR (`review-since <ref>`).
+description: "Opens a pull request behind pre-push gates — checks, the two-axis (spec / standards) review plus security when needed, a size-matched description — then triages review feedback. Use when shipping a branch as a PR, triaging review feedback (`review`), ordering several PRs (`merge-order`), or reviewing a branch without a PR (`review-since <ref>`)."
 hooks:
   Stop:
     - hooks:

@@ -1,6 +1,6 @@
 ---
 name: wizard
-description: Generates an interactive bash wizard that walks a human through steps only they can perform — opens each URL, says what to click and copy, captures values (hidden entry for secrets), writes .env and GitHub secrets, confirms before irreversible actions. Use when provisioning infrastructure, setting up credentials or CI secrets, walking an unfamiliar third-party dashboard, or running a one-off migration or cutover. Don't invoke this for steps the agent can perform itself.
+description: "Generates an interactive bash wizard that walks a human through steps only they can do — opens each URL, says what to click, captures values (hidden for secrets), writes .env and GitHub secrets, confirms before irreversible steps. Use when provisioning, setting up credentials or CI secrets, walking a third-party console or running a one-off cutover; not for steps the agent can do."
 metadata:
   credits:
     skill: wizard

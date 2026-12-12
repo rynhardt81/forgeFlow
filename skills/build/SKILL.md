@@ -1,6 +1,7 @@
 ---
 name: build
 description: Production build and containerization guidance. Detects the project's stack and points at the right build path — native platform tooling first (Expo/EAS, Vercel, plain bundlers), a Dockerfile only when the deployment target actually needs one. Use when a project needs a production build path or a container image for a deployment target. NOT FOR CI mirroring (use /preflight-ci) or releasing versions (use /release).
+disable-model-invocation: true
 ---
 
 # Build

@@ -1,6 +1,7 @@
 ---
 name: migrate
 description: Onboards an existing project to Claude Forge or upgrades a project across framework versions (v2 → v3 → v4), preserving and merging existing .claude content. Use when onboarding an existing project or upgrading its framework version, after the installer has placed the framework; /migrate completes the content merge and optional brownfield analysis.
+disable-model-invocation: true
 ---
 
 # Migrate
