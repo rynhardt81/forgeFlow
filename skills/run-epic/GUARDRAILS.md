@@ -81,6 +81,7 @@ Run-epic halted.
   PRs opened:     11
   New tasks:      6
   Agents spawned: 27 / 150 projected (--parallel runs only)
+  Epic close:     simplify done, adversarial 14 rules — 13 held, 1 broken → T320
   Failed:         3 (T315, T316, T317 — see below)
   Open tasks:     T314, T318, T319 (pending deps)
   Next:           [specific suggestion]

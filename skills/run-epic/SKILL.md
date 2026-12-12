@@ -17,6 +17,7 @@ The distinguishing capability is the **self-feeding loop**: when execution surfa
 | `LOOP.md` | Step 3 — every iteration's body: pick, lock, classify, execute, verify, file follow-ups, PR |
 | `GUARDRAILS.md` | Step 1 with `--parallel` (§5 spawn projection); any iteration failure (circuit breaker); an escalation gate (§3) or auto-file rate limit (§4); Step 4 halt-summary format |
 | `TASK-CREATION.md` | The loop's file-follow-ups step — auto-file rules, task shapes, dependency wiring, limits |
+| `CLOSE.md` | Step 3.5 and `--close` — the end-of-epic simplify pass and adversarial check |
 | `PARALLEL.md` | `--parallel` only — per-iteration spawn, checkpoint discipline, reaping, guardrail interactions |
 | `_shared/task-triage.md` | Before auto-filing any follow-up, and when the loop meets a backlog epic — "what breaks if this ships later?" |
 | `_shared/orchestrated-development.md` | Step 1.6 — the one subagent-driven-development question; then every Execute step when the answer is yes |
@@ -29,13 +30,14 @@ The loop's execute step follows `/fix-bug`, `/new-feature` (its phase guide) or 
 ## Invocation
 
 ```
-/run-epic E37 [--max-iter=20] [--dry-run] [--no-pr] [--resume] [--parallel [--max-agents=3]]
+/run-epic E37 [--max-iter=20] [--dry-run] [--no-pr] [--resume] [--close] [--parallel [--max-agents=3]]
 ```
 
 - `E##` — required; the single epic to drain.
 - `--max-iter=<n>` — hard cap on iterations this run. Default: 50.
 - `--dry-run` — list what would be done (next task, discipline, projected parallel groups); no mutations.
 - `--no-pr` — skip `/create-pr` per task; `forge task complete` and continue (batched-PR workflows).
+- `--close` — run only the epic close (Step 3.5) — e.g. after the epic's PRs merge.
 - `--resume` — explicitly opt in to picking up interrupted (`in_progress`/`pr_pending`) tasks.
 - `--parallel` — spawn background agents in isolated worktrees for scope-disjoint ready tasks while the main loop drives the primary task; each agent runs on a model and effort matched to its task's effort tier (`skills/_shared/model-routing.md`). See [PARALLEL.md](PARALLEL.md).
 - `--max-agents=<n>` — ceiling on concurrent background agents. Default: 3.
@@ -55,7 +57,7 @@ Read `docs/code-map.md` (auto-regenerated each SessionStart). For an autonomous 
 
 ## Step 2: Session start
 
-Generate a session ID and declare scope — the union of `scope-dirs` across the epic's tasks. Same conflict-scan protocol as any `/reflect` session.
+Generate a session ID and declare scope — the union of `scope-dirs` across the epic's tasks. Record `epic-base: <git rev-parse HEAD>` in the session file; the close step diffs from it. Same conflict-scan protocol as any `/reflect` session.
 
 ## Step 3: Run the loop
 
@@ -69,6 +71,10 @@ The loop terminates when any of these is true:
 - Iteration count hits `--max-iter`
 - **Three consecutive iterations fail** ([GUARDRAILS.md](GUARDRAILS.md))
 - A task trips an escalation gate ([GUARDRAILS.md](GUARDRAILS.md) — halts, not failures)
+
+## Step 3.5: Epic close
+
+When the loop ends `epic-empty`, run the close once ([CLOSE.md](CLOSE.md)): a `/simplify` pass across everything the epic touched, then an adversarial check — one agent with only the brief, the standards and a clean clone tries to break every rule through the public API. BROKEN rules become tasks in this epic and the loop resumes to drain them; close does not repeat in the same invocation.
 
 ## Step 4: Loop end
 
