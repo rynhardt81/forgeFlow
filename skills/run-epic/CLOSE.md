@@ -52,8 +52,11 @@ Use the Task tool:
        or script in the clone and run it.
     3. Report per rule: HELD (probe + output) or BROKEN (probe, output, and
        the expected behaviour quoted from the brief). Also list rules the
-       brief leaves ambiguous. Under 600 words. Do not fix anything.
+       brief leaves ambiguous, and, separately, hardening suggestions beyond
+       the brief (not BROKEN). Under 600 words. Do not fix anything.
 ```
+
+**Scope:** BROKEN means a rule the brief or standards state or clearly imply. A hardening idea beyond them (a limit nobody asked for, a defence against an input the brief never mentions) is not BROKEN: list it as `suggestion` and file it to E99, so the close doesn't grow the design.
 
 **Findings:** each BROKEN rule becomes a task in this epic (the last one the run drains, so the loop can pick it up) through the auto-file rules (see the Index in SKILL.md) — never deferred to E99: it is the brief failing — with the probe pasted in as its failing test, a hard-floor category when the rule is money, auth or data integrity, and the rate limits applying as for any iteration. Each ambiguous rule is a question for the human, listed in the halt summary — never settled by the loop. Then the loop resumes (Step 3) and drains the new tasks; close does not run a second time in this invocation.
 

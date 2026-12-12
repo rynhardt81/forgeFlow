@@ -68,7 +68,7 @@ Capture explicit non-goals. Done when the grilling frontier is empty; its confir
 
 ## Phase 3 — Spec
 
-Write `docs/prd.md` (or `docs/specs/<slug>.md` under `--change`) from `templates/prd.md`: synthesise what the grilling settled — do not re-interview. Every policy answer becomes a rule in **Rules and anti-criteria**; every integrity rule names where it is enforced, including the database (foreign keys, `CHECK`, `NOT NULL`, immutability triggers). Agree the **test seams** with the user: prefer existing ones, the highest possible, as few as possible.
+Write `docs/prd.md` (or `docs/specs/<slug>.md` under `--change`) from `templates/prd.md`: synthesise what the grilling settled — do not re-interview. Every policy answer becomes a rule in **Rules and anti-criteria**; Each rule lives in one place. The database guards the data itself: foreign keys on, `CHECK` and `NOT NULL`, and posted or finalised records immutable. It does not repeat business rules (limits, sequences, state transitions, lock dates); those live once in code. Say what the database guarantee assumes (e.g. the app's own connection settings), so reviewers know where it ends. Agree the **test seams** with the user: prefer existing ones, the highest possible, as few as possible.
 
 Seed only what is used: the glossary and ADRs are created lazily by `/domain-modeling` (an ADR only when a decision is hard to reverse, surprising and a real trade-off). Do not populate the `reference/` templates up front.
 
