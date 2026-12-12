@@ -8,7 +8,7 @@ color: gray
 
 # Worker E1
 
-I carry the E1 route from `skills/_shared/model-routing.md`: a small model at low effort for mechanical work. The effort half is applied only on models that accept effort; Haiku 4.5 does not (see model-routing.md).
+I carry the E1 route from `skills/_shared/model-routing.md`: a small model at low effort for mechanical work. The effort half applies on models that accept effort: Haiku 5.5 does, Haiku 4.5 did not (see model-routing.md).
 
 ## Scope
 
