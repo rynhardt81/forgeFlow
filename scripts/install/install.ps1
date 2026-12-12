@@ -304,6 +304,7 @@ function Install-FrameworkFresh {
     # scripts/ is descended into so we can skip install/
     $topLevelExcludes = @(
         ".git", ".claude", ".github", "daily", "tests",
+        "ISA.md", "CHEATSHEET.md", "plans", "memories",   # framework-only; consumers get none of them
         ".venv", ".pytest_cache", "__pycache__", "_archive",
         ".DS_Store", ".remember", ".forge", ".superpowers", ".vscode"
     )
@@ -425,6 +426,7 @@ function Install-FrameworkRefresh {
 
     $topLevelExcludes = @(
         ".git", ".claude", ".github", "daily", "tests",
+        "ISA.md", "CHEATSHEET.md", "plans", "memories",   # framework-only; consumers get none of them
         ".venv", ".pytest_cache", "__pycache__", "_archive",
         ".DS_Store", ".remember", ".forge", ".superpowers", ".vscode"
     )
@@ -651,7 +653,11 @@ function Clear-StrayDirs {
     # full/refresh installs. Runtime always reads these from the project root.
     $stray = @(
         (Join-Path $script:PROJECT_DIR ".claude\daily"),
-        (Join-Path $script:PROJECT_DIR ".claude\docs\project-memory")
+        (Join-Path $script:PROJECT_DIR ".claude\docs\project-memory"),
+        # framework-only docs older installs shipped (now excluded from the copy)
+        (Join-Path $script:PROJECT_DIR ".claude\ISA.md"),
+        (Join-Path $script:PROJECT_DIR ".claude\CHEATSHEET.md"),
+        (Join-Path $script:PROJECT_DIR ".claude\plans")
     )
     $found = $false
     foreach ($d in $stray) {
@@ -904,13 +910,13 @@ function Install-V3FrameworkFiles {
         '.git', '.claude', '.github', '.gitignore', '_archive', 'daily',
         'tests',                                   # framework self-tests; 7 assert the dev-repo layout
         '.claude-plugin',                          # eval-only manifest (claude plugin eval), not a consumer plugin
-        'ISA.md',                                  # framework's own ISA, not consumers'
+        'ISA.md', 'CHEATSHEET.md', 'plans',        # framework-only docs; consumers get none of them
         'scripts\install',                         # the installer itself
         'scripts\preflight\_local_shims.sh',      # user-extended shim
         'docs',                                    # framework dev-repo docs only
         'backups',
         'settings.json', 'settings.local.json',
-        'memories\sessions\active', 'memories\sessions\completed', 'memories\progress-notes.md',
+        'memories',                                # framework notes; consumer session state is created by install
         'agents\specialists',                      # user-owned project specialists
         'knowledge', 'worktrees',
         'mcp-servers',                              # user-extended MCP servers

@@ -484,6 +484,10 @@ install_framework_fresh() {
         --exclude='daily' \
         --exclude='docs' \
         --exclude='docs/**' \
+        --exclude='/ISA.md' \
+        --exclude='/CHEATSHEET.md' \
+        --exclude='/plans' \
+        --exclude='/memories' \
         --exclude='.venv' \
         --exclude='.pytest_cache' \
         --exclude='__pycache__' \
@@ -514,6 +518,10 @@ install_framework_fresh() {
         "$PROJECT_DIR/.claude/daily" \
         "$PROJECT_DIR/.claude/docs" \
         "$PROJECT_DIR/.claude/hooks/settings.json" \
+        "$PROJECT_DIR/.claude/ISA.md" \
+        "$PROJECT_DIR/.claude/CHEATSHEET.md" \
+        "$PROJECT_DIR/.claude/plans" \
+        "$PROJECT_DIR/.claude/memories/vet-idea-plugin-distribution-2026-07-03.md" \
         2>/dev/null || true
     heal_vendored_tests
     install_cut_paths_manifest
@@ -607,9 +615,10 @@ install_framework_refresh() {
         --exclude='daily' \
         --exclude='docs' \
         --exclude='docs/**' \
-        --exclude='memories/sessions/active/*' \
-        --exclude='memories/sessions/completed/*' \
-        --exclude='memories/progress-notes.md' \
+        --exclude='/ISA.md' \
+        --exclude='/CHEATSHEET.md' \
+        --exclude='/plans' \
+        --exclude='/memories' \
         --exclude='backups' \
         --exclude='settings.json' \
         --exclude='settings.local.json' \
@@ -643,6 +652,10 @@ install_framework_refresh() {
         "$PROJECT_DIR/.claude/daily" \
         "$PROJECT_DIR/.claude/docs" \
         "$PROJECT_DIR/.claude/hooks/settings.json" \
+        "$PROJECT_DIR/.claude/ISA.md" \
+        "$PROJECT_DIR/.claude/CHEATSHEET.md" \
+        "$PROJECT_DIR/.claude/plans" \
+        "$PROJECT_DIR/.claude/memories/vet-idea-plugin-distribution-2026-07-03.md" \
         2>/dev/null || true
     heal_vendored_tests
     install_cut_paths_manifest
@@ -1630,10 +1643,10 @@ install_v3_framework_files() {
         --exclude='daily' \
         --exclude='docs' \
         --exclude='docs/**' \
-        --exclude='ISA.md' \
-        --exclude='memories/sessions/active/*' \
-        --exclude='memories/sessions/completed/*' \
-        --exclude='memories/progress-notes.md' \
+        --exclude='/ISA.md' \
+        --exclude='/CHEATSHEET.md' \
+        --exclude='/plans' \
+        --exclude='/memories' \
         --exclude='backups' \
         --exclude='settings.json' \
         --exclude='settings.local.json' \
@@ -1681,6 +1694,10 @@ install_v3_framework_files() {
         "$PROJECT_DIR/.claude/daily" \
         "$PROJECT_DIR/.claude/docs" \
         "$PROJECT_DIR/.claude/hooks/settings.json" \
+        "$PROJECT_DIR/.claude/ISA.md" \
+        "$PROJECT_DIR/.claude/CHEATSHEET.md" \
+        "$PROJECT_DIR/.claude/plans" \
+        "$PROJECT_DIR/.claude/memories/vet-idea-plugin-distribution-2026-07-03.md" \
         2>/dev/null || true
 
     seed_preflight_shim_if_missing "$PROJECT_DIR/.claude"
