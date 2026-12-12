@@ -22,7 +22,7 @@ Prefer one **table-driven** or **exhaustive** test over many near-copies: a tabl
 
 ## 5. Keep integrity in the database
 
-Where the stack has a database, enforce invariants there as well as in code: foreign keys on, `CHECK` constraints for ranges and enums, `NOT NULL` where the domain demands it, triggers for immutability of posted or finalised records. Code paths change; constraints hold for every writer.
+Where the stack has a database, it guards the data itself: foreign keys on, `CHECK` constraints for ranges and enums, `NOT NULL` where the domain demands it, triggers for immutability of posted or finalised records. Code paths change; constraints hold for every writer. Don't mirror business rules (limits, sequences, state transitions, lock dates) in triggers: they live once, in code. A trial (Dec 2026) found a 290-line trigger layer copying code rules cost more in simplicity and DRY than it bought.
 
 ## 6. Every background job has a deadline
 

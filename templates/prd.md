@@ -20,7 +20,7 @@
 
 ## Rules and anti-criteria
 
-[Every policy answer from the grilling, as a rule: what can be undone or reopened, what can change after first use, what may be deleted or reactivated, what is allowed where, and who may do it. Then what must never happen. For each integrity rule, where it is enforced — in code and in the database (foreign keys, CHECK, NOT NULL, immutability triggers).]
+[Every policy answer from the grilling, as a rule: what can be undone or reopened, what can change after first use, what may be deleted or reactivated, what is allowed where, and who may do it. Then what must never happen. Each rule is enforced in one place: data integrity in the database (foreign keys, CHECK, NOT NULL, posted records immutable), business rules once in code, never both. State what the database guarantee assumes.]
 
 ## Acceptance Criteria
 
