@@ -19,6 +19,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import string
 import subprocess
 import sys
@@ -284,10 +285,15 @@ def read_json_safe(file_path):
 
 
 def write_env_var(env_file, name, value):
-    """Write an environment variable to the env file."""
+    """Write an environment variable to the env file.
+
+    Values come from session markdown anyone can edit, and the file is
+    sourced by a shell, so the value is shell-quoted: `$(...)` or a stray
+    quote stays text instead of running (S2).
+    """
     if env_file and value:
         with open(env_file, 'a', encoding='utf-8') as f:
-            f.write(f'export {name}="{value}"\n')
+            f.write(f'export {name}={shlex.quote(str(value))}\n')
 
 
 def main():
