@@ -27,3 +27,7 @@ Where the stack has a database, it guards the data itself: foreign keys on, `CHE
 ## 6. Every background job has a deadline
 
 Run tests and checks in the foreground. When something must run in the background (a dev server, a long build), give it a deadline when you start it. Past the deadline, check whether its output is still growing and whether it is using CPU; if it is stuck, kill it and report it as a failure. Never end a turn "waiting for a notification" on a job nobody will check.
+
+## 7. Never skip the checks
+
+A hook that blocks you is reporting a real failure: fix the cause or stop and report it. Skipping git hooks (`--no-verify`, `git commit -n`, overriding `core.hooksPath`) is blocked by the `no-verify-guard` PreToolUse hook.

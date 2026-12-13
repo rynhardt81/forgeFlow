@@ -71,7 +71,7 @@ git checkout "<target>" && git pull --ff-only
 python3 .claude/scripts/forge/forge.py task complete <T###>
 ```
 
-**Never auto-merge** a PR that is one-way or in a hard-floor domain (schema, auth, permissions, real payments, security — not ledger arithmetic), or one with an unresolved MUST-FIX or a `--proceed-anyway` override: leave it `pr_pending` for a human and say so in the halt summary. Those tasks keep the close pending until they merge.
+**Never auto-merge** a PR that is one-way or in a hard-floor domain (schema once a database is deployed, auth, permissions, real payments, security — not ledger arithmetic or greenfield schema; see `create-pr/GATES.md` Review set), or one with an unresolved MUST-FIX or a `--proceed-anyway` override: leave it `pr_pending` for a human and say so in the halt summary. Those tasks keep the close pending until they merge.
 
 ## Complete (only on `--no-pr`)
 

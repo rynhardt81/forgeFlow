@@ -1,0 +1,50 @@
+"""PreToolUse guard: a git command that skips the repo's hooks is blocked, not just discouraged."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+HOOK = ROOT / "hooks" / "forge" / "no-verify-guard.py"
+
+
+def _run(command: str) -> subprocess.CompletedProcess:
+    env = {"tool_name": "Bash", "tool_input": {"command": command}}
+    return subprocess.run([sys.executable, str(HOOK)], input=json.dumps(env), capture_output=True, text=True, timeout=10)
+
+
+@pytest.mark.parametrize("cmd", [
+    'git commit --no-verify -m "red test"',
+    'git commit -m "x" --no-verify',
+    "git push --no-verify origin main",
+    'git commit -n -m "x"',
+    'git commit -anm "x"',
+    'bun test && git commit -qn -m "x"',
+    "git -c core.hooksPath=/dev/null commit -m x",
+])
+def test_bypasses_are_blocked(cmd):
+    r = _run(cmd)
+    assert r.returncode == 2 and "Blocked" in r.stderr
+
+
+@pytest.mark.parametrize("cmd", [
+    'git commit -m "fix -n flag parsing"',
+    'git commit -am "x"',
+    "git push -n origin main",
+    "git status",
+    "bun test",
+    "",
+])
+def test_normal_commands_pass(cmd):
+    assert _run(cmd).returncode == 0
+
+
+def test_wired_as_pretooluse_bash():
+    settings = json.loads((ROOT / "hooks" / "settings.json").read_text())
+    pre = settings["hooks"]["PreToolUse"]
+    assert any(m.get("matcher") == "Bash" and any("no-verify-guard.py" in h["command"] for h in m["hooks"]) for m in pre)

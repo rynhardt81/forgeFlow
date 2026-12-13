@@ -54,6 +54,7 @@ def test_hard_floors_survive_the_cut():
     assert "second full pass over the whole diff" in gates and "never dropped" in gates
     loop = _read("run-epic/LOOP.md")
     assert "**Never auto-merge** a PR that is one-way or in a hard-floor domain" in loop
+    assert "greenfield schema" in loop
 
 
 def test_auto_merge_merges_on_green_then_completes():
