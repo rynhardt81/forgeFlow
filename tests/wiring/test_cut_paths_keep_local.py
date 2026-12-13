@@ -67,3 +67,7 @@ def test_install_ps1_mirrors_the_keep_rule():
     ps1 = (ROOT / "scripts" / "install" / "install.ps1").read_text(encoding="utf-8")
     assert "install.sh:cut_dir_keep_local" in ps1
     assert "'*.local.*'" in ps1 and "kept project-owned" in ps1
+    # never -Recurse through links: the walk is by hand and checks ReparsePoint
+    body = ps1[ps1.index("function Remove-CutDirKeepLocal"):]
+    body = body[:body.index("\n}\n")]
+    assert "ReparsePoint" in body and "-Recurse" not in body
