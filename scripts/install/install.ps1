@@ -1081,6 +1081,21 @@ function Install-V3CutV2Cleanup {
     }
 }
 
+# Remove a cut directory but keep the project's own files inside it
+# (*.local, *.local.*). Walks by hand: never descends into a reparse point
+# (symlink/junction), only deletes the link. Returns the kept items.
+# Mirror of install.sh:cut_dir_keep_local (T974).
+function Remove-CutDirKeepLocal($dir) {
+    foreach ($item in @(Get-ChildItem -LiteralPath $dir.FullName -Force)) {
+        if ($item.Name -like '*.local' -or $item.Name -like '*.local.*') { $item; continue }
+        $isLink = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+        if ($item.PSIsContainer -and -not $isLink) { Remove-CutDirKeepLocal $item }
+        elseif ($item.PSIsContainer) { $item.Delete() }
+        else { Remove-Item -LiteralPath $item.FullName -Force }
+    }
+    if (-not (Get-ChildItem -LiteralPath $dir.FullName -Force)) { Remove-Item -LiteralPath $dir.FullName -Force }
+}
+
 # Read the cut-paths manifest (one relative path per line, # comments allowed)
 # and remove each listed path from the consumer's .claude\ tree. Honors
 # -NoBackup; refuses to touch user-owned roots; rejects absolute paths and
@@ -1161,27 +1176,17 @@ function Install-V3CleanupCutPaths {
         }
         # Keep the project's own files (*.local, *.local.*) inside a cut
         # directory (T974); mirror of install.sh:cut_dir_keep_local.
-        if (Test-Path $src -PathType Container) {
-            $sep = [System.IO.Path]::DirectorySeparatorChar
-            $isLocal = { param($item) $item.Name -like '*.local' -or $item.Name -like '*.local.*' }
-            $keep = @(Get-ChildItem -Path $src -Recurse -Force | Where-Object { & $isLocal $_ })
-            $keepDirs = @($keep | Where-Object { $_.PSIsContainer })
-            $inKept = { param($path) [bool]($keepDirs | Where-Object { $path -eq $_.FullName -or $path.StartsWith($_.FullName + $sep) }) }
-            Get-ChildItem -Path $src -Recurse -Force -File |
-                Where-Object { -not (& $isLocal $_) -and -not (& $inKept $_.FullName) } |
-                Remove-Item -Force
-            Get-ChildItem -Path $src -Recurse -Force -Directory |
-                Where-Object { -not (& $inKept $_.FullName) } |
-                Sort-Object { $_.FullName.Length } -Descending |
-                Where-Object { -not (Get-ChildItem -Path $_.FullName -Force) } |
-                Remove-Item -Force
-            if (-not (Get-ChildItem -Path $src -Force)) { Remove-Item -Path $src -Force }
+        $srcItem = Get-Item -LiteralPath $src -Force
+        if ($srcItem.PSIsContainer -and -not ($srcItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            $keep = @(Remove-CutDirKeepLocal $srcItem)
             foreach ($k in $keep) {
                 $relKept = $k.FullName.Substring($script:PROJECT_DIR.Length + 1)
                 Say-Warn "kept project-owned ${relKept}: the framework removed '$relNorm' — move it into the skill or rule that replaced it"
             }
+        } elseif ($srcItem.PSIsContainer) {
+            $srcItem.Delete()   # a link: remove the link, never its target
         } else {
-            Remove-Item -Path $src -Recurse -Force
+            Remove-Item -LiteralPath $src -Force
         }
         $removed++
     }
