@@ -44,8 +44,10 @@ def test_ledger_maths_does_not_fire_the_security_reviewer():
 
 
 def test_hard_floors_are_always_one_way():
-    assert "schema, auth, permissions, real payments, security" in REVIEW_SET
+    assert "auth, permissions, real payments, security, and schema once a database is deployed" in REVIEW_SET
     assert "always one-way" in REVIEW_SET
+    assert "Schema before first deployment is two-way." in REVIEW_SET
+    assert "When unsure, treat it as deployed." in REVIEW_SET
     assert "a schema migration" in REVIEW_SET and "a release gate" in REVIEW_SET
 
 
