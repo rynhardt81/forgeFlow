@@ -102,6 +102,8 @@ def _read_all(timeout: float = 3.0) -> str | None:
 
     threading.Thread(target=pump, daemon=True).start()
     if not done.wait(timeout):
+        if chunks:  # partial envelope, no EOF: fail closed
+            raise TimeoutError("envelope cut off before EOF")
         return None
     return b"".join(chunks).decode("utf-8", "replace")
 

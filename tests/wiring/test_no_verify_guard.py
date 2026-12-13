@@ -78,3 +78,15 @@ def test_idle_pipe_returns_promptly_and_allows():
     finally:
         os.close(r)
         os.close(w)
+
+
+def test_partial_envelope_without_eof_blocks():
+    import os
+    r, w = os.pipe()
+    try:
+        os.write(w, b'{"tool_name": "Bash", "tool_input": {"command": "git com')
+        p = subprocess.run([sys.executable, str(HOOK)], stdin=r, capture_output=True, timeout=10)
+        assert p.returncode == 2
+    finally:
+        os.close(r)
+        os.close(w)
