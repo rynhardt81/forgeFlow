@@ -16,13 +16,12 @@ blocks. CI is the gate of record either way.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shlex
 import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from _hooklib import read_stdin_input  # noqa: E402
+import threading
 
 # Options of `git commit` that take a separate value, so the value is skipped.
 _VALUE_OPTS = {"-m", "-F", "-C", "-c", "-t", "--author", "--date", "--file", "--message"}
@@ -86,13 +85,47 @@ def reason(command: str) -> str | None:
     return None
 
 
+def _read_all(timeout: float = 3.0) -> str | None:
+    """Blocking read to EOF, so a large envelope is never cut short.
+
+    The shared non-blocking reader can stop mid-envelope on a big command.
+    None = nothing arrived within the timeout (a manual run on an idle pipe).
+    """
+    chunks: list[bytes] = []
+    done = threading.Event()
+
+    def pump() -> None:
+        fd = sys.stdin.fileno()
+        while chunk := os.read(fd, 65536):
+            chunks.append(chunk)
+        done.set()
+
+    threading.Thread(target=pump, daemon=True).start()
+    if not done.wait(timeout):
+        return None
+    return b"".join(chunks).decode("utf-8", "replace")
+
+
+def _verdict() -> str | None:
+    raw = _read_all()
+    if raw is None or not raw.strip():
+        return None  # no envelope: not a tool call
+    envelope = json.loads(raw)
+    if not isinstance(envelope, dict):
+        raise ValueError("envelope is not an object")
+    command = (envelope.get("tool_input") or {}).get("command")
+    if not isinstance(command, str):
+        if envelope.get("tool_name", "Bash") == "Bash":
+            raise ValueError("Bash call without a command")
+        return None
+    return reason(command)
+
+
 def main() -> int:
-    envelope = read_stdin_input()
-    command = str((envelope.get("tool_input") or {}).get("command", ""))
     try:
-        why = reason(command)
-    except Exception as exc:  # fail closed: a guard that crashes must not wave the command through
-        why = f"the no-verify guard could not parse the command ({exc})"
+        why = _verdict()
+    except Exception as exc:  # fail closed: a guard that cannot read the call must not wave it through
+        why = f"the no-verify guard could not read the command ({exc})"
     if why:
         print(f"Blocked: {why}. Fix what the hook reports, or stop and tell the user.", file=sys.stderr)
         return 2
@@ -100,4 +133,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    sys.stderr.flush()
+    os._exit(code)  # skip interpreter shutdown: the reader thread may still hold stdin
