@@ -568,3 +568,16 @@ def test_startup_context_ok_when_small(tmp_path):
     # not the 500 KB backticked mention or the 200 KB path-scoped rule.
     assert check["summary"].startswith("~7 KB"), check["summary"]
     assert "across 4 file(s)" in check["summary"], check["summary"]
+
+
+def test_doctor_orphan_holding_only_local_files_says_move_them(tmp_path):
+    """T974: a refresh keeps SKILL.local.md in a cut skill dir; doctor must not
+    send the user round in circles with "run a refresh"."""
+    root = make_consumer(tmp_path, version="4.1.0", orphan=False, broken_wiring=False)
+    kept = root / ".claude" / "skills" / "reconcile-memory"
+    kept.mkdir(parents=True)
+    (kept / "SKILL.local.md").write_text("project rule\n")
+
+    payload = json.loads(run_doctor(root, "--json").stdout)
+    findings = check_by_name(payload, "orphans")["findings"]
+    assert any(f.startswith("skills/reconcile-memory (only project-owned *.local files left") for f in findings)

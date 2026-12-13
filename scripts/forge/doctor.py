@@ -167,6 +167,13 @@ def check_version(ctx: DoctorContext) -> CheckResult:
     return CheckResult(name="version", status=OK, summary=content)
 
 
+def _is_local(file: Path, top: Path) -> bool:
+    """True when the file, or a directory between it and `top`, is named
+    `*.local` or `*.local.*` (the project's own, never framework-managed)."""
+    return any(part.endswith(".local") or ".local." in part
+               for part in file.relative_to(top).parts)
+
+
 def check_orphans(ctx: DoctorContext) -> CheckResult:
     manifest = ctx.framework_root / CUT_PATHS_REL
     if not manifest.is_file():
@@ -186,7 +193,12 @@ def check_orphans(ctx: DoctorContext) -> CheckResult:
         if line.startswith("/") or ".." in line.split("/"):
             continue
         rel = line.rstrip("/")
-        if (ctx.framework_root / rel).exists():
+        path = ctx.framework_root / rel
+        if path.exists():
+            # A refresh keeps the project's own *.local files in a cut dir
+            # (T974), so for those another refresh is the wrong advice.
+            if path.is_dir() and all(_is_local(p, path) for p in path.rglob("*") if p.is_file()):
+                rel += " (only project-owned *.local files left: move them into the skill that replaced it)"
             orphans.append(rel)
     if orphans:
         return CheckResult(
@@ -194,7 +206,7 @@ def check_orphans(ctx: DoctorContext) -> CheckResult:
             status=ISSUES,
             summary=f"{len(orphans)} retired path(s) still on disk",
             findings=orphans,
-            hint="run a framework refresh to sweep retired paths",
+            hint="run a framework refresh to sweep retired paths; move any project-owned *.local files it names",
         )
     return CheckResult(name="orphans", status=OK, summary="none")
 
