@@ -42,7 +42,6 @@ def test_bypasses_are_blocked(cmd):
     "git push -n origin main",
     "git status",
     "bun test",
-    "",
 ])
 def test_normal_commands_pass(cmd):
     assert _run(cmd).returncode == 0
@@ -52,3 +51,30 @@ def test_wired_as_pretooluse_bash():
     settings = json.loads((ROOT / "hooks" / "settings.json").read_text())
     pre = settings["hooks"]["PreToolUse"]
     assert any(m.get("matcher") == "Bash" and any("no-verify-guard.py" in h["command"] for h in m["hooks"]) for m in pre)
+
+
+def _raw(stdin: str) -> int:
+    return subprocess.run([sys.executable, str(HOOK)], input=stdin, capture_output=True, text=True, timeout=10).returncode
+
+
+def test_unreadable_envelope_blocks():
+    assert _raw("{not json") == 2
+    assert _raw('{"tool_name": "Bash", "tool_input": {}}') == 2
+
+
+def test_large_command_is_read_in_full():
+    big = "echo " + "x" * 300_000 + " && git commit --no-verify -m x"
+    assert _run(big).returncode == 2
+
+
+def test_idle_pipe_returns_promptly_and_allows():
+    import os
+    import time
+    r, w = os.pipe()
+    try:
+        start = time.monotonic()
+        p = subprocess.run([sys.executable, str(HOOK)], stdin=r, capture_output=True, timeout=10)
+        assert p.returncode == 0 and time.monotonic() - start < 5
+    finally:
+        os.close(r)
+        os.close(w)
