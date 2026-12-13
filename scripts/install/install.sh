@@ -1849,6 +1849,27 @@ install_v3_cut_v2_cleanup() {
 # and remove each listed path from the consumer's .claude/ tree. Honors
 # --no-backup; refuses to touch user-owned roots; rejects absolute paths and
 # `..` traversals. See scripts/install/README.md for the maintainer workflow.
+# Remove a cut directory but keep the project's own files inside it
+# (`*.local`, `*.local.*`: SKILL.local.md, rules overrides, `<name>.local/`).
+# A skill the framework cuts can still hold a project's override, and
+# `rm -rf` deleted it (T974). Prints each kept path; empty dirs are pruned.
+# Bash 3.2-safe recursion, no `find`.
+cut_dir_keep_local() {
+    local f
+    for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        case "${f##*/}" in
+            *.local|*.local.*) echo "$f"; continue ;;
+        esac
+        if [ -d "$f" ] && [ ! -L "$f" ]; then
+            cut_dir_keep_local "$f"
+        else
+            rm -f "$f"
+        fi
+    done
+    rmdir "$1" 2>/dev/null || true
+}
+
 install_v3_cleanup_cut_paths() {
     step "Removing framework-cut paths (cut-paths.txt)"
 
@@ -1938,17 +1959,25 @@ install_v3_cleanup_cut_paths() {
             continue
         fi
 
+        local kept=""
         if [ "$BACKUP_ENABLED" = "1" ]; then
             local dest="$backup_root/$rel"
             mkdir -p "$(dirname "$dest")"
             cp -r "$src" "$dest"
-            rm -rf "$src"
             echo "  cut: $rel (backed up to ${backup_root#$PROJECT_DIR/}/$rel)"
             backed_up=1
         else
-            rm -rf "$src"
             echo "  cut: $rel (removed)"
         fi
+        if [ -d "$src" ] && [ ! -L "$src" ]; then
+            kept="$(cut_dir_keep_local "$src")"
+        else
+            rm -rf "$src"
+        fi
+        local k
+        while IFS= read -r k; do
+            [ -n "$k" ] && warn "kept project-owned ${k#$PROJECT_DIR/}: the framework removed '$rel' — move it into the skill or rule that replaced it"
+        done <<< "$kept"
         removed=$((removed + 1))
     done < "$manifest"
 

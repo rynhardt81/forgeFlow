@@ -1153,13 +1153,35 @@ function Install-V3CleanupCutPaths {
                 New-Item -Path $destParent -ItemType Directory -Force | Out-Null
             }
             Copy-Item -Path $src -Destination $dest -Recurse -Force
-            Remove-Item -Path $src -Recurse -Force
             $relBackup = $backupRoot.Substring($script:PROJECT_DIR.Length + 1)
             Write-Host "  cut: $relNorm (backed up to $relBackup/$relNorm)"
             $backedUp = $true
         } else {
-            Remove-Item -Path $src -Recurse -Force
             Write-Host "  cut: $relNorm (removed)"
+        }
+        # Keep the project's own files (*.local, *.local.*) inside a cut
+        # directory (T974); mirror of install.sh:cut_dir_keep_local.
+        if (Test-Path $src -PathType Container) {
+            $sep = [System.IO.Path]::DirectorySeparatorChar
+            $isLocal = { param($item) $item.Name -like '*.local' -or $item.Name -like '*.local.*' }
+            $keep = @(Get-ChildItem -Path $src -Recurse -Force | Where-Object { & $isLocal $_ })
+            $keepDirs = @($keep | Where-Object { $_.PSIsContainer })
+            $inKept = { param($path) [bool]($keepDirs | Where-Object { $path -eq $_.FullName -or $path.StartsWith($_.FullName + $sep) }) }
+            Get-ChildItem -Path $src -Recurse -Force -File |
+                Where-Object { -not (& $isLocal $_) -and -not (& $inKept $_.FullName) } |
+                Remove-Item -Force
+            Get-ChildItem -Path $src -Recurse -Force -Directory |
+                Where-Object { -not (& $inKept $_.FullName) } |
+                Sort-Object { $_.FullName.Length } -Descending |
+                Where-Object { -not (Get-ChildItem -Path $_.FullName -Force) } |
+                Remove-Item -Force
+            if (-not (Get-ChildItem -Path $src -Force)) { Remove-Item -Path $src -Force }
+            foreach ($k in $keep) {
+                $relKept = $k.FullName.Substring($script:PROJECT_DIR.Length + 1)
+                Say-Warn "kept project-owned ${relKept}: the framework removed '$relNorm' — move it into the skill or rule that replaced it"
+            }
+        } else {
+            Remove-Item -Path $src -Recurse -Force
         }
         $removed++
     }
