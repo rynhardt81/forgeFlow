@@ -47,7 +47,7 @@ Format a round like so:
 ➡️ <your recommended answer>
 ```
 
-Word each question so "yes" accepts your recommended answer. Recommend the **smallest policy that meets the brief**: no delete, reactivate, rename or extra operation the brief doesn't ask for, the strictest rule that is still workable. A "yes" adds no scope; the user can ask for more. (A trial, Dec 2026: maximal recommendations accepted in bulk added API nobody asked for and cost the blind review.)
+Word each question so "yes" accepts your recommended answer. Recommend the **smallest policy that meets the brief**: the one that adds the fewest rules. No delete, reactivate, rename or extra operation the brief doesn't ask for, and no extra ban either: a prohibition ("manual journals to X are rejected", "records can never be corrected") is a rule with its own code and tests. Where the brief is silent, leave it open and say so. A "yes" adds no scope; the user can ask for more. (Trials, Dec 2026: maximal recommendations added API nobody asked for; restrictive ones added bans that blocked legitimate work. Both cost the blind review.)
 
 Each round the user answers reshapes the tree: settled decisions push the frontier outward and unblock questions that depended on them. Recompute the frontier and ask the next round. A question whose answer depends on another question still open in this round belongs to a _later_ round, not this one.
 
