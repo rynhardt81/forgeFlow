@@ -164,7 +164,7 @@ GIT_SAFE = {"status", "diff", "log", "show", "add", "commit", "branch", "checkou
             "rev-list", "ls-files", "blame", "tag", "remote", "merge", "rebase",
             "cherry-pick", "reset", "grep", "shortlog", "describe",
             "ls-remote", "merge-base", "cat-file", "mv", "rm",
-            "reflog", "range-diff", "notes", "revert", "clean"}
+            "reflog", "range-diff", "notes", "revert"}
 # docker is root on the host; uv and poetry build packages and run interpreters.
 SAFE_SUBCOMMANDS = {"bun": BUN_SAFE, "npm": NPM_SAFE, "pnpm": NPM_SAFE - {"explain"},
                     "pip": PIP_SAFE, "pip3": PIP_SAFE,
@@ -577,7 +577,14 @@ def check_path_patterns(command: str, path: str, patterns: List[Tuple[str, str]]
 # Commands that only read their path arguments. Any other command naming a
 # read-only path asks: its option may write there (`esbuild --outfile=.git/x`).
 PATH_READERS = {"ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "fd", "echo", "git"}
-_WRITE_REDIRECTS = {">", ">>", ">|", "&>", "&>>"}
+# Commands whose path arguments are written, moved or deleted: a glob, brace
+# or variable in one asks, because the hook can't see what it expands to.
+PATH_WRITERS = {"rm", "mv", "cp", "touch", "mkdir", "chmod", "git rm", "git mv"}
+
+
+def _is_write_redirect(op: str) -> bool:
+    """Every operator with `>` writes (`>`, `>>`, `>|`, `&>`, `>&file`, `<>`)."""
+    return ">" in op
 
 
 def _is_glob(path: str) -> bool:
@@ -588,6 +595,7 @@ def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
     """(words, [(redirect operator, target)]). Quotes are removed, as bash does."""
     lex = shlex.shlex(segment, posix=True, punctuation_chars="<>&")
     lex.whitespace_split = True
+    lex.commenters = ""  # bash starts a comment only at a word start; `x#y` is a word
     words: List[str] = []
     redirects: List[Tuple[str, str]] = []
     toks = list(lex)
@@ -625,7 +633,9 @@ def _protects(abs_path: str, rule: str, root: str) -> bool:
     `docs/tasks/`) matches as a run of path components anywhere under the
     project (anywhere at all for a path outside it); a glob matches one
     component; `~` and absolute rules match by prefix."""
-    r = os.path.expanduser(rule).rstrip("/")
+    # Lowercased: macOS filesystems ignore case (`claude.md` is CLAUDE.md).
+    r = os.path.expanduser(rule).rstrip("/").lower()
+    abs_path, root = abs_path.lower(), root.lower()
     rel = os.path.relpath(abs_path, root)
     base = abs_path if rel == ".." or rel.startswith("../") else rel
     if _is_glob(r):
@@ -642,6 +652,32 @@ def _hit(words: List[str], rules: List[str], cwd: str, root: str) -> str:
                 if _protects(path, rule, root):
                     return rule
     return ""
+
+
+def _unquoted_brace(segment: str) -> bool:
+    """True when the segment has an unquoted `{…,…}` or `{a..b}` (bash brace
+    expansion: `.e{n,x}v` is `.env`)."""
+    quote, depth, body = None, 0, ""
+    i = 0
+    while i < len(segment):
+        ch = segment[i]
+        if ch == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "{":
+            depth, body = depth + 1, ""
+        elif ch == "}" and depth:
+            depth -= 1
+            if "," in body or ".." in body:
+                return True
+        elif depth:
+            body += ch
+        i += 1
+    return False
 
 
 def _short_has(words: List[str], letters: str) -> bool:
@@ -673,10 +709,12 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             words, redirects = _tokens(seg)
         except ValueError:
             return "block", "Could not parse command for path validation"
-        reads = [t for op, t in redirects if op not in _WRITE_REDIRECTS]
-        writes = [t for op, t in redirects if op in _WRITE_REDIRECTS]
-        if any("$" in w for w in writes):
-            return "ask", "a redirect target uses a variable the hook cannot resolve"
+        reads = [t for op, t in redirects if not _is_write_redirect(op)]
+        writes = [t for op, t in redirects if _is_write_redirect(op)]
+        if _unquoted_brace(seg):
+            return "ask", "brace expansion: the hook cannot see the paths it makes"
+        if any("$" in w or _is_glob(w) for w in writes):
+            return "ask", "a redirect target uses a variable or glob the hook cannot resolve"
         hit = _hit(words[1:] + reads + writes, zero, cwd, root)
         if hit:
             return "block", f"Blocked: zero-access path {hit}"
@@ -689,7 +727,7 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         if name == "cd":
             targets = [a for a in args if not a.startswith("-") or a == "-"]
             target = targets[0] if targets else "~"
-            if target == "-" or "$" in target or _is_glob(target):
+            if target in ("-", "") or "$" in target or _is_glob(target):
                 return "ask", f"cd {target}: the hook cannot tell where that goes"
             dest = _resolve(target, cwd)[0]
             rel = os.path.relpath(dest, root)
@@ -707,6 +745,10 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             while i < len(args) and args[i].startswith("-"):
                 i += 2 if args[i] in GIT_VALUED_GLOBALS else 1
             sub, sub_args = ("git " + args[i], args[i + 1:]) if i < len(args) else ("git", [])
+        if sub in PATH_WRITERS and any("$" in a or _is_glob(a) for a in sub_args):
+            return "ask", f"{sub} with a variable or glob: the hook cannot see what it expands to"
+        if sub in ("git rm", "git mv") and any(a.startswith(":") for a in sub_args):
+            return "ask", "git pathspec magic (:(icase), :(glob)) can name protected paths"
         if sub == "rm":
             if _short_has(sub_args, "rRf") or _long_is(sub_args, "--recursive") or _long_is(sub_args, "--force"):
                 return "block", "Blocked: rm with recursive or force flags"
@@ -721,8 +763,6 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
                 return "block", f"Blocked: cp over protected path {hit}"
         if sub == "git rm" and (_short_has(sub_args, "rf") or _long_is(sub_args, "--force")):
             return "ask", "git rm -r/-f removes more than one file"
-        if sub == "git clean" and not (_short_has(sub_args, "n") or _long_is(sub_args, "--dry-run")):
-            return "ask", "git clean deletes untracked files (.env, .claude/ …)"
         if sub == "git reset" and _long_is(sub_args, "--hard"):
             return "block", "Blocked: git reset --hard (use --soft or stash)"
         if name not in PATH_READERS:
