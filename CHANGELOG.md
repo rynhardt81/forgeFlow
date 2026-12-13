@@ -4,6 +4,10 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+## [v4.11.0] — 2026-12-13
+
+> Minor. The lean loop: build inline by default, two-axis review, one planning entry point (`/new-project`: grilling → spec → short tickets), a Stop hook that won't end a turn while checks fail, and a hook that enforces the `--no-verify` ban. From head-to-head build trials: same quality on hidden scenarios and blind review, about half the tokens of v4.10. **Behaviour changes to know about:** the dashboard, `/vet-idea`, `/compass`, `/intent` and four agents are removed (refresh deletes them); `/create-pr` no longer fans out specialist reviewers; `/damage-control`'s bash hook now asks before multi-line commands, interpreters and package runners — **re-run `/damage-control install`**, a refresh doesn't update it.
+
 ### Trial fixes (round 4)
 
 - **Schema is a one-way door only once a database is deployed or holds real data.** Greenfield schema gets the two-way review set; it still runs at the session model and is never auto-merged. When unsure, treat it as deployed (`create-pr/GATES.md`)
