@@ -166,11 +166,11 @@ GIT_SAFE = {"status", "diff", "log", "show", "add", "commit", "branch", "checkou
             "ls-remote", "merge-base", "cat-file", "mv", "rm",
             "reflog", "range-diff", "notes", "revert", "clean"}
 # docker is root on the host; uv and poetry build packages and run interpreters.
-SAFE_SUBCOMMANDS = {"bun": BUN_SAFE, "npm": NPM_SAFE, "pnpm": NPM_SAFE,
+SAFE_SUBCOMMANDS = {"bun": BUN_SAFE, "npm": NPM_SAFE, "pnpm": NPM_SAFE - {"explain"},
                     "pip": PIP_SAFE, "pip3": PIP_SAFE,
                     "docker": {"ps", "images", "logs", "inspect", "version", "info"},
                     "docker-compose": {"ps", "logs", "images", "version"},
-                    "uv": {"version"}, "poetry": {"version", "show", "check", "about"}}
+                    "uv": set(), "poetry": {"version", "show", "check", "about"}}
 SAFE_OPTIONS = {"npm": NPM_OPTIONS, "pnpm": NPM_OPTIONS, "pip": PIP_OPTIONS, "pip3": PIP_OPTIONS}
 # Shell syntax that runs code inside another command. A newline asks too:
 # comments and heredoc delimiters can make the scanner and bash disagree on
@@ -191,7 +191,8 @@ TOOL_RUNS = {
     # curl options that write a file (or read a config that can) anywhere.
     "curl": ({"--output", "--output-dir", "--remote-name", "--remote-name-all",
               "--config", "--dump-header", "--cookie-jar", "--trace", "--trace-ascii",
-              "--libcurl", "--stderr", "--etag-save", "--hsts", "--alt-svc"}, "oOKDc"),
+              "--libcurl", "--stderr", "--etag-save", "--hsts", "--alt-svc",
+              "--write-out", "--ssl-sessions"}, "oOKDcw"),
     # -t puts the destination first, past the path rules' "last argument" match.
     "cp": ({"--target-directory"}, "t"),
     "mv": ({"--target-directory"}, "t"),
@@ -565,47 +566,170 @@ def check_path_patterns(command: str, path: str, patterns: List[Tuple[str, str]]
     return False, ""
 
 
+# ----------------------------------------------------------------------------
+# Parsed path rules. The regex rules in check_command match raw text, so
+# `~/./.zshrc`, `../.git/x`, `.e''nv`, `cd ~ && rm .zshrc` and redirect targets
+# get past them. This pass splits each command the way the shell does,
+# resolves every word (arguments, `--opt=value`, attached short-option values,
+# redirect targets) to an absolute path, follows `cd`, and compares paths.
+# ----------------------------------------------------------------------------
+
 # Commands that only read their path arguments. Any other command naming a
-# read-only path asks: its option may write there (`esbuild --outfile=.git/x`,
-# `eslint -o`), which the operator patterns above don't see.
+# read-only path asks: its option may write there (`esbuild --outfile=.git/x`).
 PATH_READERS = {"ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "fd", "echo", "git"}
+_WRITE_REDIRECTS = {">", ">>", ">|", "&>", "&>>"}
 
 
-def _names_path(token: str, path: str) -> bool:
-    """True when a word names `path` (or something inside it), including the
-    `--opt=path` and `./path` forms."""
-    word = token.split("=", 1)[1] if token.startswith("-") and "=" in token else token
-    word = os.path.expanduser(word)
-    if is_glob_pattern(path):
-        return fnmatch.fnmatch(os.path.basename(word.rstrip("/")), path)
-    target = os.path.expanduser(path).rstrip("/")
-    for w in (word, word[2:] if word.startswith("./") else word):
-        if w == target or w.startswith(target + "/"):
-            return True
-    return False
+def _is_glob(path: str) -> bool:
+    return any(c in path for c in "*?[")
 
 
-def _path_reason(command: str, config: Dict[str, Any]) -> str:
-    """Ask when `cd` enters a protected path (later relative names escape the
-    patterns) or a non-reader names a read-only path. Build-output folders
-    (`dist/`, `build/`, `node_modules/` …) are skipped: tools write there by
-    design, and the patterns still block deleting them."""
-    protected = config.get("readOnlyPaths", []) + config.get("noDeletePaths", [])
-    read_only = [p for p in config.get("readOnlyPaths", [])
-                 if not p.endswith("/") or p.startswith(("~", "/", "."))]
-    for argv, _ in (_argv(seg) for seg in _scan(command)):
-        if not argv:
+def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
+    """(words, [(redirect operator, target)]). Quotes are removed, as bash does."""
+    lex = shlex.shlex(segment, posix=True, punctuation_chars="<>&")
+    lex.whitespace_split = True
+    words: List[str] = []
+    redirects: List[Tuple[str, str]] = []
+    toks = list(lex)
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        if tok and set(tok) <= set("<>&"):
+            target = toks[i + 1] if i + 1 < len(toks) else ""
+            if "<<" not in tok and not target.isdigit() and target != "-":
+                redirects.append((tok, target))
+            i += 2
             continue
-        name, args = os.path.basename(argv[0]), argv[1:]
-        if name == "cd":
-            target = next((a for a in args if a != "--"), "~")
-            if is_glob_pattern(target) or "$" in target or any(_names_path(target, p) for p in protected):
-                return f"cd into {target} lets later relative paths skip the path rules"
-        elif name not in PATH_READERS:
-            hit = next((p for p in read_only for a in args if _names_path(a, p)), None)
-            if hit:
-                return f"{name} names the read-only path {hit}"
+        words.append(tok)
+        i += 1
+    while words and _ASSIGN.match(words[0]):
+        words.pop(0)
+    while words and words[0] in KEYWORDS_DROP:
+        words.pop(0)
+    return words, redirects
+
+
+def _resolve(word: str, cwd: str) -> List[str]:
+    """Absolute paths a word may name: itself, an `--opt=value` value, and the
+    value attached to a short option (`-o.git/x`)."""
+    cands = [word]
+    if word.startswith("--") and "=" in word:
+        cands = [word.split("=", 1)[1]]
+    elif word.startswith("-") and len(word) > 2:
+        cands = [word, word[2:]]
+    return [os.path.normpath(os.path.join(cwd, os.path.expanduser(c))) for c in cands if c]
+
+
+def _protects(abs_path: str, rule: str, root: str) -> bool:
+    """True when abs_path is `rule` or inside it. A relative rule (`.git/`,
+    `docs/tasks/`) matches as a run of path components anywhere under the
+    project (anywhere at all for a path outside it); a glob matches one
+    component; `~` and absolute rules match by prefix."""
+    r = os.path.expanduser(rule).rstrip("/")
+    rel = os.path.relpath(abs_path, root)
+    base = abs_path if rel == ".." or rel.startswith("../") else rel
+    if _is_glob(r):
+        return any(fnmatch.fnmatch(c, r) for c in base.split("/"))
+    if os.path.isabs(r):
+        return abs_path == r or abs_path.startswith(r + "/")
+    return ("/" + r + "/") in ("/" + base + "/")
+
+
+def _hit(words: List[str], rules: List[str], cwd: str, root: str) -> str:
+    for w in words:
+        for path in _resolve(w, cwd):
+            for rule in rules:
+                if _protects(path, rule, root):
+                    return rule
     return ""
+
+
+def _short_has(words: List[str], letters: str) -> bool:
+    return any(w.startswith("-") and not w.startswith("--") and any(c in w[1:] for c in letters)
+               for w in words)
+
+
+def _long_is(words: List[str], name: str) -> bool:
+    return any(w.startswith("--") and len(w.split("=")[0]) >= 4 and name.startswith(w.split("=")[0])
+               for w in words)
+
+
+def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
+    """("block" | "ask" | "", reason) from the parsed path rules."""
+    zero = config.get("zeroAccessPaths", [])
+    read_only = config.get("readOnlyPaths", [])
+    no_delete = config.get("noDeletePaths", [])
+    protected = zero + read_only + no_delete
+    # Build-output folders: tools write there by design (deletes still block).
+    ro_named = [r for r in read_only if not r.endswith("/") or r.startswith(("~", "/", "."))]
+    root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    cwd = os.path.realpath(os.getcwd())
+    try:
+        segments = _scan(command)
+    except ValueError:
+        return "block", "Could not parse command for path validation"
+    for seg in segments:
+        try:
+            words, redirects = _tokens(seg)
+        except ValueError:
+            return "block", "Could not parse command for path validation"
+        reads = [t for op, t in redirects if op not in _WRITE_REDIRECTS]
+        writes = [t for op, t in redirects if op in _WRITE_REDIRECTS]
+        if any("$" in w for w in writes):
+            return "ask", "a redirect target uses a variable the hook cannot resolve"
+        hit = _hit(words[1:] + reads + writes, zero, cwd, root)
+        if hit:
+            return "block", f"Blocked: zero-access path {hit}"
+        hit = _hit(writes, read_only + no_delete, cwd, root)
+        if hit:
+            return "block", f"Blocked: write to protected path {hit}"
+        if not words:
+            continue
+        name, args = os.path.basename(words[0]), words[1:]
+        if name == "cd":
+            targets = [a for a in args if not a.startswith("-") or a == "-"]
+            target = targets[0] if targets else "~"
+            if target == "-" or "$" in target or _is_glob(target):
+                return "ask", f"cd {target}: the hook cannot tell where that goes"
+            dest = _resolve(target, cwd)[0]
+            rel = os.path.relpath(dest, root)
+            if rel == ".." or rel.startswith("../"):
+                return "ask", f"cd {target} leaves the project, so later paths skip the path rules"
+            nested = [r.rstrip("/") for r in protected if "/" in r.rstrip("/") and not os.path.isabs(r)
+                      and not r.startswith("~")]
+            if _hit([target], protected, cwd, root) or any(n.startswith(rel + "/") for n in nested if rel != "."):
+                return "ask", f"cd {target} enters or sits above a protected path"
+            cwd = dest
+            continue
+        sub, sub_args = name, args
+        if name == "git":
+            i = 0
+            while i < len(args) and args[i].startswith("-"):
+                i += 2 if args[i] in GIT_VALUED_GLOBALS else 1
+            sub, sub_args = ("git " + args[i], args[i + 1:]) if i < len(args) else ("git", [])
+        if sub == "rm":
+            if _short_has(sub_args, "rRf") or _long_is(sub_args, "--recursive") or _long_is(sub_args, "--force"):
+                return "block", "Blocked: rm with recursive or force flags"
+        if sub in ("rm", "mv", "git rm", "git mv"):
+            hit = _hit(sub_args, no_delete + read_only, cwd, root)
+            if hit:
+                return "block", f"Blocked: {sub} on protected path {hit}"
+        if sub == "cp":
+            dests = [a for a in sub_args if not a.startswith("-")][-1:]
+            hit = _hit(dests, no_delete + read_only, cwd, root)
+            if hit:
+                return "block", f"Blocked: cp over protected path {hit}"
+        if sub == "git rm" and (_short_has(sub_args, "rf") or _long_is(sub_args, "--force")):
+            return "ask", "git rm -r/-f removes more than one file"
+        if sub == "git clean" and not (_short_has(sub_args, "n") or _long_is(sub_args, "--dry-run")):
+            return "ask", "git clean deletes untracked files (.env, .claude/ …)"
+        if sub == "git reset" and _long_is(sub_args, "--hard"):
+            return "block", "Blocked: git reset --hard (use --soft or stash)"
+        if name not in PATH_READERS:
+            hit = _hit(args, ro_named, cwd, root)
+            if hit:
+                return "ask", f"{name} names the read-only path {hit}"
+    return "", ""
 
 
 # ============================================================================
@@ -633,6 +757,9 @@ def check_command(command: str, config: Dict[str, Any]) -> Tuple[bool, bool, str
     commands, verdict, launch_reason = analyze_command(command, allowed_commands)
     if verdict == "block":
         return True, False, launch_reason
+    path_verdict, path_reason = _path_verdict(command, config)
+    if path_verdict == "block":
+        return True, False, path_reason
 
     # 2. PATTERN BLOCKING (damage-control approach)
     for item in patterns:
@@ -694,9 +821,9 @@ def check_command(command: str, config: Dict[str, Any]) -> Tuple[bool, bool, str
 
     if verdict == "ask":
         return False, True, launch_reason
-    path_reason = _path_reason(command, config)
-    if path_reason:
+    if path_verdict == "ask":
         return False, True, path_reason
+
     return False, False, ""
 
 
