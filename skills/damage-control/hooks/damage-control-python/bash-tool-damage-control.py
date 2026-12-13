@@ -25,6 +25,7 @@ import sys
 import re
 import os
 import shlex
+import fnmatch
 from pathlib import Path
 from typing import Tuple, List, Dict, Any
 
@@ -140,25 +141,37 @@ def load_config() -> Dict[str, Any]:
 CODE_RUNNERS = {"sh", "bash", "zsh", "dash", "python", "python3", "node", "tsx",
                 "ts-node", "deno", "perl", "ruby", "npx", "bunx", "make"}
 # Subcommands that run arbitrary code or packages.
-RUNNER_SUBCOMMANDS = {"bun": {"x", "run", "-e", "--eval", "-p", "--print"},
-                      "uv": {"run", "tool"}, "poetry": {"run"},
-                      "docker": {"run", "exec"}, "docker-compose": {"run", "exec"}}
-# Fail closed: for these tools only the listed subcommands auto-allow; any
-# other subcommand asks. `npm install`/`run`/`test`, `pip install` and most git
-# subcommands run scripts, hooks or configured programs. bun's list keeps the
+RUNNER_SUBCOMMANDS = {"bun": {"x", "run", "-e", "--eval", "-p", "--print"}}
+# Fail closed: for these tools the FIRST argument must be a listed subcommand
+# (an option before it asks: `npm --prefix ls exec …` reads `ls` as the
+# option's value), and where SAFE_OPTIONS lists a tool, any other option asks
+# (`npm help --browser=…`, `pip --python=…` run a program). `npm install`/
+# `run`/`test`, `pip install`, `uv sync`, `docker create` and most git
+# subcommands run scripts, hooks, builds or containers. bun's list keeps the
 # test runner and package management; anything else (`bun file.ts`) runs code.
 BUN_SAFE = {"test", "install", "i", "add", "remove", "rm", "build", "pm", "outdated",
             "update", "upgrade", "audit", "init", "link", "unlink", "why"}
-NPM_SAFE = {"ls", "list", "outdated", "view", "info", "why", "explain", "search", "help"}
-PIP_SAFE = {"list", "show", "freeze", "check", "help"}
+NPM_SAFE = {"ls", "list", "outdated", "view", "info", "why", "explain", "search"}
+PIP_SAFE = {"list", "show", "freeze", "check"}
+NPM_OPTIONS = {"--json", "--depth", "--all", "-a", "--long", "-l", "--parseable", "-p",
+               "--global", "-g", "--omit", "--include", "--workspace", "-w"}
+PIP_OPTIONS = {"--outdated", "-o", "--uptodate", "-u", "--format", "--files", "-f",
+               "--verbose", "-v", "--not-required", "--local", "-l", "--user",
+               "--exclude-editable", "--all"}
+VERSION_HELP = {"--version", "-v", "-V", "--help", "-h"}
 GIT_SAFE = {"status", "diff", "log", "show", "add", "commit", "branch", "checkout",
             "switch", "restore", "fetch", "pull", "push", "stash", "rev-parse",
             "rev-list", "ls-files", "blame", "tag", "remote", "merge", "rebase",
-            "cherry-pick", "reset", "worktree", "grep", "shortlog", "describe",
-            "ls-remote", "merge-base", "cat-file", "clone", "init", "mv", "rm",
+            "cherry-pick", "reset", "grep", "shortlog", "describe",
+            "ls-remote", "merge-base", "cat-file", "mv", "rm",
             "reflog", "range-diff", "notes", "revert", "clean"}
+# docker is root on the host; uv and poetry build packages and run interpreters.
 SAFE_SUBCOMMANDS = {"bun": BUN_SAFE, "npm": NPM_SAFE, "pnpm": NPM_SAFE,
-                    "pip": PIP_SAFE, "pip3": PIP_SAFE}
+                    "pip": PIP_SAFE, "pip3": PIP_SAFE,
+                    "docker": {"ps", "images", "logs", "inspect", "version", "info"},
+                    "docker-compose": {"ps", "logs", "images", "version"},
+                    "uv": {"version"}, "poetry": {"version", "show", "check", "about"}}
+SAFE_OPTIONS = {"npm": NPM_OPTIONS, "pnpm": NPM_OPTIONS, "pip": PIP_OPTIONS, "pip3": PIP_OPTIONS}
 # Shell syntax that runs code inside another command. A newline asks too:
 # comments and heredoc delimiters can make the scanner and bash disagree on
 # where a line ends, and the scanner does not try to model either.
@@ -170,17 +183,26 @@ SAFE_ENV = re.compile(r"^(NODE_ENV|CI|FORCE_COLOR|NO_COLOR|TZ|LANG|LC_\w+)$")
 # every tool accepts `--opt=value`; short letters match anywhere in a bundled
 # short option (`-qu…`). Both can over-ask, never under-ask. Scanning stops at
 # `--`, after which every word is a path or pattern.
-FIND_RUNS = {"-exec", "-execdir", "-ok", "-okdir", "-delete"}
+FIND_RUNS = {"-exec", "-execdir", "-ok", "-okdir", "-delete",
+             "-fprint", "-fprint0", "-fprintf", "-fls"}
 TOOL_RUNS = {
     "rg": ({"--pre", "--pre-glob", "--search-zip", "--hostname-bin"}, "z"),
     "fd": ({"--exec", "--exec-batch"}, "xX"),
+    # curl options that write a file (or read a config that can) anywhere.
+    "curl": ({"--output", "--output-dir", "--remote-name", "--remote-name-all",
+              "--config", "--dump-header", "--cookie-jar", "--trace", "--trace-ascii",
+              "--libcurl", "--stderr", "--etag-save", "--hsts", "--alt-svc"}, "oOKDc"),
+    # -t puts the destination first, past the path rules' "last argument" match.
+    "cp": ({"--target-directory"}, "t"),
+    "mv": ({"--target-directory"}, "t"),
 }
 # git: any subcommand outside GIT_SAFE asks, which also covers aliases (a repo
 # can define `git st` as `!cmd`). Hooks the project itself installs still run
 # on commit, checkout, merge and push: they are the project's own code.
 GIT_VALUED_GLOBALS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
                       "--super-prefix", "--config-env", "--attr-source"}
-GIT_GLOBAL_RUNS = ({"--config-env", "--exec-path"}, "c")
+# --work-tree writes checkouts anywhere; --git-dir runs another repo's config.
+GIT_GLOBAL_RUNS = ({"--config-env", "--exec-path", "--work-tree", "--git-dir"}, "c")
 GIT_LONG_RUNS = {"--exec", "--upload-pack", "--receive-pack", "--extcmd",
                  "--open-files-in-pager", "--template", "--config", "--output"}
 GIT_SHORT_RUNS = {"rebase": "x", "fetch": "u", "pull": "u", "ls-remote": "u",
@@ -313,6 +335,23 @@ def _runs(args: List[str], longs: set, shorts: str) -> bool:
     return False
 
 
+def _safe_sub_reason(name: str, args: List[str]) -> str:
+    """Why this call of a SAFE_SUBCOMMANDS tool can run code, or "" when it can't."""
+    if not args:
+        return ""
+    sub = args[0]
+    if sub.startswith("-"):
+        return "" if set(args) <= VERSION_HELP else f"{name}: an option before the subcommand can change what runs"
+    if sub not in SAFE_SUBCOMMANDS[name]:
+        return f"{name} {sub} can run scripts the hook cannot check"
+    allowed = SAFE_OPTIONS.get(name)
+    if allowed is not None and any(a.split("=", 1)[0] not in allowed for a in args[1:] if a.startswith("-")):
+        return f"an option on {name} {sub} is not on the safe option list"
+    if name == "bun" and ("trust" in args or any(a.startswith("--trust") for a in args)):
+        return "bun --trust / pm trust runs a package's install scripts"
+    return ""
+
+
 def _git_reason(args: List[str]) -> str:
     """Why this git call can run a program, or "" when it can't."""
     i = 0
@@ -324,6 +363,8 @@ def _git_reason(args: List[str]) -> str:
     if _runs(globals_, *GIT_GLOBAL_RUNS):
         return "git -c/--config-env/--exec-path can run a program"
     if sub is None:
+        return ""
+    if sub == "worktree" and rest[:1] == ["list"]:
         return ""
     if sub not in GIT_SAFE:
         return f"git {sub} is not on the safe subcommand list"
@@ -354,15 +395,16 @@ def analyze_command(command: str, allowed: set) -> Tuple[List[str], str, str]:
             return names, "block", f"Command '{name}' is not in the allowed commands list"
         args = argv[1:]
         runner_sub = RUNNER_SUBCOMMANDS.get(name, set()).intersection(args)
-        first = next((a for a in args if not a.startswith("-")), None)
         if "/" in argv[0]:
             asks.append(f"{argv[0]} runs a file by path, not the allowlisted command")
         elif name in CODE_RUNNERS:
             asks.append(f"{name} runs code the hook cannot check")
         elif runner_sub:
             asks.append(f"{name} {sorted(runner_sub)[0]} runs code the hook cannot check")
-        elif name in SAFE_SUBCOMMANDS and first is not None and first not in SAFE_SUBCOMMANDS[name]:
-            asks.append(f"{name} {first} can run scripts the hook cannot check")
+        elif name in SAFE_SUBCOMMANDS:
+            reason = _safe_sub_reason(name, args)
+            if reason:
+                asks.append(reason)
         if name == "find" and FIND_RUNS.intersection(args):
             asks.append("find -exec/-delete runs or deletes beyond the allowlist")
         if name in TOOL_RUNS and _runs(args, *TOOL_RUNS[name]):
@@ -523,6 +565,49 @@ def check_path_patterns(command: str, path: str, patterns: List[Tuple[str, str]]
     return False, ""
 
 
+# Commands that only read their path arguments. Any other command naming a
+# read-only path asks: its option may write there (`esbuild --outfile=.git/x`,
+# `eslint -o`), which the operator patterns above don't see.
+PATH_READERS = {"ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "fd", "echo", "git"}
+
+
+def _names_path(token: str, path: str) -> bool:
+    """True when a word names `path` (or something inside it), including the
+    `--opt=path` and `./path` forms."""
+    word = token.split("=", 1)[1] if token.startswith("-") and "=" in token else token
+    word = os.path.expanduser(word)
+    if is_glob_pattern(path):
+        return fnmatch.fnmatch(os.path.basename(word.rstrip("/")), path)
+    target = os.path.expanduser(path).rstrip("/")
+    for w in (word, word[2:] if word.startswith("./") else word):
+        if w == target or w.startswith(target + "/"):
+            return True
+    return False
+
+
+def _path_reason(command: str, config: Dict[str, Any]) -> str:
+    """Ask when `cd` enters a protected path (later relative names escape the
+    patterns) or a non-reader names a read-only path. Build-output folders
+    (`dist/`, `build/`, `node_modules/` …) are skipped: tools write there by
+    design, and the patterns still block deleting them."""
+    protected = config.get("readOnlyPaths", []) + config.get("noDeletePaths", [])
+    read_only = [p for p in config.get("readOnlyPaths", [])
+                 if not p.endswith("/") or p.startswith(("~", "/", "."))]
+    for argv, _ in (_argv(seg) for seg in _scan(command)):
+        if not argv:
+            continue
+        name, args = os.path.basename(argv[0]), argv[1:]
+        if name == "cd":
+            target = next((a for a in args if a != "--"), "~")
+            if is_glob_pattern(target) or "$" in target or any(_names_path(target, p) for p in protected):
+                return f"cd into {target} lets later relative paths skip the path rules"
+        elif name not in PATH_READERS:
+            hit = next((p for p in read_only for a in args if _names_path(a, p)), None)
+            if hit:
+                return f"{name} names the read-only path {hit}"
+    return ""
+
+
 # ============================================================================
 # MAIN COMMAND CHECKER
 # ============================================================================
@@ -609,6 +694,9 @@ def check_command(command: str, config: Dict[str, Any]) -> Tuple[bool, bool, str
 
     if verdict == "ask":
         return False, True, launch_reason
+    path_reason = _path_reason(command, config)
+    if path_reason:
+        return False, True, path_reason
     return False, False, ""
 
 
