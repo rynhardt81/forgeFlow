@@ -4,6 +4,10 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- **A refresh no longer deletes the project's own files in a cut directory** (T974). Cutting a retired skill ran `rm -rf` on its folder, taking any `SKILL.local.md` or `*.local` override with it. Those now stay, empty folders are pruned, and the refresh names each kept file in a warning; `forge doctor` lists such a folder with "move them into the skill that replaced it" instead of "run a refresh". `install.ps1` mirrors the installer change
+
 ## [v4.11.1] — 2026-12-13
 
 > Patch. `/damage-control`'s bash hook: commands and options that run programs ask, tools with many subcommands fail closed, and path rules are checked on the parsed command. From an automated commit review and three adversarial review rounds. **Behaviour change:** more everyday commands ask once (`npm install`/`test`, `git worktree add`, `git clean`, `docker compose up`, `cd` out of the project). **Re-run `/damage-control install`**; a refresh doesn't update installed hooks.
