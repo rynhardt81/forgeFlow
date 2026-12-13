@@ -51,3 +51,10 @@ def test_grilling_confirmation_is_folded_into_confirm_one():
     stops = SKILL[SKILL.index("## Confirmation Points (exactly two)"):SKILL.index("## Phase 1")]
     assert "closing \"shared understanding\" confirmation" in stops and "one stop, not two" in stops
     assert "its confirmation happens at CONFIRM #1" in PHASE2
+
+
+def test_grilling_recommends_fewest_rules_and_no_extra_storage():
+    grilling = (NP.parent / "grilling" / "SKILL.md").read_text(encoding="utf-8")
+    assert "the one that adds the fewest rules" in grilling
+    assert "no extra ban either" in grilling
+    assert "no history, audit trail, versioning or log table the brief doesn't ask for" in grilling
