@@ -6,6 +6,12 @@ hooks: `--no-verify` on any git subcommand, `git commit -n` (short form of
 --no-verify; `git push -n` is a dry run and is allowed), or overriding
 `core.hooksPath`. Everything else passes. A rule in a skill can be ignored;
 this cannot.
+
+Scope: it stops the casual shortcut, not a determined bypass (a script can
+always run git). So it errs on the side of blocking: any abbreviation of
+--no-verify anywhere in a command that mentions git (this covers `bash -c` and
+`eval`), any core.hooksPath or GIT_CONFIG_* override anywhere, and a crash
+blocks. CI is the gate of record either way.
 """
 
 from __future__ import annotations
@@ -24,7 +30,9 @@ _VALUE_OPTS = {"-m", "-F", "-C", "-c", "-t", "--author", "--date", "--file", "--
 
 def _segments(command: str) -> list[list[str]]:
     try:
-        tokens = shlex.split(command, posix=True)
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
     except ValueError:
         tokens = command.split()
     segs, cur = [], []
@@ -38,7 +46,16 @@ def _segments(command: str) -> list[list[str]]:
     return segs
 
 
+_NO_VERIFY = re.compile(r"--no-v(e(r(i(fy?)?)?)?)?(?![\w-])")
+_HOOK_CONFIG = re.compile(r"core\.hookspath|GIT_CONFIG_(COUNT|KEY_|VALUE_|PARAMETERS|GLOBAL|SYSTEM)", re.I)
+
+
 def reason(command: str) -> str | None:
+    if re.search(r"\bgit\b", command):
+        if _NO_VERIFY.search(command):
+            return "--no-verify skips the repo's git hooks"
+        if _HOOK_CONFIG.search(command):
+            return "overriding git hook configuration skips the repo's git hooks"
     for seg in _segments(command):
         if "git" not in seg:
             continue
@@ -72,7 +89,10 @@ def reason(command: str) -> str | None:
 def main() -> int:
     envelope = read_stdin_input()
     command = str((envelope.get("tool_input") or {}).get("command", ""))
-    why = reason(command)
+    try:
+        why = reason(command)
+    except Exception as exc:  # fail closed: a guard that crashes must not wave the command through
+        why = f"the no-verify guard could not parse the command ({exc})"
     if why:
         print(f"Blocked: {why}. Fix what the hook reports, or stop and tell the user.", file=sys.stderr)
         return 2

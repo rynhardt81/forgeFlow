@@ -26,6 +26,10 @@ def _run(command: str) -> subprocess.CompletedProcess:
     'git commit -anm "x"',
     'bun test && git commit -qn -m "x"',
     "git -c core.hooksPath=/dev/null commit -m x",
+    'git commit --no-ver -m "x"',
+    'git commit -m x;git push --no-verify',
+    "bash -c 'git commit --no-verify -m x'",
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/x git commit -m x",
 ])
 def test_bypasses_are_blocked(cmd):
     r = _run(cmd)
