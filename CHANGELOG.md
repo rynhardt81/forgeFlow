@@ -4,6 +4,10 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+### Security
+
+- **`/damage-control` bash hook: more commands that run programs now ask.** `rg --pre`/`--pre-glob`/`-z`/`--search-zip`/`--hostname-bin` and `fd -x`/`-X`/`--exec`/`--exec-batch` could run any program while auto-allowed. git, npm, pnpm and pip now fail closed: only a short safe subcommand list auto-allows (so git aliases, `npm install`/`test`/`run`, `pip install` ask), and git options that run a program or write a file ask in abbreviated, `=value` and bundled forms. `make` is a code runner. **Re-run `/damage-control install`**: a refresh doesn't update installed hooks
+
 ## [v4.11.0] — 2026-12-13
 
 > Minor. The lean loop: build inline by default, two-axis review, one planning entry point (`/new-project`: grilling → spec → short tickets), a Stop hook that won't end a turn while checks fail, and a hook that enforces the `--no-verify` ban. From head-to-head build trials: same quality on hidden scenarios and blind review, about half the tokens of v4.10. **Behaviour changes to know about:** the dashboard, `/vet-idea`, `/compass`, `/intent` and four agents are removed (refresh deletes them); `/create-pr` no longer fans out specialist reviewers; `/damage-control`'s bash hook now asks before multi-line commands, interpreters and package runners — **re-run `/damage-control install`**, a refresh doesn't update it.

@@ -27,16 +27,18 @@ Layer 1 auto-allows only **simple commands**: every command in the string (after
 
 - `$(…)`, backticks, `$'…'`, `<(…)`, `>(…)` or a newline anywhere in the string (comments and heredoc delimiters can desync any scanner from bash);
 - a command named by path (`./ls`), or `bun` with anything but a package or test subcommand (`bun file.ts`);
-- `docker run`/`exec`; `git rebase -x`/`--exec`, `git bisect run`, `git submodule foreach`, `git config alias.*`;
+- `docker run`/`exec`; any `git` subcommand outside a short safe list (so aliases, `config`, `bisect`, `submodule`, `difftool` ask), and git options that run a program or write a file: `-x`/`--exec`, `--upload-pack`/`-u`, `--receive-pack`, `--extcmd`, `-O`, `--template`, `--config`, `--output`;
+- `npm`, `pnpm` and `pip` subcommands outside a read-only list (`install`, `ci`, `run`, `test`, `start` run scripts); `make`;
+- `rg --pre`/`--pre-glob`/`-z`/`--search-zip`/`--hostname-bin`; `fd -x`/`-X`/`--exec`/`--exec-batch`;
 - a shell, interpreter or package runner as the command, whatever its arguments: `sh`, `bash`, `zsh`, `python`, `python3`, `node`, `tsx`, `ts-node`, `npx`, `bunx`; and the runner subcommands in any argument position: `npm exec`/`x`, `pnpm exec`/`dlx`, `bun x`/`run`/`-e`, `uv run`/`tool`, `poetry run`;
-- `find -exec`/`-execdir`/`-ok`/`-delete`; `git -c`, `--config-env`, `--exec-path`;
+- `find -exec`/`-execdir`/`-ok`/`-delete`; `git -c`, `--config-env`, `--exec-path`. Long options match abbreviated and `=value` forms, short letters match inside bundles (`-inz`);
 - a leading environment assignment outside `NODE_ENV`, `CI`, `FORCE_COLOR`, `NO_COLOR`, `TZ`, `LANG`, `LC_*`.
 
 A string it cannot parse is blocked. The hook deliberately does not model launchers, interpreter options, arithmetic or quoting tricks: two review rounds found a dozen bypasses in a parser that tried. Where it is unsure it asks.
 
-**What this costs:** common dev commands now ask once per call — any multi-line command (including the heredoc commit form), `uv run …`, `python3 …` (so the forge CLI and preflight), `bash script.sh`, `npx …`, `docker run`/`exec`, `git -c user.name=…`. A project that runs one constantly can allow that exact form in Claude Code's own permission rules; the hook never allows it by default.
+**What this costs:** common dev commands now ask once per call — any multi-line command (including the heredoc commit form), `uv run …`, `python3 …` (so the forge CLI and preflight), `bash script.sh`, `npx …`, `docker run`/`exec`, `git -c user.name=…`, `npm install`/`test`/`run`, `make`. A project that runs one constantly can allow that exact form in Claude Code's own permission rules; the hook never allows it by default.
 
-It cannot see inside files that allowed tools run (a `make` target, an npm script). Keep the allowlist to tools you would let run any file in the repo, and rely on Layer 5 (the sandbox) for the rest.
+It cannot see inside files that allowed tools run (a test file under `bun test`, a git hook on commit). Keep the allowlist to tools you would let run any file in the repo, and rely on Layer 5 (the sandbox) for the rest.
 
 ### How It Works
 
