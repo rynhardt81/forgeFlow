@@ -4,6 +4,12 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+### Trial fixes (round 4)
+
+- **Schema is a one-way door only once a database is deployed or holds real data.** Greenfield schema gets the two-way review set; it still runs at the session model and is never auto-merged. When unsure, treat it as deployed (`create-pr/GATES.md`)
+- **`/grilling` recommends the fewest rules:** no extra bans and no extra storage (history, audit trail, versioning, log tables) the brief doesn't ask for; where the brief is silent, leave it open and say so
+- **`no-verify-guard` PreToolUse hook** blocks `git … --no-verify` (and abbreviations, `bash -c`/`eval` wrappers, `core.hooksPath` and `GIT_CONFIG_*` overrides). Fails closed on unreadable or partial input. The ban was skill text only before
+
 ### Lean loop (round 3)
 
 > Per-task cost was the remaining gap (a re-run on this branch: ~10 min and 3–8 subagent launches per task). Matt Pocock's inline build does the same job cheaper, so it is now the default.
