@@ -136,26 +136,55 @@ def load_config() -> Dict[str, Any]:
 # losing, so where it is unsure it fails closed instead.
 
 # Run arbitrary code: never auto-allowed, whatever their arguments.
+# make runs any recipe, and `make --eval`/`-f` take code on the command line.
 CODE_RUNNERS = {"sh", "bash", "zsh", "dash", "python", "python3", "node", "tsx",
-                "ts-node", "deno", "perl", "ruby", "npx", "bunx"}
+                "ts-node", "deno", "perl", "ruby", "npx", "bunx", "make"}
 # Subcommands that run arbitrary code or packages.
-RUNNER_SUBCOMMANDS = {"npm": {"exec", "x"}, "pnpm": {"exec", "dlx"},
-                      "bun": {"x", "run", "-e", "--eval", "-p", "--print"},
+RUNNER_SUBCOMMANDS = {"bun": {"x", "run", "-e", "--eval", "-p", "--print"},
                       "uv": {"run", "tool"}, "poetry": {"run"},
                       "docker": {"run", "exec"}, "docker-compose": {"run", "exec"}}
-# bun subcommands that only manage packages or run the test runner; anything
-# else (`bun file.ts`, `bun run`) executes code.
+# Fail closed: for these tools only the listed subcommands auto-allow; any
+# other subcommand asks. `npm install`/`run`/`test`, `pip install` and most git
+# subcommands run scripts, hooks or configured programs. bun's list keeps the
+# test runner and package management; anything else (`bun file.ts`) runs code.
 BUN_SAFE = {"test", "install", "i", "add", "remove", "rm", "build", "pm", "outdated",
             "update", "upgrade", "audit", "init", "link", "unlink", "why"}
+NPM_SAFE = {"ls", "list", "outdated", "view", "info", "why", "explain", "search", "help"}
+PIP_SAFE = {"list", "show", "freeze", "check", "help"}
+GIT_SAFE = {"status", "diff", "log", "show", "add", "commit", "branch", "checkout",
+            "switch", "restore", "fetch", "pull", "push", "stash", "rev-parse",
+            "rev-list", "ls-files", "blame", "tag", "remote", "merge", "rebase",
+            "cherry-pick", "reset", "worktree", "grep", "shortlog", "describe",
+            "ls-remote", "merge-base", "cat-file", "clone", "init", "mv", "rm",
+            "reflog", "range-diff", "notes", "revert", "clean"}
+SAFE_SUBCOMMANDS = {"bun": BUN_SAFE, "npm": NPM_SAFE, "pnpm": NPM_SAFE,
+                    "pip": PIP_SAFE, "pip3": PIP_SAFE}
 # Shell syntax that runs code inside another command. A newline asks too:
 # comments and heredoc delimiters can make the scanner and bash disagree on
 # where a line ends, and the scanner does not try to model either.
 HIDDEN_CODE = ("$(", "`", "$'", "<(", ">(", "\n")
 SAFE_ENV = re.compile(r"^(NODE_ENV|CI|FORCE_COLOR|NO_COLOR|TZ|LANG|LC_\w+)$")
+# Options that make an allowlisted tool run a program or write a file the path
+# rules can't see: (long names, short letters). Long names match by prefix
+# both ways, because git accepts unambiguous abbreviations (`--upload-p`) and
+# every tool accepts `--opt=value`; short letters match anywhere in a bundled
+# short option (`-qu…`). Both can over-ask, never under-ask. Scanning stops at
+# `--`, after which every word is a path or pattern.
 FIND_RUNS = {"-exec", "-execdir", "-ok", "-okdir", "-delete"}
-GIT_RUNS = ("-c", "--config-env", "--exec-path", "--exec")
-# git subcommand pairs that run a program: rebase -x, bisect run, submodule foreach.
-GIT_RUN_PAIRS = ({"rebase", "-x"}, {"bisect", "run"}, {"submodule", "foreach"})
+TOOL_RUNS = {
+    "rg": ({"--pre", "--pre-glob", "--search-zip", "--hostname-bin"}, "z"),
+    "fd": ({"--exec", "--exec-batch"}, "xX"),
+}
+# git: any subcommand outside GIT_SAFE asks, which also covers aliases (a repo
+# can define `git st` as `!cmd`). Hooks the project itself installs still run
+# on commit, checkout, merge and push: they are the project's own code.
+GIT_VALUED_GLOBALS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                      "--super-prefix", "--config-env", "--attr-source"}
+GIT_GLOBAL_RUNS = ({"--config-env", "--exec-path"}, "c")
+GIT_LONG_RUNS = {"--exec", "--upload-pack", "--receive-pack", "--extcmd",
+                 "--open-files-in-pager", "--template", "--config", "--output"}
+GIT_SHORT_RUNS = {"rebase": "x", "fetch": "u", "pull": "u", "ls-remote": "u",
+                  "clone": "uc", "grep": "O"}
 KEYWORDS_DROP = {"if", "then", "else", "elif", "fi", "while", "until", "do",
                  "done", "!", "{", "}", "time", "esac"}
 KEYWORDS_NO_COMMAND = {"for", "case", "select", "in"}
@@ -269,6 +298,40 @@ def _argv(segment: str) -> Tuple[List[str], List[str]]:
     return out, env
 
 
+def _runs(args: List[str], longs: set, shorts: str) -> bool:
+    """True when any option before `--` is one of `longs` (prefix either way)
+    or a short-option word containing one of `shorts`."""
+    for a in args:
+        if a == "--":
+            return False
+        if a.startswith("--"):
+            n = a.split("=", 1)[0]
+            if any(n.startswith(x) or (len(n) >= 4 and x.startswith(n)) for x in longs):
+                return True
+        elif a.startswith("-") and len(a) > 1 and any(c in a[1:] for c in shorts):
+            return True
+    return False
+
+
+def _git_reason(args: List[str]) -> str:
+    """Why this git call can run a program, or "" when it can't."""
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        if args[i] in GIT_VALUED_GLOBALS:
+            i += 1
+        i += 1
+    globals_, sub, rest = args[:i], (args[i] if i < len(args) else None), args[i + 1:]
+    if _runs(globals_, *GIT_GLOBAL_RUNS):
+        return "git -c/--config-env/--exec-path can run a program"
+    if sub is None:
+        return ""
+    if sub not in GIT_SAFE:
+        return f"git {sub} is not on the safe subcommand list"
+    if any(a.lower().startswith("alias.") for a in rest) or _runs(rest, GIT_LONG_RUNS, GIT_SHORT_RUNS.get(sub, "")):
+        return f"this git {sub} option can run a program"
+    return ""
+
+
 def analyze_command(command: str, allowed: set) -> Tuple[List[str], str, str]:
     """Returns (names, verdict, reason); verdict is "allow", "ask" or "block".
 
@@ -298,13 +361,16 @@ def analyze_command(command: str, allowed: set) -> Tuple[List[str], str, str]:
             asks.append(f"{name} runs code the hook cannot check")
         elif runner_sub:
             asks.append(f"{name} {sorted(runner_sub)[0]} runs code the hook cannot check")
-        elif name == "bun" and first is not None and first not in BUN_SAFE:
-            asks.append(f"bun {first} runs code the hook cannot check")
+        elif name in SAFE_SUBCOMMANDS and first is not None and first not in SAFE_SUBCOMMANDS[name]:
+            asks.append(f"{name} {first} can run scripts the hook cannot check")
         if name == "find" and FIND_RUNS.intersection(args):
             asks.append("find -exec/-delete runs or deletes beyond the allowlist")
-        if name == "git" and (any(a.startswith(GIT_RUNS) or a.lower().startswith("alias.") for a in args)
-                              or any(pair <= set(args) for pair in GIT_RUN_PAIRS)):
-            asks.append("this git invocation can run a program")
+        if name in TOOL_RUNS and _runs(args, *TOOL_RUNS[name]):
+            asks.append(f"this {name} option runs a program")
+        if name == "git":
+            reason = _git_reason(args)
+            if reason:
+                asks.append(reason)
 
     if not names:
         return [], "block", "Could not parse command for security validation"
