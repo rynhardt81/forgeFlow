@@ -655,29 +655,27 @@ def _hit(words: List[str], rules: List[str], cwd: str, root: str) -> str:
 
 
 def _unquoted_brace(segment: str) -> bool:
-    """True when the segment has an unquoted `{…,…}` or `{a..b}` (bash brace
-    expansion: `.e{n,x}v` is `.env`)."""
-    quote, depth, body = None, 0, ""
-    i = 0
+    """True when an unquoted `{` is followed later by an unquoted `}` with a `,`
+    or `..` anywhere between them (bash brace expansion: `.e{n,x}v` is `.env`).
+    Quoted text is masked, not removed, so nesting and `{a,'b'}` still count;
+    over-asks on unquoted `{x}, {y}`, never under-asks."""
+    out, quote, i = [], None, 0
     while i < len(segment):
         ch = segment[i]
         if ch == "\\" and quote != "'":
+            out.append("QQ")
             i += 2
             continue
         if quote:
             quote = None if ch == quote else quote
+            out.append("Q")
         elif ch in "'\"":
             quote = ch
-        elif ch == "{":
-            depth, body = depth + 1, ""
-        elif ch == "}" and depth:
-            depth -= 1
-            if "," in body or ".." in body:
-                return True
-        elif depth:
-            body += ch
+            out.append("Q")
+        else:
+            out.append(ch)
         i += 1
-    return False
+    return re.search(r"\{.*(,|\.\.).*\}", "".join(out), re.S) is not None
 
 
 def _short_has(words: List[str], letters: str) -> bool:
@@ -747,8 +745,10 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             sub, sub_args = ("git " + args[i], args[i + 1:]) if i < len(args) else ("git", [])
         if sub in PATH_WRITERS and any("$" in a or _is_glob(a) for a in sub_args):
             return "ask", f"{sub} with a variable or glob: the hook cannot see what it expands to"
-        if sub in ("git rm", "git mv") and any(a.startswith(":") for a in sub_args):
-            return "ask", "git pathspec magic (:(icase), :(glob)) can name protected paths"
+        if sub in ("git rm", "git mv") and (any(a.startswith(":") for a in sub_args)
+                                            or _long_is(sub_args, "--pathspec-from-file")
+                                            or _long_is(sub_args, "--pathspec-file-nul")):
+            return "ask", "git pathspec magic or --pathspec-from-file can name protected paths"
         if sub == "rm":
             if _short_has(sub_args, "rRf") or _long_is(sub_args, "--recursive") or _long_is(sub_args, "--force"):
                 return "block", "Blocked: rm with recursive or force flags"

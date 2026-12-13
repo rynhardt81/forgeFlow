@@ -296,6 +296,11 @@ BYPASSES = {
     "cp variable": ("cp evil $HOME/.zshrc", "ask"),
     "redirect glob": ("echo x > .gi?/config", "ask"),
     "cd empty": ("cd '' && rm x", "ask"),
+    "nested braces": ("cat .e{n{x},q}v", "ask"),
+    "braces with quoted part": ("cat .e{n,'x'}v", "ask"),
+    # git rm is also caught by the older rm-flag pattern ("-from" reads as -f): block
+    "git rm --pathspec-from-file": ("git rm --pathspec-from-file=list.txt", "block"),
+    "git mv --pathspec-from-file": ("git mv --pathspec-from-file=list.txt", "ask"),
 }
 
 
