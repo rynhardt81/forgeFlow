@@ -50,7 +50,7 @@ Inline means: read the discipline file and follow it here, never `Skill(...)` (a
 
 ## Review
 
-Once per task, the two fresh reviewers (`create-pr/TWO-AXIS.md`), plus the security reviewer only when its triggers hold (`create-pr/GATES.md` → Review set). With a PR, this is `/create-pr` Step 3.7. Under `--no-pr` run the same review set here, before `forge task complete`. Fix every MUST-FIX inline in one pass and commit the fixes on top; one re-review of the fix diff by the axis that raised the finding, and only when the fix changed code (a one-way change gets its full second pass, GATES.md). No further rounds: anything still open after the re-review halts the task as an iteration failure. At most two review dispatches per task (GATES.md); a threat-model widening goes to the user as a spec question.
+Once per task, the two fresh reviewers (`create-pr/TWO-AXIS.md`), plus the security reviewer only when its triggers hold (`create-pr/GATES.md` → Review set). With a PR, this is `/create-pr` Step 3.7. Under `--no-pr` run the same review set here, before `forge task complete`. Fix every MUST-FIX inline in one pass and commit the fixes on top; one re-review of the fix diff by the axis that raised the finding, and only when the fix changed code (a one-way or merge tier 2–3 change gets its full second pass, GATES.md, recorded in the PR's Pre-flight notes). No further rounds: anything still open after the re-review halts the task as an iteration failure. At most two review dispatches per task (GATES.md); a threat-model widening goes to the user as a spec question.
 
 ## Verify
 
@@ -79,7 +79,7 @@ git pull --ff-only
 python3 .claude/scripts/forge/forge.py task complete <T###>
 ```
 
-**Tier 3 is never merged by the loop**, nor a tier-2 PR without its second full review pass, nor any PR with an unresolved MUST-FIX or a `--proceed-anyway` override. A non-zero exit from `merge-tier` counts as tier 3. Leave it `pr_pending` — its body already states the tier and asks the owner to merge — and name it in the halt summary. Those tasks keep the close pending until they merge.
+**Tier 3 is never merged by the loop**, nor a tier-2 PR whose Pre-flight notes do not record its second full review pass, nor any PR with an unresolved MUST-FIX or a `--proceed-anyway` override. A non-zero exit from `merge-tier` counts as tier 3. Leave it `pr_pending` — its body already states the tier and asks the owner to merge — and name it in the halt summary. Those tasks keep the close pending until they merge.
 
 ## Complete (only on `--no-pr`)
 
