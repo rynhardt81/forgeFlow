@@ -21,7 +21,10 @@ import os
 import re
 import shlex
 import sys
-import threading
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from _hooklib import read_stdin_to_eof  # noqa: E402  (blocking read: a guard never decides on half an envelope)
 
 # Options of `git commit` that take a separate value, so the value is skipped.
 _VALUE_OPTS = {"-m", "-F", "-C", "-c", "-t", "--author", "--date", "--file", "--message"}
@@ -85,31 +88,8 @@ def reason(command: str) -> str | None:
     return None
 
 
-def _read_all(timeout: float = 3.0) -> str | None:
-    """Blocking read to EOF, so a large envelope is never cut short.
-
-    The shared non-blocking reader can stop mid-envelope on a big command.
-    None = nothing arrived within the timeout (a manual run on an idle pipe).
-    """
-    chunks: list[bytes] = []
-    done = threading.Event()
-
-    def pump() -> None:
-        fd = sys.stdin.fileno()
-        while chunk := os.read(fd, 65536):
-            chunks.append(chunk)
-        done.set()
-
-    threading.Thread(target=pump, daemon=True).start()
-    if not done.wait(timeout):
-        if chunks:  # partial envelope, no EOF: fail closed
-            raise TimeoutError("envelope cut off before EOF")
-        return None
-    return b"".join(chunks).decode("utf-8", "replace")
-
-
 def _verdict() -> str | None:
-    raw = _read_all()
+    raw = read_stdin_to_eof()
     if raw is None or not raw.strip():
         return None  # no envelope: not a tool call
     envelope = json.loads(raw)
