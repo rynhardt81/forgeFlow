@@ -3,11 +3,15 @@
 
 Approves exactly, as the whole command:
   git push [-u | --set-upstream] origin <feature|fix>/<name>
-      — only while origin has one push URL equal to its configured fetch URL
-        (a pushurl or (push)insteadOf in any config file redirects it: asks)
+      — only when <name> is a local branch and not also a tag, origin has
+        one push URL equal to its configured fetch URL (no (push)insteadOf
+        rewrite), and no origin or push setting outside a short known list
+        is set in any config file (push.followTags, remote.origin.receivepack,
+        .vcs, .push, .pushurl, .mirror all ask)
   git checkout -b <feature|fix>/<name>      git switch -c <feature|fix>/<name>
-  gh pr create [flags]   — alone, no -R/--repo/-H/--head/--web, on such a
-      branch already on origin with nothing left to push (gh pushes otherwise)
+  gh pr create [flags]   — alone, with only known-safe flags (title, body,
+      body file, base, labels, reviewers, draft, fill; each its own token, so
+      `-dR` asks), on such a branch whose HEAD origin already holds
 where <name> is letters, digits, `.`, `_`, `-`, `/` (no `..`, no `//`).
 Asks (fail closed) for the forms it recognises: a command that names `git`
 or `gh` and `push` after quotes and backslashes are dropped (the default
@@ -90,7 +94,8 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     if _ALLOW.fullmatch(command.strip()):
         # Allow the push only while origin pushes where it fetches: a pushurl,
         # (push)insteadOf or second URL set in any config file redirects it.
-        if command.strip().startswith("git push") and not _origin_is_plain(here):
+        if command.strip().startswith("git push") and not (
+                _origin_is_plain(here) and _is_local_branch(command.split()[-1], here)):
             return "ask"
         return "allow"
     if _plain(command):
@@ -150,28 +155,74 @@ def _remote_writes(text: str) -> bool:
     return False
 
 
+# `gh pr create` flags allowed unattended, each as its own token (a short-flag
+# cluster like `-dR` asks): nothing that names another repo, head or editor.
+_GH_BOOL = {"--fill", "-f", "--fill-first", "--fill-verbose", "--draft", "-d",
+            "--no-maintainer-edit", "--dry-run"}
+_GH_VALUED = {"--title", "-t", "--body", "-b", "--body-file", "-F", "--base", "-B", "--label", "-l",
+              "--assignee", "-a", "--reviewer", "-r", "--milestone", "-m", "--project", "-p"}
+
+
 def _lone_gh_pr_create(command: str) -> bool:
-    """`gh pr create [flags]` and nothing else: no expansion, operator or
-    newline, and no flag that points it at another repo or branch."""
-    if re.search(r"[\n\r$`#]", command):
+    """`gh pr create` with only known-safe flags, and nothing else: no
+    expansion, operator or newline."""
+    if re.search(r"[\n\r$`]", command):
         return False
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()")
         lexer.whitespace_split = True
+        lexer.commenters = ""  # `#` is checked as a word like any other
         tokens = list(lexer)
     except ValueError:
         return False
     if tokens[:3] != ["gh", "pr", "create"] or any(re.fullmatch(r"[;&|<>()]+", t) for t in tokens):
         return False
-    return not any(t.startswith(("-R", "-H", "--repo", "--head", "-w", "--web")) for t in tokens[3:])
+    i, rest = 0, tokens[3:]
+    while i < len(rest):
+        t = rest[i]
+        if t in _GH_BOOL:
+            i += 1
+        elif t in _GH_VALUED and i + 1 < len(rest):
+            i += 2
+        elif t.startswith("--") and "=" in t and t.split("=", 1)[0] in _GH_VALUED:
+            i += 1
+        else:
+            return False
+    return True
+
+
+# The only origin and push settings an allowed push may run with; anything
+# else (push.followTags, remote.origin.receivepack, .vcs, .push, .pushurl,
+# .mirror) changes what the push sends or runs, so it asks.
+_PUSH_CONFIG_OK = {"remote.origin.url", "remote.origin.fetch", "remote.origin.gh-resolved",
+                   "remote.origin.prune", "push.default", "push.autosetupremote"}
+
+
+def _is_local_branch(name: str, cwd: str) -> bool:
+    """`name` is a local branch and not also a tag (a tag push can start release CI)."""
+    def ref_exists(ref: str) -> bool:
+        return subprocess.run(["git", "show-ref", "--verify", "--quiet", ref], cwd=cwd,
+                              capture_output=True, timeout=2).returncode == 0
+    try:
+        return ref_exists(f"refs/heads/{name}") and not ref_exists(f"refs/tags/{name}")
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _origin_is_plain(cwd: str) -> bool:
-    """origin has one push URL and it is its configured fetch URL, unrewritten."""
+    """origin has one push URL and it is its configured fetch URL, unrewritten,
+    and no origin or push setting outside _PUSH_CONFIG_OK is set in any scope."""
     try:
         def git(*args: str) -> str:
             return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
                                   timeout=2, check=True).stdout.strip()
+        found = subprocess.run(["git", "config", "--get-regexp", r"^(remote\.origin|push)\."],
+                               cwd=cwd, capture_output=True, text=True, timeout=2)
+        if found.returncode not in (0, 1):  # 1: nothing set
+            return False
+        if any(line.split(" ", 1)[0].lower() not in _PUSH_CONFIG_OK
+               for line in found.stdout.splitlines()):
+            return False
         urls = git("remote", "get-url", "--push", "--all", "origin").splitlines()
         return len(urls) == 1 and urls[0] == git("config", "--get", "remote.origin.url")
     except (OSError, subprocess.SubprocessError):
@@ -179,10 +230,9 @@ def _origin_is_plain(cwd: str) -> bool:
 
 
 def _nothing_to_push(command: str, cwd: str) -> bool:
-    """True when `gh pr create` would push nothing: no --head, the current
-    branch is a ticket branch, and it matches origin/<same name> exactly."""
-    if re.search(r"(^|\s)(-H|--head)(\s|=|$)", command):
-        return False
+    """True when `gh pr create` would push nothing: the current branch is a
+    ticket branch and HEAD is what origin/<same name> holds (pushed with or
+    without -u)."""
 
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
@@ -190,8 +240,7 @@ def _nothing_to_push(command: str, cwd: str) -> bool:
     try:
         branch = git("symbolic-ref", "--short", "HEAD")
         return bool(re.fullmatch(_BRANCH, branch)) \
-            and git("rev-parse", "--abbrev-ref", "@{u}") == f"origin/{branch}" \
-            and git("rev-parse", "HEAD") == git("rev-parse", "@{u}")
+            and git("rev-parse", "HEAD") == git("rev-parse", f"refs/remotes/origin/{branch}")
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -261,7 +310,8 @@ def _decision() -> tuple[str, str] | None:
     if verdict == "allow":
         return verdict, "a ticket-branch step an unattended run may take"
     if verdict == "ask":
-        return verdict, "a push that is not `git push [-u] origin feature/<name>` or `fix/<name>`"
+        return verdict, ("push gate: not a ticket-branch push to a plain origin, or a lone "
+                         "`gh pr create` with nothing left to push (hooks/forge/ticket-branch-guard.py)")
     return None
 
 

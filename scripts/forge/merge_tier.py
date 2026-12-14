@@ -52,14 +52,21 @@ _CONTROL = re.compile(
     # build and app config that runs, and agent instructions that steer the build
     r"|[^/]*\.config\.[cm]?[jt]s|\.(eslint|babel|prettier|stylelint)rc[^/]*|settings\.py|conf\.py"
     r"|CLAUDE[^/]*\.md|AGENTS[^/]*\.md|GEMINI[^/]*\.md|CONVENTIONS\.md|\.cursorrules|\.clinerules"
-    r"|copilot-instructions\.md)$"
+    r"|copilot-instructions\.md|compose\.ya?ml|Containerfile[^/]*|[^/]*\.lockb|fly\.toml|wrangler\.toml"
+    r"|pnpm-workspace\.yaml|Chart\.yaml|flake\.nix|renovate\.json5?|\.gitmodules)$"
+    r"|(^|/)requirements/[^/]*\.txt$|(^|/)db/changelog/"
     # any dot-directory (.cursor/, .yarn/releases, .mvn/wrapper), scripts and vendored code
     r"|(^|/)\.[^/]+/|(^|/)(scripts|bin|vendor|third_party)/",
     re.IGNORECASE,
 )
-# Docs by extension only: `.mdx` renders as app code, `README.py` runs.
-_DOC = re.compile(r"\.(md|rst|adoc)$", re.IGNORECASE)
-_TEST = re.compile(r"(^|/)(tests?|__tests__|spec|e2e)/|(^|/)test_[^/]+$|[._-](test|spec)\.[^/]+$",
+# Tier 1 is an allowlist. Docs: .md/.rst/.adoc under docs/ (not agent memory,
+# which loads into every session) or a README/CHANGELOG/CONTRIBUTING anywhere;
+# `.mdx` renders as app code, `README.py` runs, `skills/x/SKILL.md` steers an
+# agent. Tests: code inside a tests/, __tests__/ or e2e/ folder — not a name
+# that looks like one (`ab-test.ts`, `test_mode.py`, `app/test/page.tsx` ship).
+_DOC = re.compile(r"((^|/)docs/(?!project-memory/)[^\n]*|(^|/)(README|CHANGELOG|CONTRIBUTING)[^/]*)"
+                  r"\.(md|rst|adoc)$", re.IGNORECASE)
+_TEST = re.compile(r"(^|/)(tests|__tests__|e2e)/[^\n]*\.(py|[cm]?[jt]sx?|go|rb|rs|java|kts?|php|cs)$",
                    re.IGNORECASE)
 
 

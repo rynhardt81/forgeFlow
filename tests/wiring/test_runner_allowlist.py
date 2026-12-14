@@ -108,11 +108,14 @@ def _one(cmd: str) -> str:
     return "default"
 
 
+_FIXTURE = tempfile.TemporaryDirectory()  # removed at exit
+
+
 @functools.cache
 def _pushed_ticket_branch() -> str:
     """The loop's state at `gh pr create`: a ticket branch already on origin
     (create-pr pushes first), so the hook's nothing-left-to-push check holds."""
-    root = Path(tempfile.mkdtemp())
+    root = Path(_FIXTURE.name)
     work = root / "work"
 
     def run(*a, cwd=None):
@@ -122,6 +125,8 @@ def _pushed_ticket_branch() -> str:
     run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "x", cwd=work)
     run("git", "remote", "add", "origin", str(root / "origin.git"), cwd=work)
     run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
+    for b in ("feature/T101-login", "fix/T102-null-total"):  # the routine pushes name these
+        run("git", "branch", b, cwd=work)
     return str(work)
 
 
