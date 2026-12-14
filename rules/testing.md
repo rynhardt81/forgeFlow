@@ -54,10 +54,11 @@ Degenerate inputs to reach for, by argument type:
 - **State** — same operation applied twice (idempotency), on an already-deleted / tombstoned record, on self (self-reference, self-deactivation), concurrent/interleaved.
 - **Money & security paths** — get the widest adversarial set, no exceptions: overflow, rounding, unauthorized caller, replayed request.
 
-Two cases a trial (Dec 2026) found green suites missing:
+Three cases a trial (Dec 2026) found green suites or judges missing:
 
 - **A limit enforced in more than one layer is tested just past every layer** — the app's check, the framework's request-body cap, the proxy's limit. Why: a test at the app's limit + 1 byte passed while a slightly larger upload hit the framework's lower body cap first and crashed instead of returning the app's error.
 - **Browser tests run on the URL the README tells people to open** (`127.0.0.1` vs `localhost`, port, path). Why: a dev server that blocks scripts from an origin it does not expect made uploads silently do nothing on the documented URL while the tests, on another origin, passed.
+- **Every reader of a row-capped API pages** — tests, scripts and acceptance judges included: request until a page comes back short (or empty), or assert the total count separately. Why: an API capped reads at 1,000 rows by design; the app paged, but a judge that read one page misread 7 scenarios as failures. A test that seeds more rows than one page is the check that the cap is honoured.
 
 Not a per-function suite mandate — one runnable adversarial case per critical-path function, chosen for the input class most likely to break it. Trivial pure one-liners are exempt (YAGNI applies to tests too). Project-specific degenerate-input lists go in `rules/testing.local.md`.
 
