@@ -10,7 +10,7 @@ paths:
 
 > **Loaded when Claude reads a file matching `paths:` above** — via Read, Write, Edit or a single-file Bash read (`cat`, `head`); not at session start. Binding. Keep it short: opt-in depth belongs in a skill or `reference/`. See CONTRIBUTING.md "The rules budget".
 >
-> Hooks are Python scripts firing on Claude Code lifecycle events. **Advisory only** — surface info or auto-fix trivial drift; the one blocking hook is the Stop check. **No hook may spawn an LLM subprocess.**
+> Hooks are Python scripts firing on Claude Code lifecycle events. **Advisory**, except three gates: the Stop check, the no-verify guard (blocks skipping git hooks) and the ticket-branch guard (allows exactly a feature/fix push or branch creation, asks for every other push; `onFailure: block`, so a crash never waves a push through). **No hook may spawn an LLM subprocess.**
 
 ## Events wired in `hooks/settings.json`
 
@@ -21,6 +21,8 @@ paths:
 | `PostToolUse` | `Write` &#124; `Edit` | `forge/consistency-banner.py --fix --json` | Re-check consistency on every write |
 | `SessionEnd` | (any) | `session/session-end-cleanup.py` | Archive session files atomically |
 | `Stop` | (any) | `session/stop-check.py` | Block the turn from ending while `git config forge.check.*` commands fail |
+| `PreToolUse` | `Bash` | `forge/no-verify-guard.py` | Block `--no-verify`, `commit -n` and git-hook overrides |
+| `PreToolUse` | `Bash` | `forge/ticket-branch-guard.py` | Push gate for unattended runs (`skills/run-epic/AUTONOMY.md` → Runner allowlist) |
 
 Validator hooks bind per-agent and per-skill via `hooks:` frontmatter in `agents/*.md` and `skills/*/SKILL.md`. On `PostToolUse` events their advice is emitted as `hookSpecificOutput.additionalContext` so the model actually receives it.
 

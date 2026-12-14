@@ -44,7 +44,7 @@ def _plain(command: str) -> bool:
     """One routine command and nothing else: no newline or carriage return
     (bash runs each line), no `$` or backtick (any expansion can run or spell
     a command), no unquoted operator."""
-    if re.search(r"[\n\r$`]", command):
+    if re.search(r"[\n\r$`#]", command):  # `#`: shlex and bash disagree on comments
         return False
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()")
@@ -73,8 +73,10 @@ def decide(command: str) -> str | None:
         return "ask"
     if (has_git or has_push) and re.search(r"[$`]", command):
         return "ask"
-    if has_git and re.search(r"\bremote\s+(set-url|add|rename)\b", text):
-        return "ask"  # repointing origin redirects an allowed push
+    # Repointing origin redirects an allowed push: remote commands and URL config.
+    if has_git and re.search(r"\bremote\s+(set-url|add|rename|set-branches)\b"
+                             r"|\bremote\.\S*url\b|insteadof|\burl\.", text):
+        return "ask"
     return None
 
 

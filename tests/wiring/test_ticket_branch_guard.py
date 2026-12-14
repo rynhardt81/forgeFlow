@@ -84,6 +84,10 @@ def test_ticket_branch_steps_are_allowed(cmd):
     "git config url.x.pushInsteadOf y",
     "git config remote.origin.push refs/heads/x:refs/heads/main",
     "git remote set-url origin https://evil.example/x.git",
+    "git config remote.origin.url https://evil.example/x.git",
+    "git config url.https://evil.example/.insteadOf https://github.com/",
+    "git add x # \ngit push origin main",
+    "git commit -m 'x' #; git push origin main",
 ])
 def test_every_other_push_asks(cmd):
     assert decide(cmd) == "ask", cmd
