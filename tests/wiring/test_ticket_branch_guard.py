@@ -97,6 +97,8 @@ def test_ticket_branch_steps_are_allowed(cmd):
     "git config --rename-section remote.origin remote.old",
     "git -C . config core.hooksPath /tmp/x",
     "git remote rename origin old",
+    "sh <<'EOF'\ngit push origin main\nEOF",            # a heredoc fed to a shell is a script
+    "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\"; git push origin main",
 ])
 def test_every_other_push_asks(cmd):
     assert decide(cmd) == "ask", cmd
@@ -128,6 +130,14 @@ def test_a_guard_whose_library_is_missing_still_stops(tmp_path):
     "git remote -v",
     "git remote",
     "git diff config/app.ts",
+    # the framework's own routine commands (E97 review: these must not stall a run)
+    "git commit -m \"$(cat <<'EOF'\nfeat: include the push gate\n\nCo-Authored-By: a\nEOF\n)\"",
+    "git config forge.reviewBot",
+    "git config --get-regexp forge.check",
+    'gh pr view 3 --json body --jq .body | grep -qF -- "$(git config forge.reviewBot)" || echo MISSING',
+    'git diff "$BASE"...HEAD',
+    "git log -- src/url.ts",
+    "git log --oneline origin/main..HEAD",
 ])
 def test_anything_else_gets_no_decision(cmd):
     assert decide(cmd) == "none", cmd

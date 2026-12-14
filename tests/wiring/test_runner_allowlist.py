@@ -26,6 +26,7 @@ FORGE = "python3 .claude/scripts/forge/forge.py"
 # Every Bash allow rule the framework may ship. Anything else is a review item.
 PERMITTED = {
     f"Bash({FORGE} *)",
+    "Bash(python3 .claude/scripts/preflight/preflight.py *)",
     "Bash(git add *)", "Bash(git commit *)",
     "Bash(gh pr create *)", "Bash(gh pr view *)", "Bash(gh pr checks *)",
     "Bash(gh pr diff *)", "Bash(gh pr list *)",
@@ -129,6 +130,46 @@ def test_routine_loop_steps_never_prompt(cmd):
 @pytest.mark.parametrize("cmd", NEVER)
 def test_never_allowed_steps_still_stop(cmd):
     assert decide(cmd) != "allow", cmd
+
+
+# The merge step's commands prompt by design (AUTONOMY.md → Not covered / Never allowed).
+_DOCUMENTED_PROMPTS = ("gh pr merge", "git checkout \"<target>\"", "git pull --ff-only")
+
+
+def _fenced_commands(*files: str, text: str | None = None) -> list[str]:
+    out = []
+    for f in files:
+        fence, held = False, ""
+        body = text if text is not None else (REPO_ROOT / f).read_text(encoding="utf-8")
+        for line in body.splitlines():
+            if line.lstrip().startswith("```"):
+                fence, held = not fence, ""
+                continue
+            line = held + line.strip()
+            if fence and line.endswith("\\"):
+                held = line[:-1] + " "  # a continued line is one command
+                continue
+            held = ""
+            cmd = re.sub(r"\s+#.*$", "", line)
+            if fence and re.match(r"(python3|git|gh)\s", cmd):
+                out.append(cmd)
+    return out
+
+
+def test_the_old_jq_pick_would_have_failed():
+    old = "```bash\npython3 .claude/scripts/forge/forge.py task ls --epic E1 --ready --json \\\n  | jq -r '.[0].id'\n```"
+    (cmd,) = _fenced_commands("x", text=old)
+    assert decide(cmd) != "allow"
+
+
+@pytest.mark.parametrize("cmd", _fenced_commands("skills/run-epic/LOOP.md", "skills/create-pr/SKILL.md"))
+def test_every_command_the_loop_documents_runs_unprompted(cmd):
+    """Built from the docs, not hand-picked: a new routine step without an
+    allow rule fails here instead of stalling an unattended run."""
+    if cmd.startswith(_DOCUMENTED_PROMPTS):
+        assert decide(cmd) != "allow", cmd
+    else:
+        assert decide(cmd) == "allow", cmd
 
 
 def test_dry_run_table(capsys):

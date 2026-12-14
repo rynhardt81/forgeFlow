@@ -9,11 +9,10 @@ Anything that writes, commits, pushes, merges or opens a PR runs as its own Bash
 ## Pick
 
 ```bash
-python3 .claude/scripts/forge/forge.py task ls --epic <E##> --ready --json \
-  | jq -r '[.[] | select((.category // "") | startswith("decision:") | not)][0].id'
+python3 .claude/scripts/forge/forge.py task ls --epic <E##> --ready --json
 ```
 
-Highest-priority ready task wins; tie-break lowest ID (oldest first). `null` → no ready tasks → exit the loop.
+Read the JSON: the first entry whose `category` does not start with `decision:` is the task. (No `jq` pipe: it would need its own allow rule, and an unattended run would stop on it.) Highest-priority ready task wins; tie-break lowest ID (oldest first). No such entry → no ready tasks → exit the loop.
 
 **With `--parallel`, the primary comes from `forge task batch --epic <E##> --max-agents <n> --json` instead**, never from the query above: that query releases a task once its dependency's PR is open, but a parallel batch waits until the dependency is merged. `primary` null with tasks under `held` → nothing can start until a held dependency merges: halt with reason `waiting-on-merge` and list the held tasks in the halt summary.
 
