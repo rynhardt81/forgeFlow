@@ -5,21 +5,21 @@
 ## Per-iteration shape
 
 1. **Reap finished agents first.** Integrate results from agents spawned in prior iterations: their `pr_pending` flips, the follow-up tasks they filed, lock release. A failed agent run ticks the consecutive-failure counter.
-2. **Select parallelizable tasks.** From the current ready set, pick tasks whose `scope-dirs`/`scope-files` overlap neither the primary task nor each other. Tasks without scope declarations are treated as conflicting with everything — they stay in the main loop. While selecting, classify each task's effort tier (E1–E4) from its body + scope — it feeds the model route below.
-3. **Cap** the batch at `--max-agents` (default 3), clamped to the environment's concurrency cap when that is lower. The cap is a ceiling, not a target. Check spawn-budget headroom first — guardrails §5 (see the Index in SKILL.md); `--max-agents` bounds the batch, not the run.
+2. **Select the batch with the CLI, not by eye:** `python3 .claude/scripts/forge/forge.py task batch --epic <E##> --max-agents <n> --json`. In parallel mode this replaces the loop's Pick step: `primary` is the main loop's task, `parallel` the tasks to spawn, `held` each skipped task with its reason. It is stricter than the serial queue, and each rule is tested (`tests/forge/test_parallel_batch.py`):
+   - **A dependency counts only once it is `completed` (merged).** The serial queue releases it at `pr_pending`, but a worktree starts from the default branch, so a dependant spawned then builds without its dependency's code.
+   - **Scope-disjoint:** declared `scope-dirs`/`scope-files` overlap neither the primary nor each other; a task with no declared scope stays in the main loop.
+   - **One migration task per batch:** two tasks whose scope touches a migrations folder never run together, because parallel migrations collide on name and order.
+3. **Cap** the batch at `--max-agents` (default 3), clamped to the environment's concurrency cap when that is lower (pass the clamped value to `task batch`). The cap is a ceiling, not a target. Check spawn-budget headroom first — guardrails §5 (see the Index in SKILL.md); `--max-agents` bounds the batch, not the run.
 4. **Spawn each** as a background agent in an isolated worktree:
 
    ```
    Task tool:
-   - subagent_type: by tier, per the (model, effort) table in
-     skills/_shared/model-routing.md:
-       E1 → "worker-e1" (haiku @ low)
-       E2 → "worker-e2" (sonnet @ medium)
-       E3 → "general-purpose", no model (inherits the session model and effort)
-     Hard floors override: a gate-domain task always goes to "general-purpose"
-     at the session model, never to a worker. The workers exist because the
-     Agent tool takes `model` only — effort comes from a named agent's
-     `effort:` frontmatter. State the tier and route you used.
+   - subagent_type: "general-purpose", no model: every build ticket runs at
+     the session model and effort. No down-routing to worker-e1/worker-e2 by
+     default: a cheaper tier is used only where model-routing.local.md records
+     a measured run showing it does as well on this project's tickets
+     (skills/_shared/model-routing.md → Parallel build tickets). State the
+     route you used.
    - description: "T### : <task name>"
    - isolation: "worktree"
    - run_in_background: true
@@ -58,7 +58,11 @@ forge task ls --epic <E##> --status pr_pending --json          # completed agent
 forge task ls --epic <E##> --locked-by <session-id>-agent-* --json  # still running / stalled
 ```
 
-plus the heartbeat per active agent branch. Completed → integrate (their auto-filed follow-ups already sit in the same epic). Failed or stalled-past-heartbeat → tick the consecutive-failure counter, release the lock, do not retry automatically. **Stalled** has a deadline: no new commit or heartbeat for 20 minutes → stop the agent (`TaskStop`) and count it failed; never end a turn waiting on it (`_shared/implementer-rules.md` §6). One exception on routing: when the failed agent was down-routed (E1/E2 model per [model-routing](../_shared/model-routing.md)), the task re-enters the ready set flagged to run at the session model on its next pick — the counter still ticks, and a session-model failure is final.
+plus the heartbeat per active agent branch. Completed → integrate (their auto-filed follow-ups already sit in the same epic). Failed or stalled-past-heartbeat → tick the consecutive-failure counter, release the lock, do not retry automatically. **Stalled** has a deadline: no new commit or heartbeat for 20 minutes → stop the agent (`TaskStop`) and count it failed; never end a turn waiting on it (`_shared/implementer-rules.md` §6). Where a measured override did down-route the failed agent, the task re-enters the ready set flagged to run at the session model on its next pick — the counter still ticks, and a session-model failure is final.
+
+## Merge conflict: rebase and re-run
+
+Parallel branches land one after another, so a later one can conflict with, or silently break against, an earlier merge. When a PR from a parallel branch conflicts at merge time (or its base has moved since its last green run): rebase the branch onto the current default branch, resolve the conflict, and **re-run the full suite on the rebased head** before it merges. A green run from before the rebase never counts. A rebase that changes code the reviewers saw gets the fix-diff re-review (the loop's Review step). Each step is its own Bash call.
 
 ## When to use / when to skip
 

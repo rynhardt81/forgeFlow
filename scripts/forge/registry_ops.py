@@ -885,6 +885,61 @@ def _scopes_overlap(a: dict | None, b: dict | None) -> bool:
     return False
 
 
+def queue_order_key(registry: dict[str, Any]):
+    """Sort key for "what next?": epic priority, task priority, then id."""
+    epic_prio = {e.get("id"): priority_rank(e.get("priority")) for e in registry.get("epics", [])}
+    return lambda t: (epic_prio.get(t.get("epic"), DEFAULT_EPIC_PRIORITY),
+                      priority_rank(t.get("priority")), t.get("id", ""))
+
+
+def _touches_migrations(scope: dict | None) -> bool:
+    return any("migrat" in p.lower() or p.lower() == "alembic"
+               for parts, _ in _scope_paths(scope) for p in parts)
+
+
+def parallel_batch(registry: dict[str, Any], epic: str, *, max_agents: int) -> dict[str, Any]:
+    """What `/run-epic --parallel` may dispatch together this iteration.
+
+    Stricter than the serial queue: a dependency counts only once `completed`
+    (merged), because a worktree agent starts from the default branch; batch
+    members need a declared scope disjoint from the primary and each other;
+    at most one task in the whole batch touches a migrations folder.
+    """
+    by_id = {t.get("id"): t for t in registry.get("tasks", [])}
+    candidates = sorted(
+        (t for t in registry.get("tasks", [])
+         if t.get("epic") == epic and t.get("status") == "ready"
+         and not str(t.get("category") or "").startswith("decision:")),
+        key=queue_order_key(registry),
+    )
+    primary, chosen, held = None, [], []
+    for t in candidates:
+        unmerged = [d for d in t.get("dependencies") or []
+                    if (by_id.get(d) or {}).get("status") != "completed"]
+        if unmerged:
+            d = unmerged[0]
+            reason = f"dependency {d} is {(by_id.get(d) or {}).get('status', 'missing')}, not merged"
+        elif primary is None:
+            primary = t
+            continue
+        elif not _scope_paths(t.get("scope")):
+            reason = "no declared scope: main loop only"
+        elif clash := next((o for o in [primary, *chosen]
+                            if _scopes_overlap(t.get("scope"), o.get("scope"))), None):
+            reason = f"scope overlaps {clash.get('id')}"
+        elif _touches_migrations(t.get("scope")) and any(
+                _touches_migrations(o.get("scope")) for o in [primary, *chosen]):
+            reason = "a migration task is already in this batch"
+        elif len(chosen) >= max_agents:
+            reason = f"batch is full (--max-agents {max_agents})"
+        else:
+            chosen.append(t)
+            continue
+        held.append({"id": t.get("id"), "reason": reason})
+    return {"primary": primary and primary.get("id"),
+            "parallel": [t.get("id") for t in chosen], "held": held}
+
+
 def lock_task(
     registry_path: Path,
     project_root: Path,
