@@ -24,7 +24,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from _hooklib import read_stdin_to_eof  # noqa: E402  (blocking read: a guard never decides on half an envelope)
+try:  # a failed import must still block, not crash past the guard (exit 1 never blocks)
+    from _hooklib import read_stdin_to_eof  # blocking read: never decide on half an envelope
+except Exception as _import_error:  # noqa: BLE001
+    def read_stdin_to_eof(timeout: float = 3.0, _e=_import_error):  # type: ignore[misc]
+        raise RuntimeError(f"hook library unavailable: {_e}")
 
 # Options of `git commit` that take a separate value, so the value is skipped.
 _VALUE_OPTS = {"-m", "-F", "-C", "-c", "-t", "--author", "--date", "--file", "--message"}

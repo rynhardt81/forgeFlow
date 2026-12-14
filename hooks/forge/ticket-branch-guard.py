@@ -5,9 +5,13 @@ Approves exactly, as the whole command:
   git push [-u | --set-upstream] origin <feature|fix>/<name>
   git checkout -b <feature|fix>/<name>      git switch -c <feature|fix>/<name>
 where <name> is letters, digits, `.`, `_`, `-`, `/` (no `..`, no `//`).
-Asks for every other command that names both `git` and `push` (fail closed:
-the default branch, HEAD, refspecs, force, delete, mirror, abbreviated
-options like `--mirr`, other remotes, chains, wrappers like `env git push`).
+Asks (fail closed) for every other command that names both `git` and `push`
+after quotes and backslashes are dropped (the default branch, HEAD, refspecs,
+force, delete, mirror, `--mirr`, other remotes, chains, `env git push`), for
+an expansion next to either word, and for any `git config` or `git remote`
+write (they can repoint an allowed push). A lone `git commit`, `git add` or
+forge CLI call with no newline, `$`, backtick, `#` or operator is exempt, so
+a message or path that says "push" does not stall a run.
 Says nothing about anything else, so the permission rules decide. Settings
 ask/deny rules still apply over this hook's allow. Not covered: a git alias
 for push already in the user's gitconfig (`git pu`).
@@ -27,7 +31,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from _hooklib import read_stdin_to_eof  # noqa: E402  (blocking, deadline: never half an envelope)
+try:  # a failed import must still ask, not crash past the guard
+    from _hooklib import read_stdin_to_eof  # blocking, deadline: never half an envelope
+except Exception as _import_error:  # noqa: BLE001
+    def read_stdin_to_eof(timeout: float = 3.0, _e=_import_error):  # type: ignore[misc]
+        raise RuntimeError(f"hook library unavailable: {_e}")
 
 _BRANCH = r"(?:feature|fix)/(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]*[A-Za-z0-9_-]"
 _ALLOW = re.compile(
@@ -35,9 +43,10 @@ _ALLOW = re.compile(
     rf"|git (?:checkout -b|switch -c) {_BRANCH}"
 )
 # Routine single commands whose arguments may say "push" (a commit message, a
-# path like src/push/notify.ts, a task name) without pushing anything.
-_PLAIN = {("git", "commit"), ("git", "add"), ("git", "diff"), ("git", "log"), ("git", "show"),
-          ("git", "status"), ("python3", ".claude/scripts/forge/forge.py")}
+# path like src/push/notify.ts, a task name) without pushing anything. Not
+# git log/diff/show: their --output=<file> writes any text anywhere
+# (.git/config, a git hook), so they get no exemption.
+_PLAIN = {("git", "commit"), ("git", "add"), ("python3", ".claude/scripts/forge/forge.py")}
 
 
 def _plain(command: str) -> bool:
@@ -73,9 +82,13 @@ def decide(command: str) -> str | None:
         return "ask"
     if (has_git or has_push) and re.search(r"[$`]", command):
         return "ask"
-    # Repointing origin redirects an allowed push: remote commands and URL config.
-    if has_git and re.search(r"\bremote\s+(set-url|add|rename|set-branches)\b"
-                             r"|\bremote\.\S*url\b|insteadof|\burl\.", text):
+    # Repointing origin redirects an allowed push. A key list cannot be complete
+    # (include.path, --file, --rename-section...), so every `git config` and
+    # every `git remote` but its read-only forms asks; so does URL config inline.
+    sub = r"\bgit(?:\s+-\S+(?:\s+\S+)?)*?\s+"
+    if has_git and (re.search(sub + r"config\b", text)
+                    or re.search(sub + r"remote\b(?!\s+(?:-v|get-url|show)\b|\s*$)", text)
+                    or re.search(r"\bremote\.\S*url\b|insteadof|\burl\.|\binclude", text)):
         return "ask"
     return None
 

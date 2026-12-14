@@ -88,9 +88,33 @@ def test_ticket_branch_steps_are_allowed(cmd):
     "git config url.https://evil.example/.insteadOf https://github.com/",
     "git add x # \ngit push origin main",
     "git commit -m 'x' #; git push origin main",
+    "git commit -m wip#; git push origin main",
+    # git log/diff/show --output writes any text anywhere: no exemption
+    'git log -1 --format=[remote%x20"origin"]%n%x09pushurl=https://x.invalid --output=.git/config',
+    "git diff -- src/push.ts",
+    "git config include.path ../evil.cfg",
+    "git config --file .git/config remote.origin.pushurl x",
+    "git config --rename-section remote.origin remote.old",
+    "git -C . config core.hooksPath /tmp/x",
+    "git remote rename origin old",
 ])
 def test_every_other_push_asks(cmd):
     assert decide(cmd) == "ask", cmd
+
+
+def test_a_guard_whose_library_is_missing_still_stops(tmp_path):
+    """The reader moved into _hooklib: an import failure must not crash past the gate."""
+    import shutil
+    (tmp_path / "forge").mkdir()
+    for name in ("ticket-branch-guard.py", "no-verify-guard.py"):
+        shutil.copy(HOOK.parent / name, tmp_path / "forge" / name)  # no _hooklib.py beside them
+    env = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push origin main"}})
+    gate = subprocess.run([sys.executable, str(tmp_path / "forge" / "ticket-branch-guard.py")],
+                          input=env, text=True, capture_output=True, timeout=10)
+    assert json.loads(gate.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
+    guard = subprocess.run([sys.executable, str(tmp_path / "forge" / "no-verify-guard.py")],
+                           input=env, text=True, capture_output=True, timeout=10)
+    assert guard.returncode == 2, guard.stderr
 
 
 @pytest.mark.parametrize("cmd", [
@@ -100,9 +124,10 @@ def test_every_other_push_asks(cmd):
     "ls -la",
     "git commit -m 'fix the push gate'",   # a lone commit may say "push" in its message
     "git add src/push/notify.ts",            # routine steps on a project with push notifications
-    "git diff -- src/push.ts",
     'python3 .claude/scripts/forge/forge.py task add T9 --epic E1 --name "git push retry"',
     "git remote -v",
+    "git remote",
+    "git diff config/app.ts",
 ])
 def test_anything_else_gets_no_decision(cmd):
     assert decide(cmd) == "none", cmd
