@@ -677,8 +677,10 @@ _SEARCH = {
                     "--word-regexp", "--invert-match", "--count", "--only-matching", "--quiet",
                     "--extended-regexp", "--fixed-strings", "--perl-regexp", "--no-messages",
                     "--with-filename", "--no-filename"},
+        # --color/--colour take a value only as `--color=WHEN`, so they are flags here.
+        long_flags_extra={"--color", "--colour"},
         long_valued={"--include", "--exclude", "--exclude-dir", "--max-count", "--context",
-                     "--after-context", "--before-context", "--color", "--colour"},
+                     "--after-context", "--before-context"},
         long_paths=set()),
     "fd": dict(
         flags="HIuaLsil0pgF", valued="teEdjcS", source="",
@@ -723,7 +725,7 @@ def _read_operands(name: str, args: List[str]) -> List[str]:
                 i += 0 if has_value else 1
             elif key == "--files" and name == "rg":
                 from_option = True
-            elif key in spec["long_flags"]:
+            elif key in spec["long_flags"] or key in spec.get("long_flags_extra", ()):
                 pass
             elif key in spec["long_valued"]:
                 i += 0 if has_value else 1
@@ -890,7 +892,11 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             why = _unresolved(target, cwd, root, assigned)
             if why:
                 asked = asked or f"input redirect {target}: {why}"
-        hit = _hit(words[1:] + reads + writes, zero, cwd, root)
+        # Glob every word against the disk, except for the search tools, whose
+        # non-operand words are patterns (their file operands are globbed below).
+        head = os.path.basename(words[0]) if words else ""
+        globbed = head not in _SEARCH and head != "find"
+        hit = _hit(words[1:] + reads + writes, zero, cwd, root, expand=globbed)
         if hit:
             return "block", f"Blocked: zero-access path {hit}"
         hit = _hit(writes, read_only + no_delete, cwd, root)

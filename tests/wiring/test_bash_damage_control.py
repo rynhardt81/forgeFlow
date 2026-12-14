@@ -349,6 +349,7 @@ BYPASSES = {
     "rg -r takes a value": ("rg -r -m x ${N:-.e}nv", "ask"),
     "abbreviated GNU long option": ("grep --fil=pats ${N:-.e}nv", "ask"),
     "fd --search-path is a path": ("fd -H --search-path ${N:-~/.s}sh", "ask"),
+    "grep --color takes a value only with =": ("grep --color x ${N:-.e}nv", "ask"),
 }
 
 
@@ -387,6 +388,8 @@ def test_pattern_values_are_not_expanded_as_paths(tmp_path):
                 "find . -maxdepth 1 -name '*.json'", "fd -g '*.json'"):
         assert verdict(cmd) == "allow", cmd
     assert verdict("cat *.json") == "block"  # a real file operand still expands
+    # any other command's words are globbed too: prettier/eslint/tsc read their operands
+    assert verdict("prettier gcp-cred*.json") == "block"
 
 
 def test_reader_glob_recurses_like_zsh(tmp_path):
