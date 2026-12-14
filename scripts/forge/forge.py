@@ -499,15 +499,7 @@ def cmd_ls(args, project_root: Path) -> int:
     # Stable, meaningful order: highest-priority epic first, then task
     # priority within it, then id. Before this the listing was registry
     # insertion order, which made "what next?" a coin toss.
-    epic_prio = {
-        e.get("id"): ops.priority_rank(e.get("priority"))
-        for e in registry.get("epics", [])
-    }
-    tasks.sort(key=lambda t: (
-        epic_prio.get(t.get("epic"), ops.DEFAULT_EPIC_PRIORITY),
-        ops.priority_rank(t.get("priority")),
-        t.get("id", ""),
-    ))
+    tasks.sort(key=ops.queue_order_key(registry))
 
     if args.json:
         print(json.dumps(tasks, indent=2))
@@ -528,6 +520,23 @@ def cmd_ls(args, project_root: Path) -> int:
         lock = "🔒 " if t.get("lock") else "  "
         print(f"{lock}{tid}  {st:<14} [{ep}] {nm}")
     _print_deferred_footer(args, registry)
+    return 0
+
+
+def cmd_batch(args, project_root: Path) -> int:
+    try:
+        registry = ops.load_registry(_registry_path(project_root))
+    except FileNotFoundError:
+        print(f"error: registry not found at {_registry_path(project_root)}", file=sys.stderr)
+        return 1
+    out = ops.parallel_batch(registry, args.epic, max_agents=args.max_agents)
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+    print(f"primary:  {out['primary'] or '(none)'}")
+    print(f"parallel: {', '.join(out['parallel']) or '(none)'}")
+    for h in out["held"]:
+        print(f"held:     {h['id']}  {h['reason']}")
     return 0
 
 
@@ -1080,6 +1089,19 @@ def build_parser() -> argparse.ArgumentParser:
     ls.add_argument("--locked", action="store_true", help="Only locked tasks")
     ls.add_argument("--json", action="store_true")
     ls.set_defaults(func=cmd_ls)
+
+    bt = task.add_parser(
+        "batch",
+        help=(
+            "What /run-epic --parallel may dispatch together (read-only): the "
+            "primary task plus scope-disjoint tasks whose dependencies are all "
+            "completed (merged), at most one migration task per batch."
+        ),
+    )
+    bt.add_argument("--epic", required=True, help="Epic ID, e.g. E01")
+    bt.add_argument("--max-agents", dest="max_agents", type=int, default=3)
+    bt.add_argument("--json", action="store_true")
+    bt.set_defaults(func=cmd_batch)
 
     mv = task.add_parser(
         "move",

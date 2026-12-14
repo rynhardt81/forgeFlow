@@ -41,7 +41,7 @@ The loop's execute step follows `/fix-bug`, `/new-feature` (its phase guide) or 
 - `--close` — run only the run close (Step 3.5) — e.g. after the last PRs merge.
 - `--orchestrate` — dispatch each task to one implementer subagent instead of building inline (`_shared/orchestrated-development.md`). Off by default: inline is cheaper and faster.
 - `--resume` — explicitly opt in to picking up interrupted (`in_progress`/`pr_pending`) tasks.
-- `--parallel` — spawn background agents in isolated worktrees for scope-disjoint ready tasks while the main loop drives the primary task; each agent runs on a model and effort matched to its task's effort tier (`skills/_shared/model-routing.md`). See [PARALLEL.md](PARALLEL.md).
+- `--parallel` — background worktree agents for scope-disjoint ready tasks (`forge task batch`: deps merged, one migration at a time) while the main loop drives the primary; agents run at the session model, no down-routing by default (`_shared/model-routing.md`). See [PARALLEL.md](PARALLEL.md).
 - `--max-agents=<n>` — ceiling on concurrent background agents. Default: 3.
 
 ## Step 1: Validate the epic

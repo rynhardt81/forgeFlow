@@ -27,13 +27,17 @@ A starting point, not a measurement: sweep it on your own tasks and record the w
 
 **Effort names do not transfer between models** ("low" on one model is not "low" on another). A route carried over from a previous model is unverified until re-swept.
 
+## Parallel build tickets
+
+`/run-epic --parallel` build tickets run at the session model and effort: **no down-routing by default**, whatever the tier. The table above routes reviews, lookups and other bounded dispatches; a build ticket goes to `worker-e1`/`worker-e2` only where `model-routing.local.md` records a measured run on this project's tickets showing the cheaper tier does as well (same checks passed, no more review findings). In the Dec 2026 trial almost every ticket carried a migration (a hard floor), so the saving was unmeasured — measure before relying on it.
+
 ## Hard floors
 
 Schema and migrations, auth, permissions, real money movement, and security review route at the session model and never below `high` effort, whatever the tier — including tasks whose body declares a gate even when the diff looks small. Never point a floor task at `worker-e1` or `worker-e2`: they carry low effort in frontmatter, so the floor would be lost silently.
 
 ## Failure escalation
 
-A down-routed (E1/E2) agent that fails: release the lock, tick the failure counter (`run-epic/GUARDRAILS.md`), and route that task at the session model on its next pick. One escalation per task.
+A down-routed (E1/E2) agent that fails (including a parallel build ticket down-routed by a measured override): release the lock, tick the failure counter (`run-epic/GUARDRAILS.md`), and route that task at the session model on its next pick. One escalation per task.
 
 ## Environment caps
 
