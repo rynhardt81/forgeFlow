@@ -90,6 +90,8 @@ Slice the spec into **tracer-bullet tickets**:
 
 Commit everything (`chore: plan <name> — spec, tickets`) and print: spec path, epics and tickets (ready count), rules count, the Stop-hook checks set, and **Next:** `/run-epic E01`.
 
+When the build will run unattended, offer independent acceptance first: before `/run-epic`, open a separate session outside this repo and run `/acceptance-judge write` — it writes hidden pass/fail scenarios from the spec's requirements, which the build never sees and which are judged after it says done.
+
 ## Key Rules
 
 - **One task system.** The forge registry is the only tracker.

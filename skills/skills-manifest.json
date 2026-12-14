@@ -17,6 +17,18 @@
       ]
     },
     {
+      "name": "acceptance-judge",
+      "command": "/acceptance-judge",
+      "path": "skills/acceptance-judge/SKILL.md",
+      "category": "quality",
+      "agents": [],
+      "flags": ["write", "log", "run"],
+      "prerequisites": [],
+      "creates": [
+        "judge folder outside the build repo (scenarios.md, raised-log.md, runs/)"
+      ]
+    },
+    {
       "name": "audit-code-map",
       "command": "/audit-code-map",
       "path": "skills/audit-code-map/SKILL.md",
