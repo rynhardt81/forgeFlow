@@ -1,0 +1,62 @@
+"""T978: merging follows the cost of undoing the change (create-pr/GATES.md → Merge tier).
+
+Tier 1 merges on green (docs, tests, one source file); tier 2 needs a second
+full review pass first (shared code, wide changes, anything else); tier 3
+waits for a person and is never self-merged (migrations, auth/permissions,
+money, outbound messages, data deletion).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from merge_tier import merge_tier
+
+FORGE = Path(__file__).resolve().parents[2] / "scripts" / "forge" / "forge.py"
+
+
+@pytest.mark.parametrize("paths, category, name, tier", [
+    (["db/migrations/0007_add_leave.sql", "src/leave.ts"], "", "Leave balances", 3),
+    (["prisma/schema.prisma", "prisma/migrations/x/migration.sql"], "", "x", 3),
+    (["src/auth/session.ts"], "", "x", 3),
+    (["src/billing/invoice.ts"], "", "x", 3),
+    (["src/notifications/email.ts"], "", "x", 3),
+    (["src/api/users.ts"], "", "Delete a user and their records", 3),
+    (["src/api/users.ts"], "security", "x", 3),
+    (["README.md", "docs/guide.md"], "", "Docs", 1),
+    (["tests/test_leave.py"], "", "x", 1),
+    (["src/leave.ts", "tests/leave.test.ts"], "", "x", 1),
+    (["src/lib/dates.ts"], "", "x", 2),
+    (["src/a.ts", "src/b.ts"], "", "x", 2),
+    ([], "", "x", 1),
+])
+def test_tier_from_paths_and_ticket(paths, category, name, tier):
+    got, reason = merge_tier(paths, category=category, name=name)
+    assert got == tier, (paths, reason)
+    assert reason
+
+
+def test_cli_dry_run_prints_tier_and_reason(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(a, cwd=repo, check=True, capture_output=True, text=True)  # noqa: E731
+    run("git", "init", "-q", "-b", "main")
+    run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "base")
+    run("git", "switch", "-q", "-c", "feature/x")
+    (repo / "db" / "migrations").mkdir(parents=True)
+    (repo / "db" / "migrations" / "001.sql").write_text("create table t (id int);")
+    run("git", "add", ".")
+    run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "m")
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(repo)}
+    proc = subprocess.run([sys.executable, str(FORGE), "merge-tier", "--base", "main", "--json"],
+                          cwd=repo, capture_output=True, text=True, env=env)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["tier"] == 3 and "migration" in out["reason"]
+    assert out["merge"] == "wait for a person: never self-merged"

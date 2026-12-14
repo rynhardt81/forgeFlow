@@ -6,6 +6,7 @@ Commands, rationale and details behind the review-bot config and the Step 3.7 / 
 
 - Review bot configuration
 - Step 3.7: Two-axis review — review set (axes, security reviewer, one-way second pass), review reuse, intent compliance, dispatch
+- Merge tier — who merges: 1 on green, 2 after a second review pass, 3 a person (`forge merge-tier`)
 - Step 3.8: Local review-bot gate — rationale, prompt-argument quirk, AGENTS.md, resolve-then-invoke, quoting, background execution, triage, round cap, what it does not change, feedback signal
 
 ---
@@ -48,6 +49,18 @@ One review pass, one fix pass, at most one re-review. **Count dispatches: at mos
 **Intent compliance** is the Spec axis's job: the intent's **Proposed outcome** and **Constraints** are part of the spec it reviews against, alongside the task body and ISA. A diff that is correct but does not do what was asked is `MUST-FIX`. With no spec at all, the Spec axis reviews the diff against its commit messages and hunts correctness bugs (the two-axis file's Spec source).
 
 **Dispatch:** single message, one Task tool use per reviewer in the set. Each gets the diff + changed-file list and returns findings as `MUST-FIX` (bug, security, broken test, regression, missed requirement, duplicated helper) / `NICE-TO-HAVE` (style, naming, small refactor) / `NO-ACTION`. Aggregate into a compact per-reviewer count table + MUST-FIX detail lines.
+
+---
+
+## Merge tier
+
+Who merges a PR follows how hard the change is to undo, so the owner reads only the risky diffs. Worked out by `python3 .claude/scripts/forge/forge.py merge-tier --base <target> --task <T###>` from the changed paths and the ticket's category and name (`scripts/forge/merge_tier.py`); the PR body's Merge Danger section states the tier and the reason it prints.
+
+- **Tier 3 — a person merges; never self-merged:** migrations, auth or permissions, money, outbound messages (email, SMS, WhatsApp, webhooks), data deletion — matched on path parts and ticket words — and any change the Review set above calls one-way or hard-floor, whatever the paths say. The PR stays open with a request for the owner.
+- **Tier 2 — second full review pass, then merge on green:** shared code (`lib/`, `shared/`, `common/`, `core/`, `utils/`, `packages/`) or more than one source file.
+- **Tier 1 — merge on green once the two reviewers are resolved:** docs and tests only, or one source file.
+
+The higher of the computed tier and the Review set's door wins. An unresolved MUST-FIX or a `--proceed-anyway` override is never merged by the loop, at any tier. Path matching is a heuristic that errs upward: a false tier 3 costs the owner a look; a missed one is why the Review set's door still counts.
 
 ---
 

@@ -18,7 +18,7 @@ python3 .claude/scripts/forge/forge.py task ls --status ready,in_progress,pendin
 
 Under `--no-pr` the ref is the current branch's `HEAD`; under `--auto-merge` (each PR merged on green, then `forge task complete`) it is the target branch after `git checkout <target>`, then `git pull --ff-only` (two calls). The **base** is the earliest `epic-base:` SHA among the completed epics whose body file has no `closed:` line yet (each epic's first run writes `epic-base:`, Step 2). After the close, add `closed: <ref sha>` to each epic it covered. No `epic-base:` anywhere (epics started before this step existed) → use the merge-base of the oldest task commit, and say so.
 
-Anything still listed (in practice `pr_pending`: default PR mode without `--auto-merge`, or a PR the loop refused to auto-merge) → no single ref holds the work; do not fake it. If it is in the current epic, print `Run close: pending — run /run-epic E## --close after the PRs merge`; if it is in another epic, print `Run close: after the last epic`.
+Anything still listed (in practice `pr_pending`: default PR mode without `--auto-merge`, or a PR the loop refused to auto-merge — merge tier 3, `create-pr/GATES.md` → Merge tier) → no single ref holds the work; do not fake it. If it is in the current epic, print `Run close: pending — run /run-epic E## --close after the PRs merge`; if it is in another epic, print `Run close: after the last epic`.
 
 ## 1. Simplify
 
