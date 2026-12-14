@@ -26,8 +26,11 @@ LOOP_SKILLS = ["run-epic", "create-pr", "fix-bug", "new-feature", "refactor", "t
 # A segment that changes the repo, the remote or a PR. Read-only git/gh
 # (status, diff, log, view, checks) stays chainable.
 WRITES = re.compile(
-    r"\bgit\s+(?:commit|push|pull|checkout|switch|merge|rebase|reset|add|tag|stash|cherry-pick|revert)\b"
-    r"|\bgh\s+pr\s+(?:create|merge|edit|close|comment|review)\b"
+    # Global options first: `git -C dir push`, `git -c k=v commit`.
+    r"\bgit(?:\s+-[Cc]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+"
+    r"(?:commit|push|pull|checkout|switch|merge|rebase|reset|add|tag|stash|cherry-pick|revert"
+    r"|rm|mv|clean|restore)\b"
+    r"|\bgh\s+pr\s+(?:create|merge|edit|close|comment|review|ready)\b"
     r"|\bforge(?:\.py)?\s+task\s+(?:complete|pr|lock|status)\b"
 )
 CHAIN = re.compile(r"&&|\|\||;\s|\|")
@@ -56,12 +59,19 @@ def _offence(cmd: str) -> str | None:
 
 
 def _fenced(path_lines):
-    """Yield (path, n, line, in_fence) so prose mentioning `&&` is judged by its spans only."""
-    fence = False
+    """Yield (path, n, line, in_fence) so prose mentioning `&&` is judged by its spans only.
+    Inside a fence, a line ending in `\\` is joined to the next: it is one call."""
+    fence, held = False, None
     for rel, n, line in path_lines:
         if line.lstrip().startswith("```"):
-            fence = not fence
+            fence, held = not fence, None
             continue
+        if fence and line.rstrip().endswith("\\"):
+            held = (held[0], held[1], held[2] + " " + line.rstrip()[:-1]) if held else (rel, n, line.rstrip()[:-1])
+            continue
+        if held:
+            rel, n, line = held[0], held[1], held[2] + " " + line
+            held = None
         yield rel, n, line, fence
 
 
@@ -97,10 +107,17 @@ def test_loop_states_the_rule_with_its_reason():
         "sed -i '' 's/a/b/' tests/test_x.py",
         "python3 - <<'EOF'",
         "cat > tests/test_x.py <<EOF",
+        "pytest -q && git -C repo push",
+        "git -c user.name=x commit -m y; gh pr ready 3",
     ],
 )
 def test_guard_catches_the_trial_shapes(cmd):
     assert find_offenders([(Path("x.md"), 1, f"`{cmd}`")])
+
+
+def test_guard_joins_continued_lines_in_a_fence():
+    block = ["```bash", 'git commit -m "x" \\', "  && git push", "```"]
+    assert find_offenders([(Path("x.md"), i, line) for i, line in enumerate(block, 1)])
 
 
 @pytest.mark.parametrize(
