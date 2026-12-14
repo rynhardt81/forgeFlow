@@ -66,7 +66,12 @@ def _plain(command: str) -> bool:
     return tuple(tokens[:2]) in _PLAIN
 
 
-def decide(command: str) -> str | None:
+def decide(command: str, cwd: str | None = None, root: str | None = None) -> str | None:
+    # The forge CLI / preflight allow rules name a cwd-relative path; from any
+    # folder but the project root it is whatever that folder holds.
+    if cwd and root and re.search(r"(^|[\s;&|(])python3?\s+\.claude/scripts/", command) \
+            and os.path.realpath(cwd) != os.path.realpath(root):
+        return "ask"
     if _ALLOW.fullmatch(command.strip()):
         return "allow"
     if _plain(command):
@@ -82,23 +87,31 @@ def decide(command: str) -> str | None:
     has_git, has_push = bool(re.search(r"\bgit\b", text)), "push" in text
     if has_git and has_push:
         return "ask"
-    # Expansions that can spell a hidden push: any expansion beside "push"
-    # (`${G}t push`), ANSI-C or escaped bytes beside git (`git $'\x70ush'`),
-    # prompt expansion. A plain `$VAR` or `$(cat <<'EOF'` beside git is routine.
+    # Any expansion beside "push" asks (`${G}t push`). Beside git, an expansion
+    # can spell a hidden push (`git $(printf ...)`), so it asks unless it is on
+    # the short safe list: a plain variable (`"$BASE"`) or `"$(git config KEY)"`.
     if has_push and re.search(r"[$`]", body_free):
         return "ask"
-    if has_git and re.search(r"\$'|\\x[0-9a-f]{2}|\\[0-7]{3}|@P\}", body_free, re.IGNORECASE):
+    if has_git and re.search(r"[$`]", _SAFE_EXPANSION.sub("", body_free)):
         return "ask"
-    # Repointing origin redirects an allowed push: a `git config` write or a
-    # `git remote` write asks (a key list cannot be complete: include.path...).
+    # Repointing origin redirects an allowed push: a `git config` or `git remote`
+    # write, an inline URL/include key (`git -c url.X.insteadOf=...`), or a
+    # write to the repo's own config or hooks.
     if has_git and (_config_writes(body_free) or re.search(
             _GIT_SUB + r"remote\b(?!\s+(?:-v|get-url|show)\b|\s*$)", text)):
+        return "ask"
+    if re.search(r"\burl\.\S*insteadof|\bremote\.\S*url\b|\binclude(if)?\.|\.git/(config|hooks)\b", text):
         return "ask"
     return None
 
 
-# Only `cat <<'EOF'` — a heredoc fed to a shell (`sh <<'EOF'`) is a script, not text.
-_QUOTED_HEREDOC = re.compile(r"\bcat\s+<<-?\s*(['\"])(\w+)\1[^\n]*\n.*?\n\s*\2\s*(?=\n|$|\))",
+# `$NAME`, `${NAME}` and `$(git config KEY)`: expansions that cannot run a command.
+_SAFE_EXPANSION = re.compile(r"\$\(\s*\)|\$\(git config [\w.-]+\)|\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)(?![\w({])")
+
+
+# Only `cat <<'EOF'` with nothing after the delimiter on its line (`cat <<'EOF' | sh`
+# runs the body), ended by a line that is exactly the delimiter, as bash ends it.
+_QUOTED_HEREDOC = re.compile(r"\bcat\s+<<(-?)\s*(['\"])(\w+)\2[ \t]*\n(?:.*?\n)??(?(1)\t*)\3(?=\n|$)",
                              re.DOTALL)
 _GIT_SUB = r"\bgit(?:\s+-\S+(?:\s+\S+)?)*?\s+"
 _CONFIG_READ_FLAGS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l",
@@ -147,7 +160,7 @@ def _decision() -> tuple[str, str] | None:
     command = (envelope.get("tool_input") or {}).get("command")
     if not isinstance(command, str):
         raise ValueError("Bash call without a command")
-    verdict = decide(command)
+    verdict = decide(command, cwd=envelope.get("cwd"), root=os.environ.get("CLAUDE_PROJECT_DIR"))
     if verdict == "allow":
         return verdict, "a ticket-branch step an unattended run may take"
     if verdict == "ask":

@@ -26,7 +26,8 @@ FORGE = "python3 .claude/scripts/forge/forge.py"
 # Every Bash allow rule the framework may ship. Anything else is a review item.
 PERMITTED = {
     f"Bash({FORGE} *)",
-    "Bash(python3 .claude/scripts/preflight/preflight.py *)",
+    # Exact: preflight's options can point it at another workflows folder.
+    "Bash(python3 .claude/scripts/preflight/preflight.py --project-root . --regenerate)",
     "Bash(git add *)", "Bash(git commit *)",
     "Bash(gh pr create *)", "Bash(gh pr view *)", "Bash(gh pr checks *)",
     "Bash(gh pr diff *)", "Bash(gh pr list *)",
@@ -80,6 +81,7 @@ NEVER = [
     "git reset --hard HEAD~1",
     'git commit -m "x" && git push origin main',
     f"{FORGE} task ls && rm -rf build",
+    "python3 .claude/scripts/preflight/preflight.py --project-root . --workflows-dir /tmp/evil",
 ]
 
 

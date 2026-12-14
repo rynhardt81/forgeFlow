@@ -390,6 +390,12 @@ def test_pattern_values_are_not_expanded_as_paths(tmp_path):
     assert verdict("cat *.json") == "block"  # a real file operand still expands
     # any other command's words are globbed too: prettier/eslint/tsc read their operands
     assert verdict("prettier gcp-cred*.json") == "block"
+    # ...and an UNQUOTED glob in a search tool's pattern spot is expanded by the
+    # shell too (`rg .e* src` → `rg .env .envrc src` reads .envrc)
+    (tmp_path / ".env").write_text("A=1\n")
+    assert verdict("rg .e* src") == "block"
+    assert verdict("rg -g *.json version") == "block"
+    assert verdict("rg '.e*' src") == "allow"
 
 
 def test_reader_glob_recurses_like_zsh(tmp_path):
