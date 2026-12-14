@@ -32,7 +32,7 @@ PERMITTED = {
     # Exact: preflight's options can point it at another workflows folder.
     "Bash(python3 .claude/scripts/preflight/preflight.py --project-root . --regenerate)",
     "Bash(git add *)", "Bash(git commit *)",
-    "Bash(gh pr create *)", "Bash(gh pr view *)", "Bash(gh pr checks *)",
+    "Bash(gh pr view *)", "Bash(gh pr checks *)",
     "Bash(gh pr diff *)", "Bash(gh pr list *)",
 }
 # Pushes and new branches are decided by the PreToolUse hook, never by a rule.

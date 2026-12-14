@@ -791,24 +791,23 @@ def _git_path_args(args: List[str]) -> List[str]:
     """git's arguments that name a directory or file it reads: the values of
     -C/--git-dir/--work-tree, and every operand of `git diff` — a path outside
     the work tree makes it an implied --no-index, which prints the file."""
-    out, sub = [], None
+    out = []
     i = 0
-    while i < len(args):
+    while i < len(args) and args[i].startswith("-"):  # global options, as _path_verdict skips them
         a = args[i]
-        if a in ("-C", "--git-dir", "--work-tree", "-c") and i + 1 < len(args):
-            if a != "-c":
+        if a in GIT_VALUED_GLOBALS and i + 1 < len(args):
+            if a in ("-C", "--git-dir", "--work-tree"):
                 out.append(args[i + 1])
             i += 2
             continue
         if a.startswith(("--git-dir=", "--work-tree=")):
             out.append(a.split("=", 1)[1])
-        elif sub is None and not a.startswith("-"):
-            sub = a
-        elif sub == "diff" and not a.startswith("-"):
-            out.append(a)
         i += 1
+    sub, rest = (args[i], args[i + 1:]) if i < len(args) else (None, [])
+    if sub == "diff":
+        out += [a for a in rest if not a.startswith("-")]
     if "--no-index" in args:
-        out += [a for a in args if not a.startswith("-") and a not in out and a != sub]
+        out += [a for a in rest if not a.startswith("-") and a not in out]
     return out
 
 

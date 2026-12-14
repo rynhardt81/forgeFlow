@@ -3,8 +3,9 @@
 The rules are written once, in skills/create-pr/GATES.md → Merge tier; this
 is the function `forge merge-tier` runs so the tier comes from the changed
 paths and the ticket, not from a judgement made per PR. It fails closed:
-tier 3 is checked first, tier 1 is an allowlist (docs, tests, one plain
-source file), and anything else is tier 2.
+tier 3 is checked first, tier 1 is docs and tests only, and any source
+change is at least tier 2 (a word list can never name every risky file, so
+no source file merges on green alone).
 """
 
 from __future__ import annotations
@@ -50,13 +51,12 @@ _CONTROL = re.compile(
     r"|\.pre-commit-config\.ya?ml|tox\.ini|noxfile\.py|conftest\.py"
     # build and app config that runs, and agent instructions that steer the build
     r"|[^/]*\.config\.[cm]?[jt]s|\.(eslint|babel|prettier|stylelint)rc[^/]*|settings\.py|conf\.py"
-    r"|CLAUDE\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|copilot-instructions\.md)$"
-    r"|(^|/)(scripts|bin)/",
+    r"|CLAUDE[^/]*\.md|AGENTS[^/]*\.md|GEMINI[^/]*\.md|CONVENTIONS\.md|\.cursorrules|\.clinerules"
+    r"|copilot-instructions\.md)$"
+    # any dot-directory (.cursor/, .yarn/releases, .mvn/wrapper), scripts and vendored code
+    r"|(^|/)\.[^/]+/|(^|/)(scripts|bin|vendor|third_party)/",
     re.IGNORECASE,
 )
-# Tier 1's one-file case is an allowlist: plain source code, nothing that configures.
-_SOURCE = re.compile(r"\.(tsx?|jsx?|mjs|cjs|py|go|rs|rb|java|kts?|swift|cs|php|vue|svelte|"
-                     r"css|scss|html|ex|exs|dart|c|cc|cpp|h|hpp)$", re.IGNORECASE)
 # Docs by extension only: `.mdx` renders as app code, `README.py` runs.
 _DOC = re.compile(r"\.(md|rst|adoc)$", re.IGNORECASE)
 _TEST = re.compile(r"(^|/)(tests?|__tests__|spec|e2e)/|(^|/)test_[^/]+$|[._-](test|spec)\.[^/]+$",
@@ -68,7 +68,6 @@ def _tokens(text: str) -> set[str]:
     return {w.lower().rstrip("s") or w.lower() for w in words}
 
 
-_SHARED = {"lib", "libs", "shared", "common", "core", "util", "utils", "packages", "pkg"}
 MERGE = {
     1: "merge on green once the two reviewers are resolved",
     2: "second full review pass, then merge on green",
@@ -82,8 +81,9 @@ def merge_tier(paths: list[str], *, category: str = "", name: str = "") -> tuple
     for p in paths:
         if _CONTROL.search(p):
             return 3, f"CI, dependencies, deploy or framework config: {p}"
-    # Tier-3 words count in every path, tests and docs included: a test-looking
+    # Tier-3 words count in every path but docs, tests included: a test-looking
     # name (`0005_add_test.sql`, `auth/test_utils.py`) never hides a hard floor.
+    # (Docs are exempt: `key-facts.md` is not a key.)
     ticket = _tokens(f"{category} {name}")
     for reason, (words, stems) in TIER3.items():
         words = {w.rstrip("s") for w in words}
@@ -91,7 +91,7 @@ def merge_tier(paths: list[str], *, category: str = "", name: str = "") -> tuple
         def hit(tokens: set[str]) -> bool:
             return bool(tokens & words) or any(t.startswith(stems) for t in tokens)
 
-        for p in paths:
+        for p in (p for p in paths if not _DOC.search(p)):
             migration = reason.startswith("migration") and any(h in p.lower() for h in MIGRATION_HINTS)
             if migration or hit(_tokens(p)):
                 return 3, f"{reason}: {p}"
@@ -100,10 +100,4 @@ def merge_tier(paths: list[str], *, category: str = "", name: str = "") -> tuple
     source = [p for p in paths if not _DOC.search(p) and not _TEST.search(p)]
     if not source:
         return 1, "docs and tests only"
-    if len(source) > 1:
-        return 2, f"{len(source)} source files"
-    if _SHARED & set(source[0].lower().split("/")[:-1]):
-        return 2, f"shared code: {source[0]}"
-    if not _SOURCE.search(source[0]):
-        return 2, f"one file that is not plain source code: {source[0]}"
-    return 1, f"one source file: {source[0]}"
+    return 2, f"source code: {len(source)} file(s), first {source[0]}"

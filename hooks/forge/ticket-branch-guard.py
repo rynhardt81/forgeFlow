@@ -3,21 +3,29 @@
 
 Approves exactly, as the whole command:
   git push [-u | --set-upstream] origin <feature|fix>/<name>
+      — only while origin has one push URL equal to its configured fetch URL
+        (a pushurl or (push)insteadOf in any config file redirects it: asks)
   git checkout -b <feature|fix>/<name>      git switch -c <feature|fix>/<name>
+  gh pr create [flags]   — alone, no -R/--repo/-H/--head/--web, on such a
+      branch already on origin with nothing left to push (gh pushes otherwise)
 where <name> is letters, digits, `.`, `_`, `-`, `/` (no `..`, no `//`).
-Asks (fail closed) for every other command that names both `git` and `push`
-after quotes and backslashes are dropped (the default branch, HEAD, refspecs,
-force, delete, mirror, `--mirr`, other remotes, chains, `env git push`), for
-an expansion next to either word, for any `git config` or `git remote`
-write (they can repoint an allowed push; quotes are ignored, `git con""fig`),
-for any path naming the repo's .git, .git/config or .git/hooks however spelled
-(`.git/./config`), and for `gh pr create` unless the current branch is a ticket
-branch already on origin with nothing left to push (gh pushes it otherwise). A lone `git commit`, `git add` or
-forge CLI call with no newline, `$`, backtick, `#` or operator is exempt, so
-a message or path that says "push" does not stall a run.
-Says nothing about anything else, so the permission rules decide. Settings
-ask/deny rules still apply over this hook's allow. Not covered: a git alias
-for push already in the user's gitconfig (`git pu`).
+Asks (fail closed) for the forms it recognises: a command that names `git`
+or `gh` and `push` after quotes and backslashes are dropped (the default
+branch, HEAD, refspecs, force, delete, mirror, `--mirr`, other remotes,
+chains, `env git push`, `gh repo create --push`), an expansion next to git or
+push, a `git config` or `git remote` write (quotes ignored, `git con""fig`),
+a literal path naming the repo's .git, .git/config or .git/hooks in any case
+(`.GIT/./config`), and any other `gh pr create`/`gh pr new`. A lone
+`git commit`, `git add` or forge CLI call with no newline, `$`, backtick, `#`
+or operator is exempt, so a message or path that says "push" does not stall.
+It is not a complete denylist: anything it does not recognise gets no
+decision and goes to the permission rules (in auto mode, the classifier).
+Not recognised (see the E99 push-gate task): routes with no "push" text
+(git send-pack, gh api ref updates, base64 | sh), globs or variables that
+expand to .git/config, `git init --template`, `git config edit`, writes to
+~/.gitconfig other than a redirect of origin (caught at push time), and a
+git alias for push already in the user's gitconfig. Settings ask/deny rules
+still apply over this hook's allow.
 
 Why a hook: permission rules are prefix globs and git accepts abbreviated
 long options, so no glob can say "this branch and nothing after it". An
@@ -78,11 +86,12 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
             re.search(r"\b(cd|pushd|popd)\b", command)
             or (cwd and root and os.path.realpath(cwd) != os.path.realpath(root))):
         return "ask"
-    # `gh pr create` (allowed by rule) pushes an unpushed branch, to any name.
-    if re.search(r"\bgh\s+pr\s+create\b", re.sub(r"['\"\\]", "", command)) \
-            and not _nothing_to_push(command, cwd or os.getcwd()):
-        return "ask"
+    here = cwd or os.getcwd()
     if _ALLOW.fullmatch(command.strip()):
+        # Allow the push only while origin pushes where it fetches: a pushurl,
+        # (push)insteadOf or second URL set in any config file redirects it.
+        if command.strip().startswith("git push") and not _origin_is_plain(here):
+            return "ask"
         return "allow"
     if _plain(command):
         return None
@@ -95,13 +104,18 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     m = _COMMIT_HEREDOC.fullmatch(command)
     if m and _inert_body(m.group(2), m.group(1)):
         return None
+    # `gh pr create` has no allow rule: it pushes an unpushed branch itself, to
+    # any name. The hook allows only the lone command with nothing to push.
+    flat = re.sub(r"['\"\\]", "", command)
+    if re.search(r"\bgh\b.*\bpr\b.*\b(create|new)\b", flat, re.DOTALL):
+        return "allow" if _lone_gh_pr_create(command) and _nothing_to_push(command, here) else "ask"
     # Fail closed: no guessing which segment runs git (`env git push`,
     # `xargs git push`, `bash -c '...'`). Quotes and backslashes are dropped
     # first (`git pu""sh`), and "push" counts inside a word (`pushInsteadOf`).
     # A search for the text (`rg "git push" docs/`) asks too — rare in a build.
     text = re.sub(r"['\"\\]", "", command).lower()
     has_git, has_push = bool(re.search(r"\bgit\b", text)), "push" in text
-    if has_git and has_push:
+    if has_push and (has_git or re.search(r"\bgh\b", text)):  # gh repo create --push
         return "ask"
     # Any expansion beside "push" or git asks: it can spell a hidden push
     # (`${G}t push`, `git $(printf ...)`, `X=pu; Y=sh; git $X$Y`). The one
@@ -122,7 +136,7 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     # The repo's own config or hooks, however the path is spelled (`.git/./config`).
     for word in re.split(r"[\s;&|<>()=]+", unquoted):
         if word and not word.startswith("-") and \
-                re.search(r"(^|/)\.git(/(config|hooks)(/.*)?)?$", posixpath.normpath(word)):
+                re.search(r"(^|/)\.git(/(config|hooks)(/.*)?)?$", posixpath.normpath(word), re.IGNORECASE):
             return "ask"
     return None
 
@@ -134,6 +148,34 @@ def _remote_writes(text: str) -> bool:
         if args and args[0] not in ("get-url", "show"):
             return True
     return False
+
+
+def _lone_gh_pr_create(command: str) -> bool:
+    """`gh pr create [flags]` and nothing else: no expansion, operator or
+    newline, and no flag that points it at another repo or branch."""
+    if re.search(r"[\n\r$`#]", command):
+        return False
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        return False
+    if tokens[:3] != ["gh", "pr", "create"] or any(re.fullmatch(r"[;&|<>()]+", t) for t in tokens):
+        return False
+    return not any(t.startswith(("-R", "-H", "--repo", "--head", "-w", "--web")) for t in tokens[3:])
+
+
+def _origin_is_plain(cwd: str) -> bool:
+    """origin has one push URL and it is its configured fetch URL, unrewritten."""
+    try:
+        def git(*args: str) -> str:
+            return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
+                                  timeout=2, check=True).stdout.strip()
+        urls = git("remote", "get-url", "--push", "--all", "origin").splitlines()
+        return len(urls) == 1 and urls[0] == git("config", "--get", "remote.origin.url")
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _nothing_to_push(command: str, cwd: str) -> bool:

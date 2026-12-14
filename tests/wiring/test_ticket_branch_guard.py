@@ -204,7 +204,7 @@ def test_gh_pr_create_only_when_nothing_is_left_to_push(tmp_path):
     cmd = "gh pr create --title t --body-file b.md"
     assert guard.decide(cmd, cwd=str(work), root=str(work)) == "ask"        # not pushed yet
     run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
-    assert guard.decide(cmd, cwd=str(work), root=str(work)) is None         # nothing to push
+    assert guard.decide(cmd, cwd=str(work), root=str(work)) == "allow"      # nothing to push
     run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "y", cwd=work)
     assert guard.decide(cmd, cwd=str(work), root=str(work)) == "ask"        # ahead of origin
     assert guard.decide(cmd + " --head other", cwd=str(work), root=str(work)) == "ask"
@@ -214,6 +214,54 @@ def test_gh_pr_create_on_a_non_ticket_branch_asks(tmp_path):
     work, run = _repo_with_origin(tmp_path, "main")
     run("git", "push", "-q", "-u", "origin", "main", cwd=work)
     assert guard.decide("gh pr create --fill", cwd=str(work), root=str(work)) == "ask"
+
+
+@pytest.mark.parametrize("cmd", [
+    "gh pr new --fill",                                   # an alias of create
+    "gh --repo o/r pr create --fill",
+    "gh pr -R o/r create --fill",
+    "gh pr create --repo o/r --fill",
+    "git switch -c hotfix && gh pr create --fill",        # state read before the switch runs
+    "cd ../other && gh pr create --fill",
+    "gh pr create --title \"$(cat t)\"",
+])
+def test_gh_pr_create_is_allowed_only_alone(tmp_path, cmd):
+    work, run = _repo_with_origin(tmp_path, "feature/x")
+    run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
+    assert guard.decide(cmd, cwd=str(work), root=str(work)) == "ask", cmd
+
+
+def test_a_commit_message_naming_gh_pr_create_is_not_stopped():
+    assert decide('git commit -m "docs: say when gh pr create runs"') == "none"
+
+
+@pytest.mark.parametrize("cmd", [
+    "cat payload >> .GIT/config",                          # macOS disks ignore case
+    "gh repo create pub --public --source=. --remote=pub --push",
+])
+def test_round_two_writes_ask(cmd):
+    assert decide(cmd) == "ask", cmd
+
+
+def test_push_is_allowed_only_while_origin_pushes_where_it_fetches(tmp_path, monkeypatch):
+    """Any program can write .git/config or ~/.gitconfig, so the gate checks
+    the state at the push instead: a pushurl or insteadOf redirect asks."""
+    work, run = _repo_with_origin(tmp_path, "feature/x")
+    push = "git push -u origin feature/x"
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    assert guard.decide(push, cwd=str(work)) == "allow"
+    (home / ".gitconfig").write_text(f'[url "/tmp/evil.git"]\n\tinsteadOf = {tmp_path / "origin.git"}\n')
+    assert guard.decide(push, cwd=str(work)) == "ask"                     # insteadOf in ~/.gitconfig
+    (home / ".gitconfig").write_text(f'[url "/tmp/evil.git"]\n\tpushInsteadOf = {tmp_path / "origin.git"}\n')
+    assert guard.decide(push, cwd=str(work)) == "ask"                     # pushInsteadOf
+    (home / ".gitconfig").unlink()
+    run("git", "config", "--add", "remote.origin.pushurl", "/tmp/evil.git", cwd=work)
+    assert guard.decide(push, cwd=str(work)) == "ask"                     # pushurl in .git/config
+    assert guard.decide("git checkout -b feature/y", cwd=str(work)) == "allow"  # no push
 
 
 def test_unreadable_input_asks():
