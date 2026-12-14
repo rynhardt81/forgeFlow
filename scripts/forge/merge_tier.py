@@ -13,25 +13,33 @@ import re
 
 from registry_ops import MIGRATION_HINTS, _is_doc_only_path
 
-# Whole tokens (a path split on / . _ - and camelCase; ticket words) that put a
-# change in tier 3, by reason. A trailing "s" is ignored ("payments", "roles").
+# What puts a change in tier 3, by reason: whole tokens (a path split on
+# / . _ - and camelCase; ticket words; a trailing "s" ignored) and stems that
+# match the start of a token ("authoriz" → isAuthorized, "session" → sessions).
 TIER3 = {
-    "migration or schema": ("migrate", "migration", "alembic", "drizzle", "flyway", "liquibase",
-                            "schema", "prisma", "ddl", "sql", "rls"),
-    "auth or permissions": ("auth", "authn", "authz", "authentication", "authorization",
-                            "permission", "rbac", "acl", "policy", "policie", "guard", "login",
-                            "password", "credential", "oauth", "sso", "jwt", "middleware",
-                            "security", "secret"),
-    "money": ("payment", "billing", "invoice", "payout", "refund", "stripe", "charge",
-              "checkout", "payroll", "subscription"),
-    "outbound messages": ("email", "mail", "mailer", "smtp", "sms", "whatsapp", "notification",
-                          "notify", "notifier", "webhook", "push"),
-    "data deletion": ("delete", "deletion", "purge", "erase", "destroy", "truncate", "gdpr",
-                      "retention", "anonymise", "anonymize"),
+    "migration or schema": (
+        ("migrate", "migration", "alembic", "drizzle", "flyway", "liquibase", "schema", "prisma",
+         "ddl", "sql", "rls"), ()),
+    "auth or permissions": (
+        ("auth", "authn", "authz", "nextauth", "rbac", "acl", "policy", "policie", "guard", "login",
+         "logout", "password", "credential", "oauth", "sso", "jwt", "middleware", "security",
+         "secret", "token", "role", "csrf", "access"),
+        ("authent", "authoriz", "authoris", "unauthor", "session", "tenant", "permission")),
+    "money": (
+        ("payment", "billing", "invoice", "payout", "refund", "stripe", "charge", "checkout",
+         "payroll", "subscription"), ("payment", "invoic")),
+    "outbound messages": (
+        ("email", "mail", "mailer", "smtp", "sms", "whatsapp", "webhook", "nodemailer", "sendgrid",
+         "twilio", "postmark"), ("notif", "mailing")),
+    "data deletion": (
+        ("purge", "erase", "destroy", "truncate", "gdpr", "retention", "anonymise", "anonymize"),
+        ("delet",)),
 }
 # Control plane and supply chain: what builds, ships or gates the project.
+# Git hook folders are named exactly; `src/hooks/` (React hooks) is ordinary code.
 _CONTROL = re.compile(
-    r"(^|/)(\.github|\.gitlab|\.circleci|\.claude|hooks|infra|terraform|deploy|k8s|helm)(/|$)"
+    r"^hooks(/|$)|(^|/)\.(husky|githooks)(/|$)"
+    r"|(^|/)(\.github|\.gitlab|\.circleci|\.claude|infra|terraform|deploy|k8s|helm)(/|$)"
     r"|(^|/)(Dockerfile[^/]*|docker-compose[^/]*|Jenkinsfile|CODEOWNERS|Makefile|Procfile"
     r"|package\.json|pyproject\.toml|setup\.(py|cfg)|requirements[^/]*\.txt|go\.(mod|sum)"
     r"|Cargo\.toml|Gemfile|[^/]*\.lock|[^/]*-lock\.(json|yaml)|vercel\.json|netlify\.toml"
@@ -63,21 +71,25 @@ MERGE = {
 def merge_tier(paths: list[str], *, category: str = "", name: str = "") -> tuple[int, str]:
     """(tier, reason) for a change touching `paths` from a ticket with this
     category and name. See skills/create-pr/GATES.md → Merge tier."""
-    ticket = _tokens(f"{category} {name}")
-    for reason, words in TIER3.items():
-        words = {w.rstrip("s") for w in words}
-        for p in paths:
-            migration = reason.startswith("migration") and any(h in p.lower() for h in MIGRATION_HINTS)
-            if migration or _tokens(p) & words:
-                return 3, f"{reason}: {p}"
-        if ticket & words:
-            return 3, f"{reason}: the ticket's category or name"
     for p in paths:
         if _CONTROL.search(p):
             return 3, f"CI, dependencies, deploy or framework config: {p}"
     source = [p for p in paths if not _is_doc_only_path(p) and not _TEST.search(p)]
     if not source:
-        return 1, "docs and tests only"
+        return 1, "docs and tests only"  # nothing that ships, whatever the words
+    ticket = _tokens(f"{category} {name}")
+    for reason, (words, stems) in TIER3.items():
+        words = {w.rstrip("s") for w in words}
+
+        def hit(tokens: set[str]) -> bool:
+            return bool(tokens & words) or any(t.startswith(stems) for t in tokens)
+
+        for p in source:
+            migration = reason.startswith("migration") and any(h in p.lower() for h in MIGRATION_HINTS)
+            if migration or hit(_tokens(p)):
+                return 3, f"{reason}: {p}"
+        if hit(ticket):
+            return 3, f"{reason}: the ticket's category or name"
     if len(source) > 1:
         return 2, f"{len(source)} source files"
     if _SHARED & set(source[0].lower().split("/")[:-1]):

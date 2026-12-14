@@ -49,7 +49,7 @@ FORGE = Path(__file__).resolve().parents[2] / "scripts" / "forge" / "forge.py"
     (["infra/main.tf"], "", "x", 3),
     ([".claude/settings.json"], "", "x", 3),
     # routine UI words are not hard floors
-    (["src/components/RoleBadge.tsx"], "", "x", 1),
+    (["src/components/RoleBadge.tsx"], "", "x", 3),  # roles are a hard floor: errs upward
     (["src/lib/tokenizer.ts"], "", "x", 2),
     (["src/components/Dropdown.tsx"], "", "x", 1),
     (["src/ledger/post.ts"], "", "Post journal entries", 1),
@@ -69,6 +69,37 @@ def test_build_and_ci_files_are_tier3(path):
     assert merge_tier([path])[0] == 3, path
 
 
+@pytest.mark.parametrize("path", [
+    "src/authorize.ts", "src/isAuthorized.ts", "src/authenticated.ts", "src/unauthorized.ts",
+    "src/nextauth.ts", "src/session.ts", "src/sessions.ts", "src/token.ts", "src/roles.ts",
+    "src/tenant.ts", "src/accessControl.ts", "src/csrf.ts", "src/deleted.ts",
+    "src/nodemailer.ts", "src/sendgrid.ts", "src/twilio.ts", "src/pushNotifications.ts",
+])
+def test_auth_money_messaging_stems_are_tier3(path):
+    assert merge_tier([path])[0] == 3, path
+
+
+@pytest.mark.parametrize("name", [
+    "Authorize managers to approve leave", "Session timeout", "Refresh tokens",
+    "Role-based visibility", "Tenant isolation",
+])
+def test_auth_ticket_names_are_tier3(name):
+    assert merge_tier(["src/a.ts"], name=name)[0] == 3, name
+
+
+@pytest.mark.parametrize("paths, tier", [
+    (["src/hooks/useLeave.ts"], 1),       # React hooks are not git hooks
+    (["hooks/pre-commit.py"], 3),
+    ([".husky/pre-commit"], 3),
+    ([".githooks/pre-push"], 3),
+    (["src/push.ts"], 1),                  # "push" alone is not a message
+    (["tests/test_auth.py"], 1),           # tests and docs only: nothing ships
+    (["docs/auth.md"], 1),
+])
+def test_routine_paths_are_not_parked(paths, tier):
+    assert merge_tier(paths)[0] == tier, paths
+
+
 def test_one_unknown_file_is_not_tier1():
     """Tier 1's one-file case is an allowlist of source extensions."""
     assert merge_tier(["config/app.yml"])[0] == 2
@@ -83,8 +114,8 @@ def test_ticket_words_match_whole_words():
 def test_every_tier3_hint_can_match_a_path():
     """A hint the path splitter can never produce is a silent no-op."""
     from merge_tier import TIER3
-    for reason, hints in TIER3.items():
-        for h in hints:
+    for reason, (words, stems) in TIER3.items():
+        for h in words + tuple(s + "x" for s in stems):
             assert merge_tier([f"src/{h}/x.ts"])[0] == 3, (reason, h)
 
 
