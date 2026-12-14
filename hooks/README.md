@@ -1,16 +1,17 @@
 # Claude Code Hooks
 
-Claude Forge hooks are helper scripts that provide context. One blocks: the Stop check, which keeps Claude working while the project's configured checks fail.
+Claude Forge hooks are helper scripts that provide context. Two block — the Stop check, which keeps Claude working while the project's configured checks fail, and the no-verify guard — and one decides pushes (the ticket-branch guard).
 
 > **Cross-Platform:** All hooks are written in Python for compatibility with Windows, macOS, and Linux.
 
 ## Philosophy
 
-Hooks are **purely informational**. They:
+Hooks are **informational**, except three gates. They:
 - Provide session status on startup (task counts and the next task)
 - Auto-fix registry/task drift on every Write/Edit
 - Clear stale task locks at SessionEnd
-- Never return exit code 2, except `session/stop-check.py` (below)
+- Never return exit code 2, except the gates: `session/stop-check.py` (a turn cannot end while configured checks fail) and `forge/no-verify-guard.py` (git hooks cannot be skipped)
+- `forge/ticket-branch-guard.py` decides pushes: it allows exactly `git push [-u] origin feature|fix/<name>` and creating such a branch, and asks for any other command naming git and push (`skills/run-epic/AUTONOMY.md` → Runner allowlist)
 
 ## Directory Structure
 
@@ -36,7 +37,9 @@ hooks/
 │   └── README.md               # Config documentation
 │
 ├── forge/                  # Framework integrity
-│   └── consistency-banner.py   # Wrapper around scripts/forge/check_consistency.py
+│   ├── consistency-banner.py   # Wrapper around scripts/forge/check_consistency.py
+│   ├── no-verify-guard.py      # PreToolUse(Bash): blocks skipping git hooks
+│   └── ticket-branch-guard.py  # PreToolUse(Bash): the push gate for unattended runs
 │
 ├── settings.json           # Default settings template (the only runtime wiring)
 └── README.md               # This documentation

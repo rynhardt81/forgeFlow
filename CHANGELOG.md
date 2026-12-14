@@ -4,6 +4,24 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+> E97: lessons from an unattended build trial (Dec 2026) — no approval stalls on routine steps, safe parallel mode, independent acceptance judging, two testing rules. **Behaviour changes:** routine `/run-epic` steps no longer prompt (forge CLI, `git add`/`commit`, ticket-branch pushes, `gh pr` reads and create); pushes are decided by a new hook; `/damage-control`'s bash hook checks reader arguments more strictly — **re-run `/damage-control install`**, a refresh doesn't update installed hooks.
+
+### Added
+
+- **`/acceptance-judge`** (T980): a separate session writes hidden pass/fail scenarios before kickoff (fixed as-at dates, every role, API and UI, SQL cross-checks), keeps them where the build can't read them, logs every point raised, and after "done" judges a production build with its own client and SQL — paging row caps, evidence from one clean run, judge-script bugs kept apart from app bugs, defects sent back as symptoms only. Offered at `/new-project`
+- **`forge task batch --epic E##`** (T979): what `/run-epic --parallel` may dispatch together — dependencies merged (not just PR open), scope-disjoint, one migration task per batch; the parallel primary comes from it, with a `waiting-on-merge` halt
+- **Runner allowlist + push gate** (T977): `hooks/settings.json` allows the forge CLI, `git add`/`commit` and `gh pr` create/view/checks/diff/list; new PreToolUse hook `hooks/forge/ticket-branch-guard.py` allows exactly `git push [-u] origin feature|fix/<name>` and creating such a branch, and asks for every other push (a glob rule could not stop git's abbreviated `--mirr`). The blanket `Bash(git push *)` ask is retired. `skills/run-epic/AUTONOMY.md` → Runner allowlist says how a project adds its test commands
+
+### Changed
+
+- **One command per Bash call** in the build loop (T975): commit, push, merge and PR commands are separate calls and files change through Edit/Write, because the harness judges a chained command as a whole; pinned by a wiring test
+- **Parallel mode** (T979): on a merge conflict, rebase and re-run the full suite before merging; build tickets run at the session model (no down-routing without a measured override)
+- **Testing rule** (T981, T982): test a limit just past every layer that enforces it; browser tests use the URL the README gives; every reader of a row-capped API pages, tests and judges included
+
+### Security
+
+- **`/damage-control` bash hook** (T976): a reader's file operand holding a variable the hook cannot trust, an unevaluated expansion (`${X:-y}`, `$X:h`), `~user`, a glob outside the project or past 1000 matches now asks; set variables and in-project globs (zsh `**/`, through symlinks) are expanded and checked; grep/rg/fd options are parsed per tool and fail closed; an ask no longer hides a later block in the same command. Shipped settings no longer list `Edit(.claude/**)` (retired; `.claude/` is a protected path in Claude Code either way)
+
 ## [v4.11.2] — 2026-12-13
 
 > Patch. A refresh keeps the project's own `*.local` files when it removes a retired framework folder (T974).
