@@ -122,6 +122,15 @@ def test_ticket_branch_steps_are_allowed(cmd):
     "git commit -m \"$(cat <<'EOF'\nx\n)\ngit push origin main\nEOF\n)\"",
     "git commit -m \"$(cat <<'EOF'\nx\nEOF \ngit push origin main\nEOF\n)\"",
     "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\"; git push origin main",
+    # independent review of PR #11: config and remote writes the gate missed
+    'git con""fig core.hooksPath /tmp/h',
+    "git con''fig credential.helper store",
+    "git remote -v set-url origin https://evil.example/r.git",
+    "git remote --verbose add evil https://evil.example/r.git",
+    "tee -a .git/./config",
+    "cp x .git//config",
+    "cp x .git/../.git/config",
+    "cp -r evilhooks .git/hooks",
 ])
 def test_every_other_push_asks(cmd):
     assert decide(cmd) == "ask", cmd
@@ -176,6 +185,35 @@ def test_framework_script_runs_only_from_the_project_root(tmp_path):
                         cwd="/tmp", root=root) == "ask"
     assert guard.decide(f"cd /tmp && {cmd}", cwd=root, root=root) == "ask"
     assert guard.decide(f"pushd /tmp; {cmd}", cwd=root, root=root) == "ask"
+
+
+def _repo_with_origin(tmp_path, branch):
+    bare, work = tmp_path / "origin.git", tmp_path / "work"
+    run = lambda *a, cwd=None: subprocess.run(a, cwd=cwd, check=True, capture_output=True)  # noqa: E731
+    run("git", "init", "-q", "--bare", str(bare))
+    run("git", "init", "-q", "-b", branch, str(work))
+    run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "x", cwd=work)
+    run("git", "remote", "add", "origin", str(bare), cwd=work)
+    return work, run
+
+
+def test_gh_pr_create_only_when_nothing_is_left_to_push(tmp_path):
+    """`gh pr create` is allowed by rule, and it pushes an unpushed branch to any
+    name — so it asks unless the branch is a ticket branch already on origin."""
+    work, run = _repo_with_origin(tmp_path, "feature/x")
+    cmd = "gh pr create --title t --body-file b.md"
+    assert guard.decide(cmd, cwd=str(work), root=str(work)) == "ask"        # not pushed yet
+    run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
+    assert guard.decide(cmd, cwd=str(work), root=str(work)) is None         # nothing to push
+    run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "y", cwd=work)
+    assert guard.decide(cmd, cwd=str(work), root=str(work)) == "ask"        # ahead of origin
+    assert guard.decide(cmd + " --head other", cwd=str(work), root=str(work)) == "ask"
+
+
+def test_gh_pr_create_on_a_non_ticket_branch_asks(tmp_path):
+    work, run = _repo_with_origin(tmp_path, "main")
+    run("git", "push", "-q", "-u", "origin", "main", cwd=work)
+    assert guard.decide("gh pr create --fill", cwd=str(work), root=str(work)) == "ask"
 
 
 def test_unreadable_input_asks():

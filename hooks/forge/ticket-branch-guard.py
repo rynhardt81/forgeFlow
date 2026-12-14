@@ -8,8 +8,11 @@ where <name> is letters, digits, `.`, `_`, `-`, `/` (no `..`, no `//`).
 Asks (fail closed) for every other command that names both `git` and `push`
 after quotes and backslashes are dropped (the default branch, HEAD, refspecs,
 force, delete, mirror, `--mirr`, other remotes, chains, `env git push`), for
-an expansion next to either word, and for any `git config` or `git remote`
-write (they can repoint an allowed push). A lone `git commit`, `git add` or
+an expansion next to either word, for any `git config` or `git remote`
+write (they can repoint an allowed push; quotes are ignored, `git con""fig`),
+for any path naming the repo's .git, .git/config or .git/hooks however spelled
+(`.git/./config`), and for `gh pr create` unless the current branch is a ticket
+branch already on origin with nothing left to push (gh pushes it otherwise). A lone `git commit`, `git add` or
 forge CLI call with no newline, `$`, backtick, `#` or operator is exempt, so
 a message or path that says "push" does not stall a run.
 Says nothing about anything else, so the permission rules decide. Settings
@@ -26,7 +29,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import posixpath
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -73,6 +78,10 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
             re.search(r"\b(cd|pushd|popd)\b", command)
             or (cwd and root and os.path.realpath(cwd) != os.path.realpath(root))):
         return "ask"
+    # `gh pr create` (allowed by rule) pushes an unpushed branch, to any name.
+    if re.search(r"\bgh\s+pr\s+create\b", re.sub(r"['\"\\]", "", command)) \
+            and not _nothing_to_push(command, cwd or os.getcwd()):
+        return "ask"
     if _ALLOW.fullmatch(command.strip()):
         return "allow"
     if _plain(command):
@@ -104,12 +113,45 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     # Repointing origin redirects an allowed push: a `git config` or `git remote`
     # write, an inline URL/include key (`git -c url.X.insteadOf=...`), or a
     # write to the repo's own config or hooks.
-    if has_git and (_config_writes(command) or re.search(
-            _GIT_SUB + r"remote\b(?!\s+(?:-v|get-url|show)\b|\s*$)", text)):
+    # Quotes are dropped first: `git con""fig` is `git config`.
+    unquoted = re.sub(r"['\"\\]", "", command)
+    if has_git and (_config_writes(unquoted) or _remote_writes(text)):
         return "ask"
-    if re.search(r"\burl\.\S*insteadof|\bremote\.\S*url\b|\binclude(if)?\.|\.git/(config|hooks)\b", text):
+    if re.search(r"\burl\.\S*insteadof|\bremote\.\S*url\b|\binclude(if)?\.", text):
         return "ask"
+    # The repo's own config or hooks, however the path is spelled (`.git/./config`).
+    for word in re.split(r"[\s;&|<>()=]+", unquoted):
+        if word and not word.startswith("-") and \
+                re.search(r"(^|/)\.git(/(config|hooks)(/.*)?)?$", posixpath.normpath(word)):
+            return "ask"
     return None
+
+
+def _remote_writes(text: str) -> bool:
+    """Any `git ... remote` but the read-only forms: bare, `-v`, `get-url`, `show`."""
+    for m in re.finditer(_GIT_SUB + r"remote\b([^;&|\n]*)", text):
+        args = [a for a in m.group(1).split() if a not in ("-v", "--verbose")]
+        if args and args[0] not in ("get-url", "show"):
+            return True
+    return False
+
+
+def _nothing_to_push(command: str, cwd: str) -> bool:
+    """True when `gh pr create` would push nothing: no --head, the current
+    branch is a ticket branch, and it matches origin/<same name> exactly."""
+    if re.search(r"(^|\s)(-H|--head)(\s|=|$)", command):
+        return False
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
+                              timeout=2, check=True).stdout.strip()
+    try:
+        branch = git("symbolic-ref", "--short", "HEAD")
+        return bool(re.fullmatch(_BRANCH, branch)) \
+            and git("rev-parse", "--abbrev-ref", "@{u}") == f"origin/{branch}" \
+            and git("rev-parse", "HEAD") == git("rev-parse", "@{u}")
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 _SAFE_EXPANSION = re.compile(r"\$\(git config [\w.-]+\)")
