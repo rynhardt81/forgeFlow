@@ -118,7 +118,7 @@
       "Read(daily/**)",
       "Edit(daily/**)",
       "Bash(python3 .claude/scripts/forge/forge.py *)",
-      "Bash(python3 .claude/scripts/preflight/preflight.py *)",
+      "Bash(python3 .claude/scripts/preflight/preflight.py --project-root . --regenerate)",
       "Bash(git add *)",
       "Bash(git commit *)",
       "Bash(gh pr create *)",

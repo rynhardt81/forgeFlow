@@ -754,6 +754,19 @@ def _read_operands(name: str, args: List[str]) -> List[str]:
     return [f for f in files if f] + positionals
 
 
+def _raw_words(segment: str) -> List[str]:
+    """The segment's words that carry no quote or escape character, as typed —
+    the ones the shell will glob. Unparseable → none (callers then skip only
+    words they could prove quoted, i.e. none)."""
+    try:
+        lex = shlex.shlex(segment, posix=False)
+        lex.whitespace_split = True
+        lex.commenters = ""
+        return [w for w in lex if not set(w) & set("'\"\\")]
+    except ValueError:
+        return segment.split()
+
+
 def _git_path_args(args: List[str]) -> List[str]:
     """git's arguments that name a directory or file it reads: the values of
     -C/--git-dir/--work-tree, and every operand under `diff --no-index`."""
@@ -909,6 +922,10 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         # (`-m 'use $HOME'`), so only its path-taking ones are checked.
         if name in PATH_READERS - {"echo", "git"}:
             operands = _read_operands(name, args)
+            # A pattern word the shell will glob (unquoted) is a path after all:
+            # `rg .e* src` runs as `rg .env .envrc src`.
+            unquoted = set(_raw_words(seg))
+            operands += [a for a in args if a not in operands and _is_glob(a) and a in unquoted]
         elif name == "git":
             operands = _git_path_args(args)
         else:
