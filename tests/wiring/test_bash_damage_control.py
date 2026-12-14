@@ -333,6 +333,22 @@ BYPASSES = {
     "-f bundled into a short-option cluster": ("rg -nfpats $E97_UNSET_VAR", "ask"),
     "rg --files has no pattern operand": ("rg --files $E97_UNSET_VAR", "ask"),
     "stale variable inside a file name": ("LANG=env; cat .$LANG", "ask"),
+    # E97 second review pass: expansion forms the hook cannot evaluate
+    "default-value expansion": ("cat ${N:-.e}nv", "ask"),
+    "default-value expansion, pem": ("cat ${N:-key.p}em", "ask"),
+    "alternate-value expansion of a set variable": ("cat ${HOME:+$HOME/.s}sh/i?_rsa", "ask"),
+    "substitution expansion": ("cat ${HOME/*/.e}nv", "ask"),
+    "suffix-strip expansion": ("cat ${HOME%/}/.ssh/id_rsa", "ask"),
+    "zsh ${~X}": ("cat ${~HOME}/.ssh/id_rsa", "ask"),
+    "zsh :h modifier": ("cat $HOME:h/x/.ssh/id_rsa", "ask"),
+    "rg --file with an expansion": ("rg --file ${N:-.e}nv x", "ask"),
+    # ...and operand parsing that mistook a file for the pattern
+    "-e value attached": ("grep -e. ${N:-sub/deep/.e}nv", "ask"),
+    "-e value attached in a cluster": ("rg -iex ${N:-.e}nv", "ask"),
+    "unknown valued option shifts operands": ("grep --label -m x ${N:-.e}nv", "ask"),
+    "rg -r takes a value": ("rg -r -m x ${N:-.e}nv", "ask"),
+    "abbreviated GNU long option": ("grep --fil=pats ${N:-.e}nv", "ask"),
+    "fd --search-path is a path": ("fd -H --search-path ${N:-~/.s}sh", "ask"),
 }
 
 
@@ -360,6 +376,17 @@ def test_in_project_reader_glob_is_expanded_like_bash(tmp_path):
     (tmp_path / ".env").write_text("SECRET=1\n")
     assert verdict("head -1 .e*") == "block"
     assert verdict("cat src/../.e?v") == "block"
+
+
+def test_pattern_values_are_not_expanded_as_paths(tmp_path):
+    """A glob the shell never expands (quoted pattern, -g/--include/-name value)
+    must not turn into a zero-access hit: a block cannot be approved, so an
+    unattended run would stop on a routine search."""
+    (tmp_path / "gcp-credentials.json").write_text("{}")
+    for cmd in ("rg -g '*.json' version", "grep -r --include='*.json' version .",
+                "find . -maxdepth 1 -name '*.json'", "fd -g '*.json'"):
+        assert verdict(cmd) == "allow", cmd
+    assert verdict("cat *.json") == "block"  # a real file operand still expands
 
 
 def test_reader_glob_recurses_like_zsh(tmp_path):
