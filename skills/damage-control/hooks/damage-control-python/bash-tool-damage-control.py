@@ -651,47 +651,105 @@ _SHELL_LOCAL = {"_", "PWD", "OLDPWD"}
 _ASSIGNED = re.compile(r"(?:^|[\s;&|(])([A-Za-z_]\w*)\+?=")
 
 
-# Search tools whose first operand is a pattern, not a path, and the options
-# whose value is a pattern or glob. Those are skipped by the reader check
-# (`rg -n "/api/v[0-9]+/" src` must not stall a run); `-f FILE` is a read.
-_PATTERN_OPTS = {
-    # Context/count flags take a number; listed so it is not mistaken for the pattern.
-    "rg": {"-e", "--regexp", "-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not",
-           "-A", "-B", "-C", "-m", "-M"},
-    "grep": {"-e", "--regexp", "--include", "--exclude", "--exclude-dir", "-A", "-B", "-C", "-m"},
-    "fd": {"-e", "--extension", "-E", "--exclude", "-t", "--type"},
+# grep, rg and fd take a search pattern, and some options take a pattern or
+# glob value; none of those are paths, so the reader check skips them
+# (`rg -n "/api/v[0-9]+/" src` must not stall a run). Each tool's options are
+# listed exactly: an option not listed (or a GNU abbreviation like `--fil`)
+# makes the parse uncertain, and then every word is checked (fail closed).
+#   flags: short options without a value; valued: short options whose value
+#   is not a path; source: short options that take the pattern from an option
+#   (`-e PAT`, `-f FILE` — the FILE is a read); long_*: the same for --long.
+_SEARCH = {
+    "rg": dict(
+        flags="nilwuSsFvcHhoNLqIUP0", valued="ABCmMgtTjr", source="ef",
+        long_flags={"--hidden", "--no-ignore", "--no-ignore-vcs", "--line-number", "--ignore-case",
+                    "--smart-case", "--case-sensitive", "--files-with-matches", "--count",
+                    "--fixed-strings", "--word-regexp", "--invert-match", "--no-heading", "--heading",
+                    "--json", "--only-matching", "--follow", "--multiline", "--pcre2", "--vimgrep",
+                    "--no-filename", "--with-filename", "--sort-files", "--files"},
+        long_valued={"--glob", "--iglob", "--type", "--type-not", "--max-count", "--max-columns",
+                     "--context", "--after-context", "--before-context", "--threads", "--max-depth",
+                     "--sort", "--sortr", "--color", "--colors", "--replace", "--type-add"},
+        long_paths=set()),
+    "grep": dict(
+        flags="nilLrRwvcHhoqsIEFGPxZ", valued="ABCmdD", source="ef",
+        long_flags={"--line-number", "--ignore-case", "--files-with-matches", "--recursive",
+                    "--word-regexp", "--invert-match", "--count", "--only-matching", "--quiet",
+                    "--extended-regexp", "--fixed-strings", "--perl-regexp", "--no-messages",
+                    "--with-filename", "--no-filename"},
+        long_valued={"--include", "--exclude", "--exclude-dir", "--max-count", "--context",
+                     "--after-context", "--before-context", "--color", "--colour"},
+        long_paths=set()),
+    "fd": dict(
+        flags="HIuaLsil0pgF", valued="teEdjcS", source="",
+        long_flags={"--hidden", "--no-ignore", "--unrestricted", "--absolute-path", "--follow",
+                    "--case-sensitive", "--ignore-case", "--glob", "--fixed-strings", "--full-path",
+                    "--list-details", "--print0"},
+        long_valued={"--type", "--extension", "--exclude", "--max-depth", "--min-depth",
+                     "--exact-depth", "--threads", "--color", "--size", "--changed-within",
+                     "--changed-before", "--owner"},
+        long_paths={"--search-path", "--base-directory"}),
 }
+# find has no pattern operand; these options' values are name/path patterns.
+_FIND_PATTERN_OPTS = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename",
+                      "-regex", "-iregex", "-lname", "-ilname"}
 
 
 def _read_operands(name: str, args: List[str]) -> List[str]:
-    """The arguments of a reader that can name a file it reads: for grep, rg
-    and fd, the pattern operand and pattern/glob option values are dropped."""
-    opts = _PATTERN_OPTS.get(name)
-    if opts is None:
+    """The arguments of a reader that can name a file it reads. For grep, rg
+    and fd the search pattern and pattern/glob option values are dropped, only
+    when every option is known; for find, the -name/-path family's values."""
+    if name == "find":
+        return [a for i, a in enumerate(args) if i == 0 or args[i - 1] not in _FIND_PATTERN_OPTS]
+    spec = _SEARCH.get(name)
+    if spec is None:
         return args
-    # grep/rg with -e or -f (also bundled: `-nfpats`, `-ie x`) take the pattern
-    # from the option, and `rg --files` has none: then every operand is a path.
-    # Fails closed: any doubt means no operand is dropped.
-    pattern_left = name == "fd" or not any(
-        a in ("--regexp", "--file", "--files") or a.startswith(("--regexp=", "--file="))
-        or (a.startswith("-") and not a.startswith("--") and ("e" in a or "f" in a))
-        for a in args)
-    out, i, opts_done = [], 0, False
+    files, positionals, from_option = [], [], False
+    i, done = 0, False
     while i < len(args):
         a = args[i]
-        if not opts_done and a == "--":
-            opts_done = True
-        elif not opts_done and a in opts:
-            i += 1  # the option's value is a pattern or glob
-        elif not opts_done and a.startswith("-") and a != "-":
-            if a.split("=", 1)[0] not in opts:
-                out.append(a)  # `-f file`, `--file=x`: may name a file
-        elif pattern_left:
-            pattern_left = False
+        nxt = args[i + 1] if i + 1 < len(args) else None
+        if done or a == "-" or not a.startswith("-"):
+            positionals.append(a)
+        elif a == "--":
+            done = True
+        elif a.startswith("--"):
+            key, has_value = a.split("=", 1)[0], "=" in a
+            value = a.split("=", 1)[1] if has_value else nxt
+            if key in ("--regexp", "--file") and spec["source"]:
+                from_option = True
+                if key == "--file":
+                    files.append(value)
+                i += 0 if has_value else 1
+            elif key == "--files" and name == "rg":
+                from_option = True
+            elif key in spec["long_flags"]:
+                pass
+            elif key in spec["long_valued"]:
+                i += 0 if has_value else 1
+            elif key in spec["long_paths"]:
+                files.append(value)
+                i += 0 if has_value else 1
+            else:
+                return args  # unknown long option: check every word
         else:
-            out.append(a)
+            for j, c in enumerate(a[1:], start=1):
+                rest = a[j + 1:]
+                if c in spec["source"]:
+                    from_option = True
+                    if c == "f":
+                        files.append(rest or nxt)
+                    i += 0 if rest else 1
+                    break
+                if c in spec["valued"]:
+                    i += 0 if rest else 1
+                    break
+                if c not in spec["flags"]:
+                    return args  # unknown short option: check every word
         i += 1
-    return out
+    if not from_option and positionals:
+        positionals = positionals[1:]  # the search pattern
+    return [f for f in files if f] + positionals
 
 
 def _git_path_args(args: List[str]) -> List[str]:
@@ -722,6 +780,9 @@ def _unresolved(word: str, cwd: str, root: str, assigned: set) -> str:
     stale = [r for r in _VAR_REF.findall(word) if r in assigned or r in _SHELL_LOCAL or r not in os.environ]
     if stale:
         return f"${stale[0]} cannot be resolved here"
+    # `${X:-y}`, `${X%/}`, `${~X}` survive expandvars; `$X:h` is a zsh modifier.
+    if "$" in os.path.expandvars(word) or re.search(r"\$\{?\w+\}?:", word):
+        return "a shell expansion the hook cannot evaluate"
     if re.match(r"~[^/]", word):
         return "~user or ~+/~- expansion"
     if _is_glob(word):
@@ -750,9 +811,11 @@ def _protects(abs_path: str, rule: str, root: str) -> bool:
     return ("/" + r + "/") in ("/" + base + "/")
 
 
-def _hit(words: List[str], rules: List[str], cwd: str, root: str) -> str:
+def _hit(words: List[str], rules: List[str], cwd: str, root: str, expand: bool = False) -> str:
+    """The first rule a word names. `expand` globs the word against the disk:
+    only for real file operands, never for pattern values the shell leaves alone."""
     for w in words:
-        for path in _resolve(w, cwd, root):
+        for path in _resolve(w, cwd, root if expand else ""):
             for rule in rules:
                 if _protects(path, rule, root):
                     return rule
@@ -848,6 +911,9 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             why = _unresolved(a, cwd, root, assigned)
             if why:
                 asked = asked or f"{name} {a}: {why}, so the zero-access rules cannot see what it reads"
+        hit = _hit(operands + reads, zero, cwd, root, expand=True)
+        if hit:
+            return "block", f"Blocked: zero-access path {hit}"
         if name == "cd":
             targets = [a for a in args if not a.startswith("-") or a == "-"]
             target = targets[0] if targets else "~"
