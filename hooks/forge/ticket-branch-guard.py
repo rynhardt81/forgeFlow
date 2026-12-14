@@ -69,8 +69,9 @@ def _plain(command: str) -> bool:
 def decide(command: str, cwd: str | None = None, root: str | None = None) -> str | None:
     # The forge CLI / preflight allow rules name a cwd-relative path; from any
     # folder but the project root it is whatever that folder holds.
-    if cwd and root and re.search(r"(^|[\s;&|(])python3?\s+\.claude/scripts/", command) \
-            and os.path.realpath(cwd) != os.path.realpath(root):
+    if re.search(r"(^|[\s;&|(])python3?\s+\.claude/scripts/", command) and (
+            re.search(r"\b(cd|pushd|popd)\b", command)
+            or (cwd and root and os.path.realpath(cwd) != os.path.realpath(root))):
         return "ask"
     if _ALLOW.fullmatch(command.strip()):
         return "allow"
@@ -78,7 +79,7 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
         return None
     # `cat <<'EOF'` (quoted delimiter) is literal text — the usual commit-message
     # shape — so its body is not searched for words.
-    body_free = _QUOTED_HEREDOC.sub("", command)
+    body_free = _QUOTED_HEREDOC.sub(_strip_heredoc, command)
     # Fail closed: no guessing which segment runs git (`env git push`,
     # `xargs git push`, `bash -c '...'`). Quotes and backslashes are dropped
     # first (`git pu""sh`), and "push" counts inside a word (`pushInsteadOf`).
@@ -87,9 +88,9 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     has_git, has_push = bool(re.search(r"\bgit\b", text)), "push" in text
     if has_git and has_push:
         return "ask"
-    # Any expansion beside "push" asks (`${G}t push`). Beside git, an expansion
-    # can spell a hidden push (`git $(printf ...)`), so it asks unless it is on
-    # the short safe list: a plain variable (`"$BASE"`) or `"$(git config KEY)"`.
+    # Any expansion beside "push" or git asks: it can spell a hidden push
+    # (`${G}t push`, `git $(printf ...)`, `X=pu; Y=sh; git $X$Y`). The one
+    # exception is `$(git config KEY)`, which create-pr reads.
     if has_push and re.search(r"[$`]", body_free):
         return "ask"
     if has_git and re.search(r"[$`]", _SAFE_EXPANSION.sub("", body_free)):
@@ -105,14 +106,24 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     return None
 
 
-# `$NAME`, `${NAME}` and `$(git config KEY)`: expansions that cannot run a command.
-_SAFE_EXPANSION = re.compile(r"\$\(\s*\)|\$\(git config [\w.-]+\)|\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)(?![\w({])")
+# `$(git config KEY)`, and the `$()` left where a commit-message heredoc was.
+_SAFE_EXPANSION = re.compile(r"\$\(\s*\)|\$\(git config [\w.-]+\)")
 
 
-# Only `cat <<'EOF'` with nothing after the delimiter on its line (`cat <<'EOF' | sh`
-# runs the body), ended by a line that is exactly the delimiter, as bash ends it.
-_QUOTED_HEREDOC = re.compile(r"\bcat\s+<<(-?)\s*(['\"])(\w+)\2[ \t]*\n(?:.*?\n)??(?(1)\t*)\3(?=\n|$)",
+# Only the commit-message shape `$(cat <<'EOF'`: nothing after the delimiter on
+# its line (`cat <<'EOF' | sh` runs the body), ended by a line that is exactly
+# the delimiter, as bash ends it.
+_QUOTED_HEREDOC = re.compile(r"\$\(cat\s+<<(-?)\s*(['\"])(\w+)\2[ \t]*\n(?:.*?\n)??(?(1)\t*)\3(?=\n|$)",
                              re.DOTALL)
+
+
+def _strip_heredoc(m: re.Match) -> str:
+    """Drop the body only when the heredoc really starts there: no `#` or `'`
+    earlier on its line (`# $(cat <<'EOF'` is a comment; the body then runs)."""
+    line_start = m.string.rfind("\n", 0, m.start()) + 1
+    if re.search(r"[#']", m.string[line_start:m.start()]):
+        return m.group(0)
+    return "$("
 _GIT_SUB = r"\bgit(?:\s+-\S+(?:\s+\S+)?)*?\s+"
 _CONFIG_READ_FLAGS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l",
                       "--show-origin", "--show-scope", "--name-only", "--null", "-z", "--type",

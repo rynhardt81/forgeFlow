@@ -754,17 +754,37 @@ def _read_operands(name: str, args: List[str]) -> List[str]:
     return [f for f in files if f] + positionals
 
 
-def _raw_words(segment: str) -> List[str]:
-    """The segment's words that carry no quote or escape character, as typed —
-    the ones the shell will glob. Unparseable → none (callers then skip only
-    words they could prove quoted, i.e. none)."""
-    try:
-        lex = shlex.shlex(segment, posix=False)
-        lex.whitespace_split = True
-        lex.commenters = ""
-        return [w for w in lex if not set(w) & set("'\"\\")]
-    except ValueError:
-        return segment.split()
+def _globbed_words(segment: str) -> set:
+    """The segment's words (as the command sees them, quotes removed) that hold
+    a glob character outside quotes — the ones the shell expands. `.e'n'*` and
+    `".e"*` count; `'.e*'` does not. Unbalanced quotes → every word with a glob char."""
+    words, word, quote, escaped, globbed = [], "", "", False, False
+    for ch in segment + " ":
+        if escaped:
+            escaped = False
+        elif ch == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch.isspace():
+            if word and globbed:
+                words.append(word)
+            word, globbed = "", False
+            continue
+        elif ch in "*?[":
+            globbed = True
+        word += ch
+    if quote or escaped:
+        return {w for w in segment.split() if _is_glob(w)}
+    out = set()
+    for w in words:
+        try:
+            out.update(shlex.split(w))
+        except ValueError:
+            out.add(w)
+    return out
 
 
 def _git_path_args(args: List[str]) -> List[str]:
@@ -924,8 +944,8 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             operands = _read_operands(name, args)
             # A pattern word the shell will glob (unquoted) is a path after all:
             # `rg .e* src` runs as `rg .env .envrc src`.
-            unquoted = set(_raw_words(seg))
-            operands += [a for a in args if a not in operands and _is_glob(a) and a in unquoted]
+            globbed = _globbed_words(seg)
+            operands += [a for a in args if a not in operands and a in globbed]
         elif name == "git":
             operands = _git_path_args(args)
         else:

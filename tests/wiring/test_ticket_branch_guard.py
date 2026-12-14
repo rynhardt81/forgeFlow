@@ -110,6 +110,10 @@ def test_ticket_branch_steps_are_allowed(cmd):
     "git -c remote.origin.url=https://evil/x fetch",
     "cp hook.sh .git/hooks/pre-commit",
     "git -c include.path=/tmp/evil fetch",
+    "X=pu; Y=sh; git $X$Y origin main",                  # variables spell it
+    'git diff "$BASE"...HEAD',                            # any variable beside git asks
+    "# $(cat <<'EOF'\ngit push origin main\nEOF\n)",       # commented: the body runs
+    "echo '$(cat <<'EOF'\ngit push origin main\nEOF\n)'",
     "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\"; git push origin main",
 ])
 def test_every_other_push_asks(cmd):
@@ -147,7 +151,6 @@ def test_a_guard_whose_library_is_missing_still_stops(tmp_path):
     "git config forge.reviewBot",
     "git config --get-regexp forge.check",
     'gh pr view 3 --json body --jq .body | grep -qF -- "$(git config forge.reviewBot)" || echo MISSING',
-    'git diff "$BASE"...HEAD',
     "git log -- src/url.ts",
     "git log --oneline origin/main..HEAD",
 ])
@@ -164,6 +167,8 @@ def test_framework_script_runs_only_from_the_project_root(tmp_path):
     assert guard.decide(cmd, cwd=str(tmp_path / "elsewhere"), root=root) == "ask"
     assert guard.decide("python3 .claude/scripts/preflight/preflight.py --project-root . --regenerate",
                         cwd="/tmp", root=root) == "ask"
+    assert guard.decide(f"cd /tmp && {cmd}", cwd=root, root=root) == "ask"
+    assert guard.decide(f"pushd /tmp; {cmd}", cwd=root, root=root) == "ask"
 
 
 def test_unreadable_input_asks():

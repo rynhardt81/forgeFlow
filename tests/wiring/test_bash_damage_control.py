@@ -396,6 +396,8 @@ def test_pattern_values_are_not_expanded_as_paths(tmp_path):
     assert verdict("rg .e* src") == "block"
     assert verdict("rg -g *.json version") == "block"
     assert verdict("rg '.e*' src") == "allow"
+    assert verdict("rg .e'n'* src") == "block"     # partly quoted: the * still globs
+    assert verdict('rg ".e"* src') == "block"
 
 
 def test_reader_glob_recurses_like_zsh(tmp_path):
