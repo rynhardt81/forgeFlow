@@ -77,28 +77,31 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
         return "allow"
     if _plain(command):
         return None
-    # `cat <<'EOF'` (quoted delimiter) is literal text — the usual commit-message
-    # shape — so its body is not searched for words.
-    body_free = _QUOTED_HEREDOC.sub(_strip_heredoc, command)
+    # The usual commit shape, in full and nothing else: its message is a
+    # quoted-delimiter heredoc (literal text), so its words are not searched.
+    # bash ends a heredoc at the FIRST delimiter line, so the body may not hold one.
+    m = _COMMIT_HEREDOC.fullmatch(command)
+    if m and m.group(1) not in m.group(2).split("\n"):
+        return None
     # Fail closed: no guessing which segment runs git (`env git push`,
     # `xargs git push`, `bash -c '...'`). Quotes and backslashes are dropped
     # first (`git pu""sh`), and "push" counts inside a word (`pushInsteadOf`).
     # A search for the text (`rg "git push" docs/`) asks too — rare in a build.
-    text = re.sub(r"['\"\\]", "", body_free).lower()
+    text = re.sub(r"['\"\\]", "", command).lower()
     has_git, has_push = bool(re.search(r"\bgit\b", text)), "push" in text
     if has_git and has_push:
         return "ask"
     # Any expansion beside "push" or git asks: it can spell a hidden push
     # (`${G}t push`, `git $(printf ...)`, `X=pu; Y=sh; git $X$Y`). The one
     # exception is `$(git config KEY)`, which create-pr reads.
-    if has_push and re.search(r"[$`]", body_free):
+    if has_push and re.search(r"[$`]", command):
         return "ask"
-    if has_git and re.search(r"[$`]", _SAFE_EXPANSION.sub("", body_free)):
+    if has_git and re.search(r"[$`]", _SAFE_EXPANSION.sub("", command)):
         return "ask"
     # Repointing origin redirects an allowed push: a `git config` or `git remote`
     # write, an inline URL/include key (`git -c url.X.insteadOf=...`), or a
     # write to the repo's own config or hooks.
-    if has_git and (_config_writes(body_free) or re.search(
+    if has_git and (_config_writes(command) or re.search(
             _GIT_SUB + r"remote\b(?!\s+(?:-v|get-url|show)\b|\s*$)", text)):
         return "ask"
     if re.search(r"\burl\.\S*insteadof|\bremote\.\S*url\b|\binclude(if)?\.|\.git/(config|hooks)\b", text):
@@ -106,24 +109,9 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     return None
 
 
-# `$(git config KEY)`, and the `$()` left where a commit-message heredoc was.
-_SAFE_EXPANSION = re.compile(r"\$\(\s*\)|\$\(git config [\w.-]+\)")
-
-
-# Only the commit-message shape `$(cat <<'EOF'`: nothing after the delimiter on
-# its line (`cat <<'EOF' | sh` runs the body), ended by a line that is exactly
-# the delimiter, as bash ends it.
-_QUOTED_HEREDOC = re.compile(r"\$\(cat\s+<<(-?)\s*(['\"])(\w+)\2[ \t]*\n(?:.*?\n)??(?(1)\t*)\3(?=\n|$)",
-                             re.DOTALL)
-
-
-def _strip_heredoc(m: re.Match) -> str:
-    """Drop the body only when the heredoc really starts there: no `#` or `'`
-    earlier on its line (`# $(cat <<'EOF'` is a comment; the body then runs)."""
-    line_start = m.string.rfind("\n", 0, m.start()) + 1
-    if re.search(r"[#']", m.string[line_start:m.start()]):
-        return m.group(0)
-    return "$("
+_SAFE_EXPANSION = re.compile(r"\$\(git config [\w.-]+\)")
+_COMMIT_HEREDOC = re.compile(
+    r"git commit(?: -[\w-]+)* -m \"\$\(cat <<'(\w+)'\n(.*)\n\1\n\)\"\s*", re.DOTALL)
 _GIT_SUB = r"\bgit(?:\s+-\S+(?:\s+\S+)?)*?\s+"
 _CONFIG_READ_FLAGS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l",
                       "--show-origin", "--show-scope", "--name-only", "--null", "-z", "--type",

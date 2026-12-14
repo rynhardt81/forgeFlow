@@ -114,6 +114,10 @@ def test_ticket_branch_steps_are_allowed(cmd):
     'git diff "$BASE"...HEAD',                            # any variable beside git asks
     "# $(cat <<'EOF'\ngit push origin main\nEOF\n)",       # commented: the body runs
     "echo '$(cat <<'EOF'\ngit push origin main\nEOF\n)'",
+    "eval \"$(cat <<'EOF'\ngit push origin main\nEOF\n)\"",
+    # bash ends the heredoc at the FIRST delimiter line; the rest runs in $( )
+    "git commit -m \"$(cat <<'EOF'\nx\nEOF\ngit push origin main\nEOF\n)\"",
+    "x='\n$(cat <<'EOF'\ny\nEOF\n)'; git push origin main",
     "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\"; git push origin main",
 ])
 def test_every_other_push_asks(cmd):
