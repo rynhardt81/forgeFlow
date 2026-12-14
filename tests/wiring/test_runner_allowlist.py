@@ -44,6 +44,7 @@ ROUTINE = [
     f"{FORGE} task batch --epic E01 --max-agents 3 --json",
     "git checkout -b feature/T101-login",
     "git add src/login.ts tests/login.test.ts",
+    "git add src/push/notify.ts",          # a path that says "push" is not a push
     'git commit -m "feat: login (T101)"',
     "git push -u origin feature/T101-login",
     "git push origin fix/T102-null-total",

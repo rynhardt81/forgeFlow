@@ -30,7 +30,9 @@ The block tells the model not to ask; the permission rules make sure the runner 
 
 **Pushes and new branches go through a hook, not a rule** (`hooks/forge/ticket-branch-guard.py`). Permission rules are prefix globs and git accepts abbreviated options, so a rule like `git push origin feature/*` also matches `… --mirr` (`--mirror`, which pushes every branch). The hook reads the whole command and allows exactly `git push [-u] origin feature/<name>` or `fix/<name>`, and `git checkout -b` / `git switch -c` of such a branch; it asks for every other push — the default branch, `HEAD`, refspecs, force, delete, other remotes, chains. Never add a `Bash(git push *)` ask rule: ask rules apply over a hook's allow, so it would stall every push.
 
-**Never allowed:** `gh pr merge` and `gh pr close` (shipped `ask` rules). Merging is the merge gate's decision, never the allowlist's.
+**Never allowed:** `gh pr merge` and `gh pr close` (shipped `ask` rules). Merging is the merge gate's decision, never the allowlist's, so an `--auto-merge` run asks once per merge.
+
+**Not covered, so they prompt:** steps outside the routine build — answering review feedback (`gh pr checkout`, `gh pr edit`, `gh pr comment`, a bare `git push`), `git checkout <target>` / `git pull` after a merge, `git remote set-url`. The hook does not see a `cd` made in an earlier call, and a push redirect already in the repo's git config (`remote.origin.push`, `pushInsteadOf`, a git alias for push) is invisible to it: setting one asks, but one made before the run is not caught.
 
 **Per project, in `.claude/settings.local.json`** (survives refresh):
 - **Widen** with the exact commands in `git config forge.check.typecheck|lint|test` — a shipped file cannot know them. At Step 1 the run prints each configured check command; for one no allow rule covers, it prints the line to add (`"Bash(bun test *)"`) as part of the drain plan the user confirms.

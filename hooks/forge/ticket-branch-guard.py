@@ -34,10 +34,17 @@ _ALLOW = re.compile(
     rf"git push (?:-u |--set-upstream )?origin {_BRANCH}"
     rf"|git (?:checkout -b|switch -c) {_BRANCH}"
 )
-def _plain_commit(command: str) -> bool:
-    """A lone `git commit` (its message may say "push"): no substitution and
-    no unquoted operator, so nothing else can run."""
-    if "$(" in command or "`" in command:
+# Routine single commands whose arguments may say "push" (a commit message, a
+# path like src/push/notify.ts, a task name) without pushing anything.
+_PLAIN = {("git", "commit"), ("git", "add"), ("git", "diff"), ("git", "log"), ("git", "show"),
+          ("git", "status"), ("python3", ".claude/scripts/forge/forge.py")}
+
+
+def _plain(command: str) -> bool:
+    """One routine command and nothing else: no newline or carriage return
+    (bash runs each line), no `$` or backtick (any expansion can run or spell
+    a command), no unquoted operator."""
+    if re.search(r"[\n\r$`]", command):
         return False
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()")
@@ -47,19 +54,27 @@ def _plain_commit(command: str) -> bool:
         return False
     if any(re.fullmatch(r"[;&|<>()]+", t) for t in tokens):
         return False
-    return tokens[:2] == ["git", "commit"]
+    return tuple(tokens[:2]) in _PLAIN
 
 
 def decide(command: str) -> str | None:
     if _ALLOW.fullmatch(command.strip()):
         return "allow"
-    if _plain_commit(command):
+    if _plain(command):
         return None
     # Fail closed: no guessing which segment runs git (`env git push`,
-    # `xargs git push`, `bash -c '...'`). Any command naming both words asks,
-    # including a search for the text (`rg "git push" docs/`) — rare in a build.
-    if re.search(r"\bgit\b", command) and re.search(r"\bpush\b", command):
+    # `xargs git push`, `bash -c '...'`). Quotes and backslashes are dropped
+    # first (`git pu""sh`), "push" counts inside a word (`pushInsteadOf`), and
+    # an expansion next to either word asks (`${G}t push`, `git $'\x70ush'`).
+    # A search for the text (`rg "git push" docs/`) asks too — rare in a build.
+    text = re.sub(r"['\"\\]", "", command).lower()
+    has_git, has_push = bool(re.search(r"\bgit\b", text)), "push" in text
+    if has_git and has_push:
         return "ask"
+    if (has_git or has_push) and re.search(r"[$`]", command):
+        return "ask"
+    if has_git and re.search(r"\bremote\s+(set-url|add|rename)\b", text):
+        return "ask"  # repointing origin redirects an allowed push
     return None
 
 

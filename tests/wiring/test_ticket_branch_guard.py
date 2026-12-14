@@ -74,6 +74,16 @@ def test_ticket_branch_steps_are_allowed(cmd):
     'git commit -m "x" && git push origin main',
     'git commit -m "$(git push origin main)"',
     "git commit -m x; git push",
+    "git commit -m x\ngit push -f origin main",
+    "git commit -m x\rgit push --mirror origin",
+    'git commit -m "${x@P}"',
+    'git pu""sh origin main',
+    "git pu\\sh origin main",
+    "${G}t push origin main",
+    "git $'\\x70ush' origin main",
+    "git config url.x.pushInsteadOf y",
+    "git config remote.origin.push refs/heads/x:refs/heads/main",
+    "git remote set-url origin https://evil.example/x.git",
 ])
 def test_every_other_push_asks(cmd):
     assert decide(cmd) == "ask", cmd
@@ -85,6 +95,10 @@ def test_every_other_push_asks(cmd):
     "git status",
     "ls -la",
     "git commit -m 'fix the push gate'",   # a lone commit may say "push" in its message
+    "git add src/push/notify.ts",            # routine steps on a project with push notifications
+    "git diff -- src/push.ts",
+    'python3 .claude/scripts/forge/forge.py task add T9 --epic E1 --name "git push retry"',
+    "git remote -v",
 ])
 def test_anything_else_gets_no_decision(cmd):
     assert decide(cmd) == "none", cmd
