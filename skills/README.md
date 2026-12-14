@@ -11,6 +11,7 @@ Route by the first matching row; a skill that hands off to the next one (new-fea
 | A new product or a big new area: decide what to build | `/new-project` (grilling → spec → tickets) |
 | A change someone else must accept, or that needs several tickets | `/new-project --change "<problem>"` (spec → owner confirms → tickets) |
 | A plan that needs sharpening before anyone builds it | `/grilling` |
+| Independent acceptance of an unattended build (hidden scenarios before kickoff, judged after done) | `/acceptance-judge` in a separate session |
 | Ready tasks in an epic | `/run-epic E##` |
 | Small, clear change with the engineer at the terminal | `/new-feature`, `/fix-bug` or `/refactor` |
 | Any test-first work | `/tdd` |
@@ -56,6 +57,7 @@ Route by the first matching row; a skill that hands off to the next one (new-fea
 | `/improve-codebase-architecture` | Survey for deepening opportunities → visual HTML report with before/after diagrams → grill the one you pick |
 | `/codebase-design` | Deep-module vocabulary (module, interface, depth, seam, adapter, leverage, locality), deepening and design-it-twice |
 | `/tdd` | Test-first red → green loop, seams, anti-patterns incl. mock drift — available before any test file is open |
+| `/acceptance-judge` | Hidden acceptance scenarios written by a separate session before kickoff; judged after done with its own client and SQL; defects back symptom-only |
 | `/grilling` | Relentless design-tree interview in rounds, recommended answer per question (`--docs` also maintains the glossary + ADRs) |
 | `/ISA` | Opt-in separate verification trail for a hard-floor task or a project (tickets carry their own criteria by default) |
 | `/security-audit` | Business-logic security pass (IDOR, race, state bypass) + secrets scan |
