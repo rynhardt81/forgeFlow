@@ -330,6 +330,9 @@ BYPASSES = {
     "$_ is the last argument, not the hook's": ("echo x; cat $_", "ask"),
     "safe-listed variable reassigned": ("LANG=/tmp/x; cat $LANG/id_rsa", "ask"),
     "git diff --no-index with a variable": ("git diff --no-index $E97_UNSET_VAR/x /dev/null", "ask"),
+    "-f bundled into a short-option cluster": ("rg -nfpats $E97_UNSET_VAR", "ask"),
+    "rg --files has no pattern operand": ("rg --files $E97_UNSET_VAR", "ask"),
+    "stale variable inside a file name": ("LANG=env; cat .$LANG", "ask"),
 }
 
 
