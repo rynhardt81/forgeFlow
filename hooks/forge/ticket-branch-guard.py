@@ -71,26 +71,72 @@ def decide(command: str) -> str | None:
         return "allow"
     if _plain(command):
         return None
+    # `cat <<'EOF'` (quoted delimiter) is literal text — the usual commit-message
+    # shape — so its body is not searched for words.
+    body_free = _QUOTED_HEREDOC.sub("", command)
     # Fail closed: no guessing which segment runs git (`env git push`,
     # `xargs git push`, `bash -c '...'`). Quotes and backslashes are dropped
-    # first (`git pu""sh`), "push" counts inside a word (`pushInsteadOf`), and
-    # an expansion next to either word asks (`${G}t push`, `git $'\x70ush'`).
+    # first (`git pu""sh`), and "push" counts inside a word (`pushInsteadOf`).
     # A search for the text (`rg "git push" docs/`) asks too — rare in a build.
-    text = re.sub(r"['\"\\]", "", command).lower()
+    text = re.sub(r"['\"\\]", "", body_free).lower()
     has_git, has_push = bool(re.search(r"\bgit\b", text)), "push" in text
     if has_git and has_push:
         return "ask"
-    if (has_git or has_push) and re.search(r"[$`]", command):
+    # Expansions that can spell a hidden push: any expansion beside "push"
+    # (`${G}t push`), ANSI-C or escaped bytes beside git (`git $'\x70ush'`),
+    # prompt expansion. A plain `$VAR` or `$(cat <<'EOF'` beside git is routine.
+    if has_push and re.search(r"[$`]", body_free):
         return "ask"
-    # Repointing origin redirects an allowed push. A key list cannot be complete
-    # (include.path, --file, --rename-section...), so every `git config` and
-    # every `git remote` but its read-only forms asks; so does URL config inline.
-    sub = r"\bgit(?:\s+-\S+(?:\s+\S+)?)*?\s+"
-    if has_git and (re.search(sub + r"config\b", text)
-                    or re.search(sub + r"remote\b(?!\s+(?:-v|get-url|show)\b|\s*$)", text)
-                    or re.search(r"\bremote\.\S*url\b|insteadof|\burl\.|\binclude", text)):
+    if has_git and re.search(r"\$'|\\x[0-9a-f]{2}|\\[0-7]{3}|@P\}", body_free, re.IGNORECASE):
+        return "ask"
+    # Repointing origin redirects an allowed push: a `git config` write or a
+    # `git remote` write asks (a key list cannot be complete: include.path...).
+    if has_git and (_config_writes(body_free) or re.search(
+            _GIT_SUB + r"remote\b(?!\s+(?:-v|get-url|show)\b|\s*$)", text)):
         return "ask"
     return None
+
+
+# Only `cat <<'EOF'` — a heredoc fed to a shell (`sh <<'EOF'`) is a script, not text.
+_QUOTED_HEREDOC = re.compile(r"\bcat\s+<<-?\s*(['\"])(\w+)\1[^\n]*\n.*?\n\s*\2\s*(?=\n|$|\))",
+                             re.DOTALL)
+_GIT_SUB = r"\bgit(?:\s+-\S+(?:\s+\S+)?)*?\s+"
+_CONFIG_READ_FLAGS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l",
+                      "--show-origin", "--show-scope", "--name-only", "--null", "-z", "--type",
+                      "--bool", "--int", "--path", "--default", "--global", "--local", "--system",
+                      "--worktree", "--file", "-f", "--blob", "--includes", "--no-includes"}
+
+
+def _config_writes(command: str) -> bool:
+    """True when some `git ... config` in the command may write: any option
+    outside the read set, or two or more operands (`key value`). Unparseable
+    means it may."""
+    for m in re.finditer(_GIT_SUB + r"config\b([^;&|\n]*)", command, re.IGNORECASE):
+        args = None
+        # Inside `"$(git config key)"` the capture ends with `)"`; trim that once.
+        for text in (m.group(1), m.group(1).rstrip(")\"' ")):
+            try:
+                args = shlex.split(text)
+                break
+            except ValueError:
+                continue
+        if args is None:
+            return True
+        operands, i = [], 0
+        while i < len(args):
+            a = args[i]
+            if a.startswith("-"):
+                key = a.split("=", 1)[0]
+                if key not in _CONFIG_READ_FLAGS:
+                    return True
+                if key in {"--file", "-f", "--blob", "--type", "--default"} and "=" not in a:
+                    i += 1  # the option's value
+            else:
+                operands.append(a)
+            i += 1
+        if len(operands) >= 2:
+            return True
+    return False
 
 
 def _decision() -> tuple[str, str] | None:
