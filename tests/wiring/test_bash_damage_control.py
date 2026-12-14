@@ -356,6 +356,10 @@ BYPASSES = {
     "git diff, glob outside the work tree": ("git diff ~/.ss?/id_rsa src/a.txt", "ask"),
     "git diff, unexpanded variable": ("git diff ${HOME}/.ss${X:-h}/id_rsa src/a.txt", "ask"),
     "git diff, literal key path": ("git diff ~/.ssh/id_rsa src/a.txt", "block"),
+    # second review: a valued global option before `diff` hid its operands
+    "git --namespace before diff": ("git --namespace x diff /dev/null ~/.s?h/id_rsa", "ask"),
+    "git --attr-source before diff": ("git --attr-source HEAD diff ~/.ss?/id_rsa src/a.txt", "ask"),
+    "git --super-prefix before diff": ("git --super-prefix x/ diff ~/.ss?/id_rsa src/a.txt", "ask"),
 }
 
 

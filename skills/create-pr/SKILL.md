@@ -54,7 +54,7 @@ Branch, commits since base, diff stats; PR type (`--draft`, or `wip`/`draft`/`po
 
 Infer the target and **confirm with the user**: `hotfix/*` → latest `release/*` if any, else `main`; everything else → `main`.
 
-Title `<type>: <description>` and issue links: TEMPLATES.md. Branch not on remote (`git ls-remote --heads origin "<branch>"`, quoted) → push with `-u`.
+Title `<type>: <description>` and issue links: TEMPLATES.md. Push with `-u` unless origin already has HEAD (`git ls-remote --heads origin "<branch>"`).
 
 ## Step 3: Run Checks
 

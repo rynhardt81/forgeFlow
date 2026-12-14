@@ -31,7 +31,7 @@ FORGE = Path(__file__).resolve().parents[2] / "scripts" / "forge" / "forge.py"
     (["src/api/users.ts"], "security", "x", 3),
     (["README.md", "docs/guide.md"], "", "Docs", 1),
     (["tests/test_leave.py"], "", "x", 1),
-    (["src/leave.ts", "tests/leave.test.ts"], "", "x", 1),
+    (["src/leave.ts", "tests/leave.test.ts"], "", "x", 2),
     (["src/lib/dates.ts"], "", "x", 2),
     (["src/a.ts", "src/b.ts"], "", "x", 2),
     ([], "", "x", 1),
@@ -51,8 +51,8 @@ FORGE = Path(__file__).resolve().parents[2] / "scripts" / "forge" / "forge.py"
     # routine UI words are not hard floors
     (["src/components/RoleBadge.tsx"], "", "x", 3),  # roles are a hard floor: errs upward
     (["src/lib/tokenizer.ts"], "", "x", 2),
-    (["src/components/Dropdown.tsx"], "", "x", 1),
-    (["src/ledger/post.ts"], "", "Post journal entries", 1),
+    (["src/components/Dropdown.tsx"], "", "x", 2),
+    (["src/ledger/post.ts"], "", "Post journal entries", 2),
 ])
 def test_tier_from_paths_and_ticket(paths, category, name, tier):
     got, reason = merge_tier(paths, category=category, name=name)
@@ -88,11 +88,11 @@ def test_auth_ticket_names_are_tier3(name):
 
 
 @pytest.mark.parametrize("paths, tier", [
-    (["src/hooks/useLeave.ts"], 1),       # React hooks are not git hooks
+    (["src/hooks/useLeave.ts"], 2),       # React hooks are not git hooks
     (["hooks/pre-commit.py"], 3),
     ([".husky/pre-commit"], 3),
     ([".githooks/pre-push"], 3),
-    (["src/push.ts"], 1),                  # "push" alone is not a message
+    (["src/push.ts"], 2),                  # "push" alone is not a message
     (["tests/test_ui.py"], 1),             # tests and docs only: nothing ships
     (["docs/guide.md"], 1),
     (["tests/test_auth.py"], 3),           # a tier-3 word counts wherever it is: errs upward
@@ -102,13 +102,12 @@ def test_routine_paths_are_not_parked(paths, tier):
 
 
 def test_one_unknown_file_is_not_tier1():
-    """Tier 1's one-file case is an allowlist of source extensions."""
     assert merge_tier(["config/app.yml"])[0] == 2
-    assert merge_tier(["src/app.ts"])[0] == 1
+    assert merge_tier(["src/app.ts"])[0] == 2
 
 
 def test_ticket_words_match_whole_words():
-    assert merge_tier(["src/a.ts"], name="Add author field")[0] == 1
+    assert merge_tier(["src/a.ts"], name="Add author field")[0] == 2
     assert merge_tier(["src/a.ts"], name="Rotate payment keys")[0] == 3
 
 
@@ -199,3 +198,34 @@ def test_cli_dry_run_prints_tier_and_reason(tmp_path):
 ])
 def test_never_tier1(path):
     assert merge_tier([path])[0] != 1, (path, merge_tier([path]))
+
+
+# Second review round: a word list can never name every risky file, so no
+# source file is tier 1 — each of these was tier 1 as "one source file".
+@pytest.mark.parametrize("path", [
+    "internal/userauth.go", "basicauth.go", "src/loginform.tsx", "src/webauthn.ts",
+    "src/unauthenticated.ts", "src/softdelete.go", "src/sendemail.go", "src/SignIn.tsx",
+    "src/signup.ts", "src/passport.ts", "src/cookies.ts", "src/creds.py", "src/perms.py",
+    "src/bcrypt.ts", "src/otp.ts", "src/ratelimit.ts", "src/pay.ts", "src/payfast.ts",
+    "src/PayButton.tsx", "src/wallet.ts", "src/ledger.py", "src/transfer.py", "src/resend.ts",
+    "src/mailgun.ts", "src/slack.ts", "src/web-hook.ts", "src/sendInvite.ts", "src/cleanup.ts",
+    "src/prune.py", "src/wipe.ts", "src/removeUser.ts", "app/models.py", "app/models/user.rb",
+    "src/entities/user.entity.ts", "myproj/settings/production.py",
+    "config/environments/production.rb", "src/config.ts", "src/env.ts", "gunicorn.conf.py",
+    "build.rs", "gulpfile.js", "serverless.ts", "pulumi/index.ts", "deploy.py", "ci/build.py",
+    "tools/release.py", ".lintstagedrc.js", ".releaserc.js", "src/app.ts",
+])
+def test_no_source_file_is_tier1(path):
+    assert merge_tier([path])[0] != 1, (path, merge_tier([path]))
+
+
+@pytest.mark.parametrize("path", [
+    ".yarn/releases/yarn-3.6.4.cjs", ".mvn/wrapper/MavenWrapperDownloader.java", "vendor/x/y.go",
+    "CLAUDE.local.md", ".cursor/rules/a.md", ".clinerules/rules.md", "CONVENTIONS.md",
+])
+def test_committed_tools_vendored_code_and_agent_rules_are_tier3(path):
+    assert merge_tier([path])[0] == 3, (path, merge_tier([path]))
+
+
+def test_docs_are_exempt_from_tier3_words():
+    assert merge_tier(["docs/project-memory/key-facts.md"])[0] == 1
