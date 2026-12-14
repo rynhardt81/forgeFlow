@@ -60,7 +60,7 @@ Every halt — clean or otherwise — prints a single block:
 ```
 Run-epic halted.
   Epic:           E37
-  Reason:         epic-empty | --max-iter | consecutive-failure | escalation:<gate>
+  Reason:         epic-empty | --max-iter | consecutive-failure | escalation:<gate> | waiting-on-merge
   Iterations:     14 / 50
   Completed:      11
   PRs opened:     11

@@ -892,9 +892,14 @@ def queue_order_key(registry: dict[str, Any]):
                       priority_rank(t.get("priority")), t.get("id", ""))
 
 
+# Path parts that mark a migrations folder. A false positive only serialises
+# two tasks; a false negative lets two migrations run in parallel.
+MIGRATION_HINTS = ("migrat", "alembic", "drizzle", "flyway", "liquibase")
+
+
 def _touches_migrations(scope: dict | None) -> bool:
-    return any("migrat" in p.lower() or p.lower() == "alembic"
-               for parts, _ in _scope_paths(scope) for p in parts)
+    return any(h in p.lower() for parts, _ in _scope_paths(scope) for p in parts
+               for h in MIGRATION_HINTS)
 
 
 def parallel_batch(registry: dict[str, Any], epic: str, *, max_agents: int) -> dict[str, Any]:
@@ -922,6 +927,8 @@ def parallel_batch(registry: dict[str, Any], epic: str, *, max_agents: int) -> d
         elif primary is None:
             primary = t
             continue
+        elif not _scope_paths(primary.get("scope")):
+            reason = f"primary {primary.get('id')} has no declared scope: it runs alone"
         elif not _scope_paths(t.get("scope")):
             reason = "no declared scope: main loop only"
         elif clash := next((o for o in [primary, *chosen]
