@@ -1,0 +1,128 @@
+"""T977: an unattended /run-epic never stops to ask for a routine build step.
+
+The shipped allowlist covers exactly the loop's routine commands (forge CLI,
+ticket-branch git, PR create/view/checks/diff) and never a push to the default
+branch, a force push, a merge or a delete. A dry run of the loop's commands
+goes through a model of Claude Code's rule matching
+(https://code.claude.com/docs/en/permissions): `*` matches any text and a
+trailing ` *` also matches the bare command; deny, then ask, then allow, first
+match wins; a chained command runs unprompted only when every part is allowed.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SETTINGS = json.loads((REPO_ROOT / "hooks" / "settings.json").read_text(encoding="utf-8"))
+PERMS = SETTINGS["permissions"]
+FORGE = "python3 .claude/scripts/forge/forge.py"
+
+# Every Bash allow rule the framework may ship. Anything else is a review item.
+PERMITTED = {
+    f"Bash({FORGE} *)",
+    "Bash(git add *)", "Bash(git commit *)",
+    "Bash(git checkout -b *)", "Bash(git switch -c *)",
+    "Bash(git push -u origin feature/*)", "Bash(git push -u origin fix/*)",
+    "Bash(git push origin feature/*)", "Bash(git push origin fix/*)",
+    "Bash(gh pr create *)", "Bash(gh pr view *)", "Bash(gh pr checks *)",
+    "Bash(gh pr diff *)", "Bash(gh pr list *)",
+}
+
+# The loop's routine steps (LOOP.md, create-pr): each must run unprompted.
+ROUTINE = [
+    f"{FORGE} task ls --epic E01 --ready --json",
+    f"{FORGE} task lock T101 --session s1",
+    f"{FORGE} task complete T101",
+    f"{FORGE} task batch --epic E01 --max-agents 3 --json",
+    "git checkout -b feature/T101-login",
+    "git add src/login.ts tests/login.test.ts",
+    'git commit -m "feat: login (T101)"',
+    "git push -u origin feature/T101-login",
+    "git push origin fix/T102-null-total",
+    "gh pr create --base main --title x --body-file /tmp/body.md",
+    "gh pr view 12 --json body",
+    'gh pr checks 12 --watch --fail-fast',
+    "gh pr diff 12 --name-only",
+    # read-only looks are allowed by Claude Code itself, no rule needed
+]
+
+# Never allowed: default-branch pushes, force, refspecs, deletes, merges.
+NEVER = [
+    "git push",
+    "git push origin main",
+    "git push -u origin main",
+    "git push origin HEAD",
+    "git push -u origin feature/x main",
+    "git push -u origin feature/x:main",
+    "git push -u origin +feature/x",
+    "git push -u origin feature/x --force",
+    "git push -u origin feature/x -f",
+    "git push -u origin feature/x --force-with-lease",
+    "git push origin feature/x --delete",
+    "git push origin feature/x --mirror",
+    "git push -u origin feature/x --receive-pack=evil",
+    "git push -u origin feature/x --no-verify",
+    "gh pr merge 12 --squash",
+    "gh pr close 12",
+    "git reset --hard HEAD~1",
+    'git commit -m "x" && git push origin main',
+    f"{FORGE} task ls && rm -rf build",
+]
+
+
+def _rule_re(rule: str) -> re.Pattern | None:
+    m = re.fullmatch(r"Bash\((.*)\)", rule)
+    if not m:
+        return None
+    body = m.group(1)
+    pattern = re.escape(body).replace(r"\*", ".*")
+    if body.endswith(" *"):  # `Bash(ls *)` also matches bare `ls`
+        pattern = pattern[: -len(r"\ .*")] + r"(?: .*)?"
+    return re.compile(pattern, re.DOTALL)
+
+
+def _one(cmd: str) -> str:
+    for tier in ("deny", "ask", "allow"):
+        for rule in PERMS.get(tier, []):
+            rx = _rule_re(rule)
+            if rx and rx.fullmatch(cmd.strip()):
+                return tier
+    return "default"
+
+
+def decide(cmd: str) -> str:
+    """allow only when every part of a chained command is allowed."""
+    parts = [p for p in re.split(r"&&|\|\||;|\|", cmd) if p.strip()]
+    verdicts = [_one(p) for p in parts]
+    for v in ("deny", "ask", "default"):
+        if v in verdicts:
+            return v
+    return "allow"
+
+
+def test_every_bash_allow_rule_is_in_the_permitted_set():
+    shipped = {r for r in PERMS["allow"] if r.startswith("Bash(")}
+    assert shipped <= PERMITTED, f"unreviewed allow rules: {sorted(shipped - PERMITTED)}"
+
+
+@pytest.mark.parametrize("cmd", ROUTINE)
+def test_routine_loop_steps_never_prompt(cmd):
+    assert decide(cmd) == "allow", cmd
+
+
+@pytest.mark.parametrize("cmd", NEVER)
+def test_never_allowed_steps_still_stop(cmd):
+    assert decide(cmd) != "allow", cmd
+
+
+def test_dry_run_table(capsys):
+    """The dry run the ticket asks for, printed for the PR."""
+    for cmd in ROUTINE + NEVER:
+        print(f"{decide(cmd):8} {cmd}")
+    out = capsys.readouterr().out
+    assert out.count("allow ") == len(ROUTINE)

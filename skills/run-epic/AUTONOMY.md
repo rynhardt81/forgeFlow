@@ -22,6 +22,20 @@ Before ending your turn, check your last paragraph. If it is a plan, an analysis
 Before running a command that changes system state (such as restarts, deletes, or config edits), check that the evidence actually supports that specific action. A signal that pattern-matches to a known failure may have a different cause.
 ```
 
+## Runner allowlist
+
+The block tells the model not to ask; the permission rules make sure the runner does not ask either. Limits live in the runner, not the prompt. In a December 2026 trial, approval prompts on routine steps cost about 5.75 hours of an unattended build.
+
+**Allowed without a prompt** (shipped in `hooks/settings.json`, merged into every project): the forge CLI (`python3 .claude/scripts/forge/forge.py …`), `git add`, `git commit`, `git checkout -b` / `git switch -c`, `git push [-u] origin feature/…` and `… fix/…`, and the `gh pr` subcommands create, view, checks, diff and list (PRs are still opened through `/create-pr`). Read-only commands (`git status`, `git diff`, `rg`, `ls`) need no rule.
+
+**Never allowed** (shipped `ask` rules, which win over `allow`): a push that names `main`, `master` or `HEAD`, a bare `git push`, a refspec (`a:b`, `+a`), force, delete, `--mirror`, `--all`, `--tags`, `--no-verify`, `--receive-pack`/`--exec`, and `gh pr merge` / `gh pr close`. Merging is the merge gate's decision, never the allowlist's. A chained command runs unprompted only when every part is allowed, so one allowed step cannot carry another.
+
+**Per project, in `.claude/settings.local.json`** (survives refresh):
+- **Widen** with the exact commands in `git config forge.check.typecheck|lint|test` — a shipped file cannot know them. At Step 1 the run prints each configured check command; for one no allow rule covers, it prints the line to add (`"Bash(bun test *)"`) as part of the drain plan the user confirms.
+- **Narrow** with an `ask` rule: a default branch with another name (`"Bash(git push * develop*)"`), or any step the project wants a person to see.
+
+**Known limit:** with `/damage-control` installed, its hook asks on `python3`, `uv run` and multi-line commands whatever these rules allow, so the forge CLI still prompts there. Until the hook allows the exact forge CLI, a project running damage-control unattended adds its own exception.
+
 ## What it does not do
 
 - **Relax a gate.** The escalation gates, hard floors and rate limiters sit above it; the stop list is what this framework already decided the user must see. A halt on a gate is the loop working.
