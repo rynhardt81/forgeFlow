@@ -70,6 +70,32 @@ def read_stdin_raw() -> str:
     return b"".join(chunks).decode("utf-8", "replace")
 
 
+def read_stdin_to_eof(timeout: float = 3.0) -> str | None:
+    """Blocking read to EOF with a deadline, for guard hooks that must not
+    decide on half an envelope (read_stdin_raw can stop mid-envelope when it
+    arrives in more than one write). None = nothing arrived in time (a manual
+    run on an idle pipe); a partial envelope without EOF raises TimeoutError,
+    so the guard fails closed. Callers end with os._exit: the reader thread
+    may still hold stdin."""
+    import threading
+
+    chunks: list[bytes] = []
+    done = threading.Event()
+
+    def pump() -> None:
+        fd = sys.stdin.fileno()
+        while chunk := os.read(fd, 65536):
+            chunks.append(chunk)
+        done.set()
+
+    threading.Thread(target=pump, daemon=True).start()
+    if not done.wait(timeout):
+        if chunks:
+            raise TimeoutError("envelope cut off before EOF")
+        return None
+    return b"".join(chunks).decode("utf-8", "replace")
+
+
 def read_stdin_input() -> dict:
     """Non-blocking stdin read parsed as JSON. Returns {} on empty/invalid."""
     raw = read_stdin_raw()

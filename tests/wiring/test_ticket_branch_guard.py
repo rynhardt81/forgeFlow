@@ -65,6 +65,15 @@ def test_ticket_branch_steps_are_allowed(cmd):
     'git commit -m x && git push origin feature/x',
     "git push origin feature/$(echo main)",
     "git push origin 'feature/x' ; true",
+    "env git push origin main",
+    "command git push origin main",
+    "echo main | xargs git push origin",
+    "bash -c 'git push origin main'",
+    "git -c alias.p=push p origin main",
+    'rg -n "git push" docs/',        # fail closed: a search for the text asks too
+    'git commit -m "x" && git push origin main',
+    'git commit -m "$(git push origin main)"',
+    "git commit -m x; git push",
 ])
 def test_every_other_push_asks(cmd):
     assert decide(cmd) == "ask", cmd
@@ -75,13 +84,32 @@ def test_every_other_push_asks(cmd):
     "git checkout -b release/x",
     "git status",
     "ls -la",
-    "echo git push",
+    "git commit -m 'fix the push gate'",   # a lone commit may say "push" in its message
 ])
 def test_anything_else_gets_no_decision(cmd):
     assert decide(cmd) == "none", cmd
 
 
-def test_garbage_input_gets_no_decision():
-    proc = subprocess.run([sys.executable, str(HOOK)], input="not json", text=True,
-                          capture_output=True, timeout=10)
-    assert proc.returncode == 0 and proc.stdout == ""
+def test_unreadable_input_asks():
+    """The only push gate fails closed: garbage or a Bash call without a command asks."""
+    for raw in ("not json", json.dumps({"tool_name": "Bash", "tool_input": {}})):
+        proc = subprocess.run([sys.executable, str(HOOK)], input=raw, text=True,
+                              capture_output=True, timeout=10)
+        assert proc.returncode == 0
+        assert json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask", raw
+
+
+def test_envelope_in_two_writes_is_read_whole():
+    """read_stdin_raw could stop after the first write and see no push."""
+    env = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push origin main"}})
+    proc = subprocess.Popen([sys.executable, str(HOOK)], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, text=True)
+    proc.stdin.write(env[:20])
+    proc.stdin.flush()
+    import time
+    time.sleep(0.3)
+    proc.stdin.write(env[20:])
+    proc.stdin.close()
+    out = proc.stdout.read()
+    proc.wait(timeout=10)
+    assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "ask"
