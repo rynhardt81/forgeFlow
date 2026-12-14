@@ -619,7 +619,7 @@ def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
     return words, redirects
 
 
-def _resolve(word: str, cwd: str) -> List[str]:
+def _resolve(word: str, cwd: str, root: str = "") -> List[str]:
     """Absolute paths a word may name: itself, an `--opt=value` value, and the
     value attached to a short option (`-o.git/x`). Set variables are expanded
     and a glob adds what it matches now, as the shell would."""
@@ -634,28 +634,99 @@ def _resolve(word: str, cwd: str) -> List[str]:
             continue
         path = os.path.normpath(os.path.join(cwd, os.path.expanduser(os.path.expandvars(c))))
         out.append(path)
-        if _is_glob(path):
-            # ponytail: first 1000 matches only; a wider glob is checked by its pattern alone.
-            out.extend(itertools.islice(glob.iglob(path), 1000))
+        if _is_glob(path) and root and not _outside(path, root):
+            # Only in-project globs are expanded (one outside asks; walking it is slow).
+            # recursive=True: zsh (and bash with globstar) read `**/` as any depth.
+            # Matches are resolved through symlinks; past GLOB_CAP, _unresolved asks.
+            for m in itertools.islice(glob.iglob(path, recursive=True), GLOB_CAP):
+                out.extend((m, os.path.realpath(m)))
     return out
 
 
+GLOB_CAP = 1000
 # A variable reference the shell would expand (`$X`, `${X}`), not `\$x` or a regex `$`.
-_VAR_REF = re.compile(r"(?<!\\)\$\{?[A-Za-z_]\w*")
+_VAR_REF = re.compile(r"(?<!\\)\$\{?([A-Za-z_]\w*)")
+# The hook's copy of these differs from the command's own shell (cd, last argument).
+_SHELL_LOCAL = {"_", "PWD", "OLDPWD"}
+_ASSIGNED = re.compile(r"(?:^|[\s;&|(])([A-Za-z_]\w*)\+?=")
 
 
-def _unresolved(word: str, cwd: str, root: str) -> str:
+# Search tools whose first operand is a pattern, not a path, and the options
+# whose value is a pattern or glob. Those are skipped by the reader check
+# (`rg -n "/api/v[0-9]+/" src` must not stall a run); `-f FILE` is a read.
+_PATTERN_OPTS = {
+    # Context/count flags take a number; listed so it is not mistaken for the pattern.
+    "rg": {"-e", "--regexp", "-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not",
+           "-A", "-B", "-C", "-m", "-M"},
+    "grep": {"-e", "--regexp", "--include", "--exclude", "--exclude-dir", "-A", "-B", "-C", "-m"},
+    "fd": {"-e", "--extension", "-E", "--exclude", "-t", "--type"},
+}
+
+
+def _read_operands(name: str, args: List[str]) -> List[str]:
+    """The arguments of a reader that can name a file it reads: for grep, rg
+    and fd, the pattern operand and pattern/glob option values are dropped."""
+    opts = _PATTERN_OPTS.get(name)
+    if opts is None:
+        return args
+    # grep/rg with -e or -f take the pattern from the option, so every operand is a path.
+    pattern_left = name == "fd" or not any(
+        a in ("-e", "--regexp", "-f", "--file") or a.startswith(("--regexp=", "--file=")) for a in args)
+    out, i, opts_done = [], 0, False
+    while i < len(args):
+        a = args[i]
+        if not opts_done and a == "--":
+            opts_done = True
+        elif not opts_done and a in opts:
+            i += 1  # the option's value is a pattern or glob
+        elif not opts_done and a.startswith("-") and a != "-":
+            if a.split("=", 1)[0] not in opts:
+                out.append(a)  # `-f file`, `--file=x`: may name a file
+        elif pattern_left:
+            pattern_left = False
+        else:
+            out.append(a)
+        i += 1
+    return out
+
+
+def _git_path_args(args: List[str]) -> List[str]:
+    """git's arguments that name a directory or file it reads: the values of
+    -C/--git-dir/--work-tree, and every operand under `diff --no-index`."""
+    out = []
+    for i, a in enumerate(args):
+        if a in ("-C", "--git-dir", "--work-tree") and i + 1 < len(args):
+            out.append(args[i + 1])
+        elif a.startswith(("--git-dir=", "--work-tree=")):
+            out.append(a.split("=", 1)[1])
+    if "--no-index" in args:
+        out += [a for a in args if not a.startswith("-")]
+    return out
+
+
+def _outside(path: str, root: str) -> bool:
+    rel = os.path.relpath(path, root)
+    return rel == ".." or rel.startswith("../")
+
+
+def _unresolved(word: str, cwd: str, root: str, assigned: set) -> str:
     """Why a reader's argument can't be checked, or "": a variable that is not
-    set here, `~user` (the rules name only this user's home), or a glob that
-    reaches outside the project (it can't be expanded against every rule)."""
-    if _VAR_REF.search(os.path.expandvars(word)):
-        return "a variable the hook cannot resolve"
+    set here, is set by the command itself, or is shell-local (only where the
+    word can be a path: it holds `/` or is the variable alone, so a regex like
+    `'use $state'` passes); `~user` (the rules name only this user's home); a
+    glob outside the project, or one with more matches than the hook checks."""
+    refs = _VAR_REF.findall(word)
+    stale = [r for r in refs if r in assigned or r in _SHELL_LOCAL or r not in os.environ]
+    if stale and ("/" in word or _VAR_REF.fullmatch(word.rstrip("}"))):
+        return f"${stale[0]} cannot be resolved here"
     if re.match(r"~[^/]", word):
         return "~user or ~+/~- expansion"
     if _is_glob(word):
-        rel = os.path.relpath(_resolve(word, cwd)[0], root)
-        if rel == ".." or rel.startswith("../"):
+        path = _resolve(word, cwd)[0]
+        if _outside(path, root):
             return "a glob outside the project"
+        if sum(1 for _ in itertools.islice(glob.iglob(path, recursive=True), GLOB_CAP + 1)) > GLOB_CAP:
+            return f"a glob with more than {GLOB_CAP} matches"
     return ""
 
 
@@ -678,7 +749,7 @@ def _protects(abs_path: str, rule: str, root: str) -> bool:
 
 def _hit(words: List[str], rules: List[str], cwd: str, root: str) -> str:
     for w in words:
-        for path in _resolve(w, cwd):
+        for path in _resolve(w, cwd, root):
             for rule in rules:
                 if _protects(path, rule, root):
                     return rule
@@ -729,6 +800,11 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
     ro_named = [r for r in read_only if not r.endswith("/") or r.startswith(("~", "/", "."))]
     root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
     cwd = os.path.realpath(os.getcwd())
+    # An ask is remembered, never returned early: a later segment (or a later
+    # check in the same one) that blocks must still block.
+    asked = ""
+    # Names the command sets itself: the hook's own value of them is stale.
+    assigned = set(_ASSIGNED.findall(command)) | set(re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\b", command))
     try:
         segments = _scan(command)
     except ValueError:
@@ -741,13 +817,13 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         reads = [t for op, t in redirects if not _is_write_redirect(op)]
         writes = [t for op, t in redirects if _is_write_redirect(op)]
         if _unquoted_brace(seg):
-            return "ask", "brace expansion: the hook cannot see the paths it makes"
+            asked = asked or "brace expansion: the hook cannot see the paths it makes"
         if any("$" in w or _is_glob(w) for w in writes):
-            return "ask", "a redirect target uses a variable or glob the hook cannot resolve"
+            asked = asked or "a redirect target uses a variable or glob the hook cannot resolve"
         for target in reads:
-            why = _unresolved(target, cwd, root)
+            why = _unresolved(target, cwd, root, assigned)
             if why:
-                return "ask", f"input redirect {target}: {why}"
+                asked = asked or f"input redirect {target}: {why}"
         hit = _hit(words[1:] + reads + writes, zero, cwd, root)
         if hit:
             return "block", f"Blocked: zero-access path {hit}"
@@ -757,25 +833,32 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         if not words:
             continue
         name, args = os.path.basename(words[0]), words[1:]
-        # echo reads no file; git's arguments are mostly messages and refs (`-m 'use $HOME'`).
+        # echo reads no file; git's arguments are mostly messages and refs
+        # (`-m 'use $HOME'`), so only its path-taking ones are checked.
         if name in PATH_READERS - {"echo", "git"}:
-            for a in args:
-                why = _unresolved(a, cwd, root)
-                if why:
-                    return "ask", f"{name} {a}: {why}, so the zero-access rules cannot see what it reads"
+            operands = _read_operands(name, args)
+        elif name == "git":
+            operands = _git_path_args(args)
+        else:
+            operands = []
+        for a in operands:
+            why = _unresolved(a, cwd, root, assigned)
+            if why:
+                asked = asked or f"{name} {a}: {why}, so the zero-access rules cannot see what it reads"
         if name == "cd":
             targets = [a for a in args if not a.startswith("-") or a == "-"]
             target = targets[0] if targets else "~"
             if target in ("-", "") or "$" in target or _is_glob(target):
-                return "ask", f"cd {target}: the hook cannot tell where that goes"
+                asked = asked or f"cd {target}: the hook cannot tell where that goes"
+                continue
             dest = _resolve(target, cwd)[0]
+            if _outside(dest, root):
+                asked = asked or f"cd {target} leaves the project, so later paths skip the path rules"
             rel = os.path.relpath(dest, root)
-            if rel == ".." or rel.startswith("../"):
-                return "ask", f"cd {target} leaves the project, so later paths skip the path rules"
             nested = [r.rstrip("/") for r in protected if "/" in r.rstrip("/") and not os.path.isabs(r)
                       and not r.startswith("~")]
             if _hit([target], protected, cwd, root) or any(n.startswith(rel + "/") for n in nested if rel != "."):
-                return "ask", f"cd {target} enters or sits above a protected path"
+                asked = asked or f"cd {target} enters or sits above a protected path"
             cwd = dest
             continue
         sub, sub_args = name, args
@@ -785,11 +868,11 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
                 i += 2 if args[i] in GIT_VALUED_GLOBALS else 1
             sub, sub_args = ("git " + args[i], args[i + 1:]) if i < len(args) else ("git", [])
         if sub in PATH_WRITERS and any("$" in a or _is_glob(a) for a in sub_args):
-            return "ask", f"{sub} with a variable or glob: the hook cannot see what it expands to"
+            asked = asked or f"{sub} with a variable or glob: the hook cannot see what it expands to"
         if sub in ("git rm", "git mv") and (any(a.startswith(":") for a in sub_args)
                                             or _long_is(sub_args, "--pathspec-from-file")
                                             or _long_is(sub_args, "--pathspec-file-nul")):
-            return "ask", "git pathspec magic or --pathspec-from-file can name protected paths"
+            asked = asked or "git pathspec magic or --pathspec-from-file can name protected paths"
         if sub == "rm":
             if _short_has(sub_args, "rRf") or _long_is(sub_args, "--recursive") or _long_is(sub_args, "--force"):
                 return "block", "Blocked: rm with recursive or force flags"
@@ -803,14 +886,14 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             if hit:
                 return "block", f"Blocked: cp over protected path {hit}"
         if sub == "git rm" and (_short_has(sub_args, "rf") or _long_is(sub_args, "--force")):
-            return "ask", "git rm -r/-f removes more than one file"
+            asked = asked or "git rm -r/-f removes more than one file"
         if sub == "git reset" and _long_is(sub_args, "--hard"):
             return "block", "Blocked: git reset --hard (use --soft or stash)"
         if name not in PATH_READERS:
             hit = _hit(args, ro_named, cwd, root)
             if hit:
-                return "ask", f"{name} names the read-only path {hit}"
-    return "", ""
+                asked = asked or f"{name} names the read-only path {hit}"
+    return ("ask", asked) if asked else ("", "")
 
 
 # ============================================================================

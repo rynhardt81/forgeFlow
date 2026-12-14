@@ -232,9 +232,10 @@ def test_shipped_settings_ships_no_write_rules_and_retires_them():
 
 def test_session_cannot_edit_its_own_hooks_and_settings_unasked(tmp_path):
     """E97: `Edit(.claude/**)` let a session rewrite its own hooks and settings
-    with no prompt. Shipped settings allow only `.claude/memories/**` (what
-    /reflect and /refresh-project-context write), and the real merge removes
-    the blanket rule from a consumer that already has it."""
+    with no prompt. Shipped settings allow only `.claude/memories/**` (session
+    files and progress notes); sidecars (`SKILL.local.md`, `*.local.md`) and
+    `.claude/reference/` prompt, because a sidecar can relax a gate. The real
+    merge removes the blanket rule from a consumer that already has it."""
     d = json.loads(SETTINGS.read_text(encoding="utf-8"))
     for rule in ("Edit(.claude/**)", "Write(.claude/**)"):
         assert rule not in d["permissions"]["allow"], f"{rule} is still shipped"
