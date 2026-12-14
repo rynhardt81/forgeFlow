@@ -789,15 +789,26 @@ def _globbed_words(segment: str) -> set:
 
 def _git_path_args(args: List[str]) -> List[str]:
     """git's arguments that name a directory or file it reads: the values of
-    -C/--git-dir/--work-tree, and every operand under `diff --no-index`."""
-    out = []
-    for i, a in enumerate(args):
-        if a in ("-C", "--git-dir", "--work-tree") and i + 1 < len(args):
-            out.append(args[i + 1])
-        elif a.startswith(("--git-dir=", "--work-tree=")):
+    -C/--git-dir/--work-tree, and every operand of `git diff` — a path outside
+    the work tree makes it an implied --no-index, which prints the file."""
+    out, sub = [], None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-C", "--git-dir", "--work-tree", "-c") and i + 1 < len(args):
+            if a != "-c":
+                out.append(args[i + 1])
+            i += 2
+            continue
+        if a.startswith(("--git-dir=", "--work-tree=")):
             out.append(a.split("=", 1)[1])
+        elif sub is None and not a.startswith("-"):
+            sub = a
+        elif sub == "diff" and not a.startswith("-"):
+            out.append(a)
+        i += 1
     if "--no-index" in args:
-        out += [a for a in args if not a.startswith("-")]
+        out += [a for a in args if not a.startswith("-") and a not in out and a != sub]
     return out
 
 
@@ -1037,7 +1048,9 @@ def check_command(command: str, config: Dict[str, Any]) -> Tuple[bool, bool, str
     if path_verdict == "block":
         return True, False, path_reason
 
-    # 2. PATTERN BLOCKING (damage-control approach)
+    # 2. PATTERN BLOCKING (damage-control approach). An ask pattern is noted,
+    # not returned: a later block (curl, zero-access path) must still block.
+    pattern_ask = ""
     for item in patterns:
         pattern = item.get("pattern", "")
         reason = item.get("reason", "Blocked by pattern")
@@ -1046,7 +1059,8 @@ def check_command(command: str, config: Dict[str, Any]) -> Tuple[bool, bool, str
         try:
             if re.search(pattern, command, re.IGNORECASE):
                 if should_ask:
-                    return False, True, reason
+                    pattern_ask = pattern_ask or reason
+                    continue
                 else:
                     return True, False, f"Blocked: {reason}"
         except re.error:
@@ -1095,6 +1109,8 @@ def check_command(command: str, config: Dict[str, Any]) -> Tuple[bool, bool, str
         if blocked:
             return True, False, reason
 
+    if pattern_ask:
+        return False, True, pattern_ask
     if verdict == "ask":
         return False, True, launch_reason
     if path_verdict == "ask":

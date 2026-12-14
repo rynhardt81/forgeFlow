@@ -93,8 +93,9 @@ def test_auth_ticket_names_are_tier3(name):
     ([".husky/pre-commit"], 3),
     ([".githooks/pre-push"], 3),
     (["src/push.ts"], 1),                  # "push" alone is not a message
-    (["tests/test_auth.py"], 1),           # tests and docs only: nothing ships
-    (["docs/auth.md"], 1),
+    (["tests/test_ui.py"], 1),             # tests and docs only: nothing ships
+    (["docs/guide.md"], 1),
+    (["tests/test_auth.py"], 3),           # a tier-3 word counts wherever it is: errs upward
 ])
 def test_routine_paths_are_not_parked(paths, tier):
     assert merge_tier(paths)[0] == tier, paths
@@ -183,3 +184,18 @@ def test_cli_dry_run_prints_tier_and_reason(tmp_path):
     out = json.loads(proc.stdout)
     assert out["tier"] == 3 and "migration" in out["reason"]
     assert out["merge"] == "wait for a person: never self-merged"
+
+
+# Independent review of PR #11: every one of these returned tier 1.
+@pytest.mark.parametrize("path", [
+    "db/migrations/0005_add_test.sql", "src/auth/test_utils.py",          # test-looking name
+    "next.config.js", "vite.config.ts", ".eslintrc.js", "myproj/settings.py",
+    "scripts/release.py",                                                 # build / app config
+    "src/server/oidc.ts", "src/server/cors.ts", "src/server/csp.ts", "src/server/hmac.ts",
+    "src/server/encrypt.ts", "src/api/apiKeys.ts", "src/admin/users.ts",
+    "app/api/upload/route.ts",                                            # security code
+    "CLAUDE.md", "AGENTS.md", "app/pricing/page.mdx", "docs/conf.py",
+    "src/payments/README.py",                                             # not docs
+])
+def test_never_tier1(path):
+    assert merge_tier([path])[0] != 1, (path, merge_tier([path]))

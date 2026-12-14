@@ -11,9 +11,12 @@ match wins; a chained command runs unprompted only when every part is allowed.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -105,15 +108,33 @@ def _one(cmd: str) -> str:
     return "default"
 
 
+@functools.cache
+def _pushed_ticket_branch() -> str:
+    """The loop's state at `gh pr create`: a ticket branch already on origin
+    (create-pr pushes first), so the hook's nothing-left-to-push check holds."""
+    root = Path(tempfile.mkdtemp())
+    work = root / "work"
+
+    def run(*a, cwd=None):
+        subprocess.run(a, cwd=cwd, check=True, capture_output=True)
+    run("git", "init", "-q", "--bare", str(root / "origin.git"))
+    run("git", "init", "-q", "-b", "feature/x", str(work))
+    run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "x", cwd=work)
+    run("git", "remote", "add", "origin", str(root / "origin.git"), cwd=work)
+    run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
+    return str(work)
+
+
 def decide(cmd: str) -> str:
     """Rules first (deny, then ask, on any part), then the hook's decision on
-    the whole command, then allow rules: allow only when every part is allowed."""
+    the whole command (run from a pushed ticket branch), then allow rules:
+    allow only when every part is allowed."""
     parts = [p for p in re.split(r"&&|\|\||;|\||\n", cmd) if p.strip()]
     verdicts = [_one(p) for p in parts]
     for v in ("deny", "ask"):
         if v in verdicts:
             return v
-    hook = guard.decide(cmd)
+    hook = guard.decide(cmd, cwd=_pushed_ticket_branch())
     if hook:
         return hook
     return "default" if "default" in verdicts else "allow"
