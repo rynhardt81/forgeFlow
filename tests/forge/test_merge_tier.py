@@ -228,4 +228,35 @@ def test_committed_tools_vendored_code_and_agent_rules_are_tier3(path):
 
 
 def test_docs_are_exempt_from_tier3_words():
-    assert merge_tier(["docs/project-memory/key-facts.md"])[0] == 1
+    assert merge_tier(["docs/guides/api-keys.md"])[0] == 1
+    # agent memory loads into every session: not plain docs
+    assert merge_tier(["docs/project-memory/key-facts.md"])[0] != 1
+
+
+# Final review round: tier 1 is an allowlist — tests only inside a test folder,
+# docs only under docs/ or as README/CHANGELOG/CONTRIBUTING.
+@pytest.mark.parametrize("path", [
+    "src/features/ab-test.ts", "src/test_mode.py", "app/test/page.tsx", "api/openapi-spec.yaml",
+    "Chart/templates/deployment-test.yaml", "src/x.spec.yaml",
+    "skills/foo/SKILL.md", "rules/privacy.md", "agents/reviewer.md", "commands/ship.md",
+    "plugins/p/skills/s/SKILL.md", "AGENT.md", "WARP.md", "notes.md",
+])
+def test_tier1_is_an_allowlist(path):
+    assert merge_tier([path])[0] != 1, (path, merge_tier([path]))
+
+
+@pytest.mark.parametrize("path", [
+    "compose.yaml", "Containerfile", "bun.lockb", "requirements/base.txt", "fly.toml",
+    "wrangler.toml", "pnpm-workspace.yaml", "Chart.yaml", "flake.nix", "renovate.json",
+    ".gitmodules", "db/changelog/001-users.xml",
+])
+def test_deploy_dependency_and_migration_files_are_tier3(path):
+    assert merge_tier([path])[0] == 3, (path, merge_tier([path]))
+
+
+@pytest.mark.parametrize("paths", [
+    ["docs/guide.md"], ["README.md"], ["src/README.md"], ["CHANGELOG.md"],
+    ["tests/test_ui.py"], ["src/__tests__/Button.test.tsx"], ["e2e/home.spec.ts"],
+])
+def test_plain_docs_and_tests_stay_tier1(paths):
+    assert merge_tier(paths)[0] == 1, (paths, merge_tier(paths))

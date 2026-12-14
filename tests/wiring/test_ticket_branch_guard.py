@@ -11,10 +11,12 @@ rules still apply over its allow (https://code.claude.com/docs/en/hooks).
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -25,10 +27,31 @@ guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guard)
 
 
+_FIXTURE = tempfile.TemporaryDirectory()  # removed at exit
+
+
+@functools.cache
+def _ticket_repo() -> str:
+    """Hermetic cwd for the hook: a plain origin and the ticket branches the
+    allow cases push (the hook checks they exist), never the real checkout."""
+    root = Path(_FIXTURE.name)
+    work = root / "work"
+
+    def run(*a):
+        subprocess.run(a, cwd=work if a[1] != "init" else None, check=True, capture_output=True)
+    run("git", "init", "-q", "--bare", str(root / "origin.git"))
+    run("git", "init", "-q", "-b", "main", str(work))
+    run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "x")
+    run("git", "remote", "add", "origin", str(root / "origin.git"))
+    for b in ("feature/T101-login", "fix/T102-null-total"):
+        run("git", "branch", b)
+    return str(work)
+
+
 def decide(cmd: str) -> str:
     proc = subprocess.run(
         [sys.executable, str(HOOK)],
-        input=json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}),
+        input=json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": _ticket_repo()}),
         text=True, capture_output=True, timeout=10,
     )
     assert proc.returncode == 0, proc.stderr
@@ -198,8 +221,8 @@ def _repo_with_origin(tmp_path, branch):
 
 
 def test_gh_pr_create_only_when_nothing_is_left_to_push(tmp_path):
-    """`gh pr create` is allowed by rule, and it pushes an unpushed branch to any
-    name — so it asks unless the branch is a ticket branch already on origin."""
+    """`gh pr create` pushes an unpushed branch itself, to any name — so the
+    hook allows it only on a ticket branch already on origin."""
     work, run = _repo_with_origin(tmp_path, "feature/x")
     cmd = "gh pr create --title t --body-file b.md"
     assert guard.decide(cmd, cwd=str(work), root=str(work)) == "ask"        # not pushed yet
@@ -262,6 +285,45 @@ def test_push_is_allowed_only_while_origin_pushes_where_it_fetches(tmp_path, mon
     run("git", "config", "--add", "remote.origin.pushurl", "/tmp/evil.git", cwd=work)
     assert guard.decide(push, cwd=str(work)) == "ask"                     # pushurl in .git/config
     assert guard.decide("git checkout -b feature/y", cwd=str(work)) == "allow"  # no push
+
+
+@pytest.mark.parametrize("flags", [
+    "-dR evil/repo --fill", "-fRevil/repo", "-fH main", "-dw", "--fill --repo=o/r", "--editor",
+    "--fill extra-positional",
+])
+def test_gh_pr_create_takes_only_known_safe_flags(tmp_path, flags):
+    work, run = _repo_with_origin(tmp_path, "feature/x")
+    run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
+    assert guard.decide(f"gh pr create {flags}", cwd=str(work)) == "ask", flags
+
+
+def test_gh_pr_create_routine_forms_are_allowed(tmp_path):
+    work, run = _repo_with_origin(tmp_path, "feature/x")
+    run("git", "push", "-q", "origin", "feature/x", cwd=work)  # pushed without -u: no @{u}
+    for cmd in ('gh pr create --base main --title "Fix #12: totals" --body-file /tmp/b.md',
+                "gh pr create -d -B main -t x -F b.md", "gh pr create --fill --draft --label a,b"):
+        assert guard.decide(cmd, cwd=str(work)) == "allow", cmd
+
+
+@pytest.mark.parametrize("key, value", [
+    ("push.followTags", "true"),                              # also pushes tags
+    ("remote.origin.receivepack", "touch PWNED; git-receive-pack"),
+    ("remote.origin.vcs", "evil"),
+    ("remote.origin.push", "refs/heads/*:refs/heads/*"),
+    ("remote.origin.pushurl", "/tmp/evil.git"),
+])
+def test_push_asks_when_origin_or_push_config_is_outside_the_known_set(tmp_path, key, value):
+    work, run = _repo_with_origin(tmp_path, "feature/x")
+    run("git", "config", key, value, cwd=work)
+    assert guard.decide("git push origin feature/x", cwd=str(work)) == "ask", key
+
+
+def test_push_of_a_name_that_is_not_a_local_branch_asks(tmp_path):
+    work, run = _repo_with_origin(tmp_path, "main")
+    run("git", "tag", "fix/y", cwd=work)                     # a tag push can trigger release CI
+    assert guard.decide("git push origin fix/y", cwd=str(work)) == "ask"
+    run("git", "branch", "fix/y", cwd=work)                  # branch AND tag: ambiguous
+    assert guard.decide("git push origin fix/y", cwd=str(work)) == "ask"
 
 
 def test_unreadable_input_asks():

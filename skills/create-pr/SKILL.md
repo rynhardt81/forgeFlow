@@ -54,7 +54,7 @@ Branch, commits since base, diff stats; PR type (`--draft`, or `wip`/`draft`/`po
 
 Infer the target and **confirm with the user**: `hotfix/*` → latest `release/*` if any, else `main`; everything else → `main`.
 
-Title `<type>: <description>` and issue links: TEMPLATES.md. Push with `-u` unless origin already has HEAD (`git ls-remote --heads origin "<branch>"`).
+Title `<type>: <description>` and issue links: TEMPLATES.md. Push the branch with `-u` (a no-op once origin has HEAD).
 
 ## Step 3: Run Checks
 
@@ -109,7 +109,7 @@ Size-matched template from TEMPLATES.md; see Output rules.
 
 ## Step 5: Create PR
 
-1. Push the branch if needed.
+1. Push the branch with `-u`.
 2. **`forge.reviewBot` set:** the body ends with its line before the attribution. `gh pr create --body-file`, then verify: `gh pr view <N> --json body --jq .body | grep -qF -- "$(git config forge.reviewBot)" || echo MISSING`. Missing → `gh pr edit --body-file`.
 3. **Unset:** `gh pr create --body-file`, no bot mention.
 4. Present the PR URL + the `/create-pr review <N>` and `/steward` hints (REVIEW.md).
