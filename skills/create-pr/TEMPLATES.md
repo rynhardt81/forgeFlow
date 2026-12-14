@@ -62,7 +62,7 @@ If files and lines suggest different sizes, use the larger size.
   **After:** [screenshot / output / passing test run]
 
 ## Merge Danger
-**Door:** [one-way | two-way] · **Blast Radius:** [one word]
+**Door:** [one-way | two-way] · **Blast Radius:** [one word] · **Merge tier:** [1 | 2 | 3] — [reason `forge merge-tier` printed; tier 3: "waits for the owner to merge"]
 
 [Optional — include ONLY if non-empty: ## Related Issues with closes #N lines]
 
@@ -89,7 +89,7 @@ If files and lines suggest different sizes, use the larger size.
 - [Repeat per significant change. Anything not yet verified is a `- [ ]` step a reviewer can run.]
 
 ## Merge Danger
-**Door:** [one-way | two-way]
+**Door:** [one-way | two-way] · **Merge tier:** [1 | 2 | 3] — [reason; tier 3: "waits for the owner to merge"]
 
 [optional: why — destructive actions, data or schema changes, hard-to-reverse decisions]
 

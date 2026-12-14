@@ -83,7 +83,7 @@ python3 .claude/scripts/preflight/preflight.py --project-root . --regenerate
 
 ## Step 3.7: Two-axis review (pre-flight)
 
-**CI remains the gate of record.** **Review set** (GATES.md): **Spec** + **Standards** axes (TWO-AXIS.md) always; plus **security reviewer** (`security-boss`) only when the diff touches auth, permissions, personal data or real payments — not ledger arithmetic. Dispatch in one message, or reuse a clean review already run in this conversation with no code change since. One pass, one fix pass, at most one re-review of the fix diff (a full second pass if one-way). Missing or wrong requirement (task, intent) or a duplicated helper → `MUST-FIX`; a smell never blocks alone.
+Run `forge merge-tier` first (GATES.md; CI stays the gate of record). **Review set**: **Spec** + **Standards** axes (TWO-AXIS.md) always; plus **security reviewer** (`security-boss`) only when the diff touches auth, permissions, personal data or real payments — not ledger arithmetic. Dispatch in one message, or reuse a clean review already run in this conversation with no code change since. One pass, one fix pass, at most one re-review of the fix diff (full second pass: one-way, tier 2–3). Missing or wrong requirement (task, intent) or a duplicated helper → `MUST-FIX`; a smell never blocks alone.
 
 **Push gate:** unresolved MUST-FIX blocks PR creation. Fix (re-run checks + 3.7), defer (`forge task add` after applying `_shared/task-triage.md` — default `--epic E99`; schema/auth/money/security never deferred), or `--proceed-anyway` (reason in Pre-flight notes). NICE-TO-HAVE → Pre-flight notes, no gate.
 
