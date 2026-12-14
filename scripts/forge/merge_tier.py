@@ -35,9 +35,14 @@ _CONTROL = re.compile(
     r"|(^|/)(Dockerfile[^/]*|docker-compose[^/]*|Jenkinsfile|CODEOWNERS|Makefile|Procfile"
     r"|package\.json|pyproject\.toml|setup\.(py|cfg)|requirements[^/]*\.txt|go\.(mod|sum)"
     r"|Cargo\.toml|Gemfile|[^/]*\.lock|[^/]*-lock\.(json|yaml)|vercel\.json|netlify\.toml"
-    r"|\.env[^/]*|[^/]*\.tf)$",
+    r"|\.env[^/]*|[^/]*\.tf|\.gitlab-ci\.ya?ml|azure-pipelines\.ya?ml|bitbucket-pipelines\.ya?ml"
+    r"|pom\.xml|(build|settings)\.gradle[^/]*|composer\.json|Pipfile|\.npmrc|\.yarnrc[^/]*"
+    r"|\.pre-commit-config\.ya?ml|tox\.ini|noxfile\.py|conftest\.py)$",
     re.IGNORECASE,
 )
+# Tier 1's one-file case is an allowlist: plain source code, nothing that configures.
+_SOURCE = re.compile(r"\.(tsx?|jsx?|mjs|cjs|py|go|rs|rb|java|kts?|swift|cs|php|vue|svelte|"
+                     r"css|scss|html|ex|exs|dart|c|cc|cpp|h|hpp)$", re.IGNORECASE)
 _TEST = re.compile(r"(^|/)(tests?|__tests__|spec|e2e)/|(^|/)test_[^/]+$|[._-](test|spec)\.[^/]+$",
                    re.IGNORECASE)
 
@@ -77,4 +82,6 @@ def merge_tier(paths: list[str], *, category: str = "", name: str = "") -> tuple
         return 2, f"{len(source)} source files"
     if _SHARED & set(source[0].lower().split("/")[:-1]):
         return 2, f"shared code: {source[0]}"
+    if not _SOURCE.search(source[0]):
+        return 2, f"one file that is not plain source code: {source[0]}"
     return 1, f"one source file: {source[0]}"

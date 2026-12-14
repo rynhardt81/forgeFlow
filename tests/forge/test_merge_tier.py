@@ -60,6 +60,21 @@ def test_tier_from_paths_and_ticket(paths, category, name, tier):
     assert reason
 
 
+@pytest.mark.parametrize("path", [
+    ".gitlab-ci.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml", "pom.xml",
+    "build.gradle.kts", "settings.gradle", "composer.json", "Pipfile", ".npmrc", ".yarnrc.yml",
+    ".pre-commit-config.yaml", "tox.ini", "noxfile.py", "tests/conftest.py",
+])
+def test_build_and_ci_files_are_tier3(path):
+    assert merge_tier([path])[0] == 3, path
+
+
+def test_one_unknown_file_is_not_tier1():
+    """Tier 1's one-file case is an allowlist of source extensions."""
+    assert merge_tier(["config/app.yml"])[0] == 2
+    assert merge_tier(["src/app.ts"])[0] == 1
+
+
 def test_ticket_words_match_whole_words():
     assert merge_tier(["src/a.ts"], name="Add author field")[0] == 1
     assert merge_tier(["src/a.ts"], name="Rotate payment keys")[0] == 3
