@@ -26,6 +26,8 @@ import re
 import os
 import shlex
 import fnmatch
+import glob
+import itertools
 from pathlib import Path
 from typing import Tuple, List, Dict, Any
 
@@ -619,13 +621,42 @@ def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
 
 def _resolve(word: str, cwd: str) -> List[str]:
     """Absolute paths a word may name: itself, an `--opt=value` value, and the
-    value attached to a short option (`-o.git/x`)."""
+    value attached to a short option (`-o.git/x`). Set variables are expanded
+    and a glob adds what it matches now, as the shell would."""
     cands = [word]
     if word.startswith("--") and "=" in word:
         cands = [word.split("=", 1)[1]]
     elif word.startswith("-") and len(word) > 2:
         cands = [word, word[2:]]
-    return [os.path.normpath(os.path.join(cwd, os.path.expanduser(c))) for c in cands if c]
+    out = []
+    for c in cands:
+        if not c:
+            continue
+        path = os.path.normpath(os.path.join(cwd, os.path.expanduser(os.path.expandvars(c))))
+        out.append(path)
+        if _is_glob(path):
+            # ponytail: first 1000 matches only; a wider glob is checked by its pattern alone.
+            out.extend(itertools.islice(glob.iglob(path), 1000))
+    return out
+
+
+# A variable reference the shell would expand (`$X`, `${X}`), not `\$x` or a regex `$`.
+_VAR_REF = re.compile(r"(?<!\\)\$\{?[A-Za-z_]\w*")
+
+
+def _unresolved(word: str, cwd: str, root: str) -> str:
+    """Why a reader's argument can't be checked, or "": a variable that is not
+    set here, `~user` (the rules name only this user's home), or a glob that
+    reaches outside the project (it can't be expanded against every rule)."""
+    if _VAR_REF.search(os.path.expandvars(word)):
+        return "a variable the hook cannot resolve"
+    if re.match(r"~[^/]", word):
+        return "~user or ~+/~- expansion"
+    if _is_glob(word):
+        rel = os.path.relpath(_resolve(word, cwd)[0], root)
+        if rel == ".." or rel.startswith("../"):
+            return "a glob outside the project"
+    return ""
 
 
 def _protects(abs_path: str, rule: str, root: str) -> bool:
@@ -713,6 +744,10 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             return "ask", "brace expansion: the hook cannot see the paths it makes"
         if any("$" in w or _is_glob(w) for w in writes):
             return "ask", "a redirect target uses a variable or glob the hook cannot resolve"
+        for target in reads:
+            why = _unresolved(target, cwd, root)
+            if why:
+                return "ask", f"input redirect {target}: {why}"
         hit = _hit(words[1:] + reads + writes, zero, cwd, root)
         if hit:
             return "block", f"Blocked: zero-access path {hit}"
@@ -722,6 +757,12 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         if not words:
             continue
         name, args = os.path.basename(words[0]), words[1:]
+        # echo reads no file; git's arguments are mostly messages and refs (`-m 'use $HOME'`).
+        if name in PATH_READERS - {"echo", "git"}:
+            for a in args:
+                why = _unresolved(a, cwd, root)
+                if why:
+                    return "ask", f"{name} {a}: {why}, so the zero-access rules cannot see what it reads"
         if name == "cd":
             targets = [a for a in args if not a.startswith("-") or a == "-"]
             target = targets[0] if targets else "~"

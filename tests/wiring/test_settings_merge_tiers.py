@@ -226,7 +226,22 @@ def test_shipped_settings_ships_no_write_rules_and_retires_them():
     assert not [r for r in allow if r.startswith("Write(")], "a Write(...) rule is still shipped"
     for path in (".claude/**", "docs/tasks/**", "docs/project-memory/**"):
         assert f"Write({path})" in retired, f"Write({path}) dropped but not retired"
+    for path in (".claude/memories/**", "docs/tasks/**", "docs/project-memory/**"):
         assert f"Edit({path})" in allow, f"Edit({path}) missing — retiring Write would remove access"
+
+
+def test_session_cannot_edit_its_own_hooks_and_settings_unasked(tmp_path):
+    """E97: `Edit(.claude/**)` let a session rewrite its own hooks and settings
+    with no prompt. Shipped settings allow only `.claude/memories/**` (what
+    /reflect and /refresh-project-context write), and the real merge removes
+    the blanket rule from a consumer that already has it."""
+    d = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    for rule in ("Edit(.claude/**)", "Write(.claude/**)"):
+        assert rule not in d["permissions"]["allow"], f"{rule} is still shipped"
+    merged = run_merge(tmp_path, d, {"permissions": {"allow": ["Edit(.claude/**)", "Edit(src/**)"]}})
+    allow = merged["permissions"]["allow"]
+    assert "Edit(.claude/**)" not in allow, "refresh left the blanket .claude edit rule in the consumer"
+    assert "Edit(.claude/memories/**)" in allow and "Edit(src/**)" in allow
 
 
 def test_forge_band_plugin_on_by_default_but_consumer_off_sticks(tmp_path):

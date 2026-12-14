@@ -103,7 +103,7 @@
   "permissions": {
     "allow": [
       "Read(.claude/**)",
-      "Edit(.claude/**)",
+      "Edit(.claude/memories/**)",
       "Read(docs/tasks/**)",
       "Edit(docs/tasks/**)",
       "Read(docs/epics/**)",
@@ -167,7 +167,8 @@
       "Bash(awk *)",
       "Write(.claude/**)",
       "Write(docs/tasks/**)",
-      "Write(docs/project-memory/**)"
+      "Write(docs/project-memory/**)",
+      "Edit(.claude/**)"
     ],
     "deny": [
       "Read(./**/dist/**)",
