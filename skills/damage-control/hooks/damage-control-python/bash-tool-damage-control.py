@@ -669,9 +669,13 @@ def _read_operands(name: str, args: List[str]) -> List[str]:
     opts = _PATTERN_OPTS.get(name)
     if opts is None:
         return args
-    # grep/rg with -e or -f take the pattern from the option, so every operand is a path.
+    # grep/rg with -e or -f (also bundled: `-nfpats`, `-ie x`) take the pattern
+    # from the option, and `rg --files` has none: then every operand is a path.
+    # Fails closed: any doubt means no operand is dropped.
     pattern_left = name == "fd" or not any(
-        a in ("-e", "--regexp", "-f", "--file") or a.startswith(("--regexp=", "--file=")) for a in args)
+        a in ("--regexp", "--file", "--files") or a.startswith(("--regexp=", "--file="))
+        or (a.startswith("-") and not a.startswith("--") and ("e" in a or "f" in a))
+        for a in args)
     out, i, opts_done = [], 0, False
     while i < len(args):
         a = args[i]
@@ -710,14 +714,13 @@ def _outside(path: str, root: str) -> bool:
 
 
 def _unresolved(word: str, cwd: str, root: str, assigned: set) -> str:
-    """Why a reader's argument can't be checked, or "": a variable that is not
-    set here, is set by the command itself, or is shell-local (only where the
-    word can be a path: it holds `/` or is the variable alone, so a regex like
-    `'use $state'` passes); `~user` (the rules name only this user's home); a
-    glob outside the project, or one with more matches than the hook checks."""
-    refs = _VAR_REF.findall(word)
-    stale = [r for r in refs if r in assigned or r in _SHELL_LOCAL or r not in os.environ]
-    if stale and ("/" in word or _VAR_REF.fullmatch(word.rstrip("}"))):
+    """Why a file operand can't be checked, or "": a variable that is not set
+    here, is set by the command itself, or is shell-local (`.$X` can spell
+    `.env`, so any position counts; search patterns never get here, see
+    _read_operands); `~user` (the rules name only this user's home); a glob
+    outside the project, or one with more matches than the hook checks."""
+    stale = [r for r in _VAR_REF.findall(word) if r in assigned or r in _SHELL_LOCAL or r not in os.environ]
+    if stale:
         return f"${stale[0]} cannot be resolved here"
     if re.match(r"~[^/]", word):
         return "~user or ~+/~- expansion"
