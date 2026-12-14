@@ -79,9 +79,12 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
         return None
     # The usual commit shape, in full and nothing else: its message is a
     # quoted-delimiter heredoc (literal text), so its words are not searched.
-    # bash ends a heredoc at the FIRST delimiter line, so the body may not hold one.
+    # bash ends a heredoc at the FIRST delimiter line, so no body line may start
+    # with it; older shells (macOS bash 3.2) can end `$( )` at an unbalanced `)`
+    # in the body, so its parentheses must balance. The regex pins every
+    # character outside the body, so nothing else is left to check.
     m = _COMMIT_HEREDOC.fullmatch(command)
-    if m and m.group(1) not in m.group(2).split("\n"):
+    if m and _inert_body(m.group(2), m.group(1)):
         return None
     # Fail closed: no guessing which segment runs git (`env git push`,
     # `xargs git push`, `bash -c '...'`). Quotes and backslashes are dropped
@@ -112,6 +115,17 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
 _SAFE_EXPANSION = re.compile(r"\$\(git config [\w.-]+\)")
 _COMMIT_HEREDOC = re.compile(
     r"git commit(?: -[\w-]+)* -m \"\$\(cat <<'(\w+)'\n(.*)\n\1\n\)\"\s*", re.DOTALL)
+
+
+def _inert_body(body: str, delimiter: str) -> bool:
+    depth = 0
+    for ch in body:
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        if depth < 0:
+            return False
+    return depth == 0 and not any(line.startswith(delimiter) for line in body.split("\n"))
+
+
 _GIT_SUB = r"\bgit(?:\s+-\S+(?:\s+\S+)?)*?\s+"
 _CONFIG_READ_FLAGS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l",
                       "--show-origin", "--show-scope", "--name-only", "--null", "-z", "--type",

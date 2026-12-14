@@ -118,6 +118,9 @@ def test_ticket_branch_steps_are_allowed(cmd):
     # bash ends the heredoc at the FIRST delimiter line; the rest runs in $( )
     "git commit -m \"$(cat <<'EOF'\nx\nEOF\ngit push origin main\nEOF\n)\"",
     "x='\n$(cat <<'EOF'\ny\nEOF\n)'; git push origin main",
+    # older shells can end $( ) at an unbalanced ) in the body; the rest then runs
+    "git commit -m \"$(cat <<'EOF'\nx\n)\ngit push origin main\nEOF\n)\"",
+    "git commit -m \"$(cat <<'EOF'\nx\nEOF \ngit push origin main\nEOF\n)\"",
     "git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\"; git push origin main",
 ])
 def test_every_other_push_asks(cmd):
