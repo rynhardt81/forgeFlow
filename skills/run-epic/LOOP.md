@@ -2,6 +2,10 @@
 
 One iteration of the loop = one task taken from `ready` to `complete` (or `pr_pending` on `--no-pr`).
 
+## One command per call
+
+Anything that writes, commits, pushes, merges or opens a PR runs as its own Bash call; files change through the Edit and Write tools, never `sed -i`, a heredoc that writes a file or a script run from a heredoc. Chain only read-only looks (`git status`, `git diff`, `forge task ls … | jq`). **Why:** the harness judges a chained command as a whole, so one writing step makes the whole line ask, and an unattended run has nobody to answer: in the Dec 2026 trial, 11 approval stalls (about 5.75 h) came from command shape alone. Each line of a multi-line block below is its own call. Pinned by `tests/wiring/test_loop_one_command_per_call.py`.
+
 ## Pick
 
 ```bash
@@ -67,7 +71,8 @@ The user opted in at Step 1 to merge each PR on green, so the next task builds o
 ```bash
 gh pr checks "<N>" --watch --fail-fast          # wait for CI; red → the iteration fails
 gh pr merge "<N>" --squash --delete-branch
-git checkout "<target>" && git pull --ff-only
+git checkout "<target>"
+git pull --ff-only
 python3 .claude/scripts/forge/forge.py task complete <T###>
 ```
 
