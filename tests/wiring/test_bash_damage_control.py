@@ -81,6 +81,14 @@ ALLOWED = [
     "for f in src/*; do echo $f; done",
     "NODE_ENV=test CI=1 bun test",
     "echo 'single quotes are plain text'",
+    # Unattended runs must not stall: regex anchors, character classes and
+    # in-project globs in a reader's arguments are not unresolved paths.
+    "rg -n 'foo$|bar$ ' src",
+    "rg -n '[a-z]+_id' src",
+    "rg -n '\\$x' src",
+    "ls tests/*.py",
+    "cat $HOME/notes.txt",
+    "git commit -m 'read $E97_UNSET_VAR from the env'",
 ]
 
 # Not auto-allowed. Each needs a human yes; listed so the owner can add explicit
@@ -302,6 +310,13 @@ BYPASSES = {
     # git rm is also caught by the older rm-flag pattern ("-from" reads as -f): block
     "git rm --pathspec-from-file": ("git rm --pathspec-from-file=list.txt", "block"),
     "git mv --pathspec-from-file": ("git mv --pathspec-from-file=list.txt", "ask"),
+    # E97 security review: a reader's argument the parser could not resolve
+    "reader $VAR to a zero-access path": ("cat $HOME/.ssh/id_rsa", "block"),
+    "reader ${VAR} to a zero-access path": ("head -1 ${HOME}/.aws/credentials", "block"),
+    "reader unset $VAR": ("cat $E97_UNSET_VAR/id_rsa", "ask"),
+    "input redirect unset $VAR": ("wc -l < $E97_UNSET_VAR", "ask"),
+    "reader glob outside the project": ("cat ~/.a?s/credentials", "ask"),
+    "reader ~user": ("cat ~root/.ssh/id_rsa", "ask"),
 }
 
 
@@ -321,6 +336,14 @@ def test_every_reported_bypass_is_caught(name):
     got = verdict(cmd)
     assert got != "allow", (name, cmd)
     assert got == expected, (name, cmd, got)
+
+
+def test_in_project_reader_glob_is_expanded_like_bash(tmp_path):
+    """`.e*` names .env only when one exists: expand it and check what it matches."""
+    assert verdict("head -1 .e*") == "allow"
+    (tmp_path / ".env").write_text("SECRET=1\n")
+    assert verdict("head -1 .e*") == "block"
+    assert verdict("cat src/../.e?v") == "block"
 
 
 def test_existing_pattern_blocks_still_fire():
@@ -343,3 +366,6 @@ def test_call_site_exit_codes():
     assert allowed.returncode == 0 and allowed.stdout == ""
     asked = run("python3 -c 'print(1)'")
     assert asked.returncode == 0 and '"ask"' in asked.stdout
+    # HOME is not in this env, so $HOME stays unresolved: the reader asks.
+    unresolved = run("cat $HOME/.ssh/id_rsa")
+    assert unresolved.returncode == 0 and '"ask"' in unresolved.stdout
