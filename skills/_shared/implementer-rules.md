@@ -31,3 +31,7 @@ Run tests and checks in the foreground. When something must run in the backgroun
 ## 7. Never skip the checks
 
 A hook that blocks you is reporting a real failure: fix the cause or stop and report it. Skipping git hooks (`--no-verify`, `git commit -n`, overriding `core.hooksPath`) is blocked by the `no-verify-guard` PreToolUse hook.
+
+## 8. One command per call
+
+Commit, push, merge and PR commands each run as their own Bash call, and files change through Edit/Write, never `sed -i` or a heredoc: the harness judges a chained command as a whole, so an unattended run stalls on an approval nobody answers (`run-epic/LOOP.md` → One command per call).
