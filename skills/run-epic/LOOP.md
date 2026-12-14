@@ -15,6 +15,8 @@ python3 .claude/scripts/forge/forge.py task ls --epic <E##> --ready --json \
 
 Highest-priority ready task wins; tie-break lowest ID (oldest first). `null` → no ready tasks → exit the loop.
 
+**With `--parallel`, the primary comes from `forge task batch --epic <E##> --max-agents <n> --json` instead**, never from the query above: that query releases a task once its dependency's PR is open, but a parallel batch waits until the dependency is merged. `primary` null with tasks under `held` → nothing can start until a held dependency merges: halt with reason `waiting-on-merge` and list the held tasks in the halt summary.
+
 **Decision tickets are skipped.** A task whose category starts with `decision:` is a legacy decision ticket — a question to resolve with a human, not work to build — so the loop never picks it, even in an epic that mixes both.
 
 `task ls` orders by (epic priority, task priority, id), so `.[0]` is genuinely the

@@ -20,6 +20,10 @@ def test_merge_conflict_means_rebase_and_full_rerun():
 
 def test_batch_comes_from_the_cli():
     assert "forge.py task batch --epic" in PARALLEL
+    loop = (REPO_ROOT / "skills/run-epic/LOOP.md").read_text(encoding="utf-8")
+    pick = loop[loop.index("## Pick"):loop.index("## Lock")]
+    assert "With `--parallel`, the primary comes from `forge task batch" in pick
+    assert "waiting-on-merge" in pick and "waiting-on-merge" in PARALLEL
 
 
 def test_routing_docs_agree_on_no_down_routing():

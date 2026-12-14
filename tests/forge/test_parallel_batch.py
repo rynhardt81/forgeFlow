@@ -76,6 +76,19 @@ def test_batch_is_scope_disjoint_capped_and_skips_unscoped_and_decisions():
     assert "T5" not in reasons  # decision tickets are never candidates
 
 
+def test_unscoped_primary_runs_alone():
+    """No declared scope conflicts with everything, so nothing runs beside it."""
+    out = _batch(_task("T1"), _task("T2", dirs=["web"]))
+    assert out["primary"] == "T1" and out["parallel"] == []
+    assert out["held"] == [{"id": "T2", "reason": "primary T1 has no declared scope: it runs alone"}]
+
+
+def test_migration_folders_of_common_tools_count():
+    for path in ("drizzle", "flyway/sql", "db/migrate", "alembic/versions", "supabase/migrations"):
+        out = _batch(_task("T1", dirs=["db/migrations"]), _task("T2", dirs=[path]))
+        assert out["parallel"] == [], path
+
+
 def test_cli_call_site(tmp_path):
     reg = base_registry(
         epics=[{"id": "E1", "name": "Core", "status": "in_progress", "priority": 1,

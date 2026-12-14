@@ -523,6 +523,7 @@ def cmd_ls(args, project_root: Path) -> int:
     return 0
 
 
+@_cli_errors()
 def cmd_batch(args, project_root: Path) -> int:
     try:
         registry = ops.load_registry(_registry_path(project_root))

@@ -5,9 +5,9 @@
 ## Per-iteration shape
 
 1. **Reap finished agents first.** Integrate results from agents spawned in prior iterations: their `pr_pending` flips, the follow-up tasks they filed, lock release. A failed agent run ticks the consecutive-failure counter.
-2. **Select the batch with the CLI, not by eye:** `python3 .claude/scripts/forge/forge.py task batch --epic <E##> --max-agents <n> --json`. In parallel mode this replaces the loop's Pick step: `primary` is the main loop's task, `parallel` the tasks to spawn, `held` each skipped task with its reason. It is stricter than the serial queue, and each rule is tested (`tests/forge/test_parallel_batch.py`):
+2. **Select the batch with the CLI, not by eye:** `python3 .claude/scripts/forge/forge.py task batch --epic <E##> --max-agents <n> --json`. In parallel mode this replaces the loop's Pick step: `primary` is the main loop's task, `parallel` the tasks to spawn, `held` each skipped task with its reason; `primary` null with tasks held → halt with reason `waiting-on-merge`. It is stricter than the serial queue, and each rule is tested (`tests/forge/test_parallel_batch.py`):
    - **A dependency counts only once it is `completed` (merged).** The serial queue releases it at `pr_pending`, but a worktree starts from the default branch, so a dependant spawned then builds without its dependency's code.
-   - **Scope-disjoint:** declared `scope-dirs`/`scope-files` overlap neither the primary nor each other; a task with no declared scope stays in the main loop.
+   - **Scope-disjoint:** declared `scope-dirs`/`scope-files` overlap neither the primary nor each other; a task with no declared scope stays in the main loop, and an unscoped primary runs alone.
    - **One migration task per batch:** two tasks whose scope touches a migrations folder never run together, because parallel migrations collide on name and order.
 3. **Cap** the batch at `--max-agents` (default 3), clamped to the environment's concurrency cap when that is lower (pass the clamped value to `task batch`). The cap is a ceiling, not a target. Check spawn-budget headroom first — guardrails §5 (see the Index in SKILL.md); `--max-agents` bounds the batch, not the run.
 4. **Spawn each** as a background agent in an isolated worktree:
