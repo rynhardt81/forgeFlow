@@ -35,8 +35,8 @@ Run every mode in a session whose working directory is the **judge folder** (the
 2. **Hide it from the build session — both layers are required.** The Read deny stops the Read tool only; a Bash `cat` or `rg` is stopped only by the damage-control hook.
    - In the build repo's `.claude/settings.local.json`: `"deny": ["Read(//<absolute judge folder>/**)"]` (`//` is an absolute path).
    - Install `/damage-control` in the build repo if it is not there, and add the judge folder to its `zeroAccessPaths`.
-   - The build session cannot quietly undo either: shipped settings make every edit under `.claude/` outside `.claude/memories/` ask.
-   - Check from a session in the build repo that all three are refused: the Read tool on `scenarios.md`, `cat <judge folder>/scenarios.md`, and `rg x <judge folder>`.
+   - The build session cannot quietly undo either while it runs in default, acceptEdits or auto mode: Claude Code treats `.claude/` as a protected path, so a write there prompts (or goes to the auto-mode classifier). Never run the build with permissions bypassed.
+   - Check from a session in the build repo that all three are refused: the Read tool on `scenarios.md`, `cat <judge folder>/scenarios.md`, and `rg x <judge folder>`. Repeat the check after any framework refresh of the build repo (a refresh can remove the installed hook and its patterns) and before each judged run.
 3. **Write the scenarios** from the requirements only — never from the build's spec, tickets or code. Each scenario has:
    - an ID and the requirement it proves;
    - the **role** it runs as (one scenario per role at least: every role the brief names, including the ones that must be refused);
