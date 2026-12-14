@@ -26,13 +26,15 @@ Before running a command that changes system state (such as restarts, deletes, o
 
 The block tells the model not to ask; the permission rules make sure the runner does not ask either. Limits live in the runner, not the prompt. In a December 2026 trial, approval prompts on routine steps cost about 5.75 hours of an unattended build.
 
-**Allowed without a prompt** (shipped in `hooks/settings.json`, merged into every project): the forge CLI (`python3 .claude/scripts/forge/forge.py …`), `git add`, `git commit`, `git checkout -b` / `git switch -c`, `git push [-u] origin feature/…` and `… fix/…`, and the `gh pr` subcommands create, view, checks, diff and list (PRs are still opened through `/create-pr`). Read-only commands (`git status`, `git diff`, `rg`, `ls`) need no rule.
+**Allowed without a prompt** (shipped in `hooks/settings.json`, merged into every project): the forge CLI (`python3 .claude/scripts/forge/forge.py …`), `git add`, `git commit`, and the `gh pr` subcommands create, view, checks, diff and list (PRs are still opened through `/create-pr`). Read-only commands (`git status`, `git diff`, `rg`, `ls`) need no rule. A chained command runs unprompted only when every part is allowed, so one allowed step cannot carry another.
 
-**Never allowed** (shipped `ask` rules, which win over `allow`): a push that names `main`, `master` or `HEAD`, a bare `git push`, a refspec (`a:b`, `+a`), force, delete, `--mirror`, `--all`, `--tags`, `--no-verify`, `--receive-pack`/`--exec`, and `gh pr merge` / `gh pr close`. Merging is the merge gate's decision, never the allowlist's. A chained command runs unprompted only when every part is allowed, so one allowed step cannot carry another.
+**Pushes and new branches go through a hook, not a rule** (`hooks/forge/ticket-branch-guard.py`). Permission rules are prefix globs and git accepts abbreviated options, so a rule like `git push origin feature/*` also matches `… --mirr` (`--mirror`, which pushes every branch). The hook reads the whole command and allows exactly `git push [-u] origin feature/<name>` or `fix/<name>`, and `git checkout -b` / `git switch -c` of such a branch; it asks for every other push — the default branch, `HEAD`, refspecs, force, delete, other remotes, chains. Never add a `Bash(git push *)` ask rule: ask rules apply over a hook's allow, so it would stall every push.
+
+**Never allowed:** `gh pr merge` and `gh pr close` (shipped `ask` rules). Merging is the merge gate's decision, never the allowlist's.
 
 **Per project, in `.claude/settings.local.json`** (survives refresh):
 - **Widen** with the exact commands in `git config forge.check.typecheck|lint|test` — a shipped file cannot know them. At Step 1 the run prints each configured check command; for one no allow rule covers, it prints the line to add (`"Bash(bun test *)"`) as part of the drain plan the user confirms.
-- **Narrow** with an `ask` rule: a default branch with another name (`"Bash(git push * develop*)"`), or any step the project wants a person to see.
+- **Narrow** with an `ask` rule for any step the project wants a person to see. Branches other than `feature/` and `fix/` already ask, whatever the default branch is called.
 
 **Known limit:** with `/damage-control` installed, its hook asks on `python3`, `uv run` and multi-line commands whatever these rules allow, so the forge CLI still prompts there. Until the hook allows the exact forge CLI, a project running damage-control unattended adds its own exception.
 

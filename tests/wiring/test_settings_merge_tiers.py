@@ -247,7 +247,10 @@ def test_refresh_retires_the_blanket_push_ask(tmp_path):
     merged = run_merge(tmp_path, d, {"permissions": {"ask": ["Bash(git push *)", "Bash(make deploy)"]}})
     ask = merged["permissions"]["ask"]
     assert "Bash(git push *)" not in ask and "Bash(make deploy)" in ask
-    assert "Bash(git push * main*)" in ask and "Bash(git push -u origin feature/*)" in merged["permissions"]["allow"]
+    # The push gate ships as a PreToolUse hook (the temp merge prunes hooks whose
+    # script is not on disk here, so check the shipped wiring itself).
+    pre = [h["command"] for m in d["hooks"]["PreToolUse"] for h in m["hooks"]]
+    assert any("ticket-branch-guard.py" in c for c in pre), "the push gate hook is not wired"
 
 
 def test_session_cannot_edit_its_own_hooks_and_settings_unasked(tmp_path):

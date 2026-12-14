@@ -11,6 +11,7 @@ match wins; a chained command runs unprompted only when every part is allowed.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -26,12 +27,14 @@ FORGE = "python3 .claude/scripts/forge/forge.py"
 PERMITTED = {
     f"Bash({FORGE} *)",
     "Bash(git add *)", "Bash(git commit *)",
-    "Bash(git checkout -b *)", "Bash(git switch -c *)",
-    "Bash(git push -u origin feature/*)", "Bash(git push -u origin fix/*)",
-    "Bash(git push origin feature/*)", "Bash(git push origin fix/*)",
     "Bash(gh pr create *)", "Bash(gh pr view *)", "Bash(gh pr checks *)",
     "Bash(gh pr diff *)", "Bash(gh pr list *)",
 }
+# Pushes and new branches are decided by the PreToolUse hook, never by a rule.
+_spec = importlib.util.spec_from_file_location(
+    "ticket_branch_guard", REPO_ROOT / "hooks" / "forge" / "ticket-branch-guard.py")
+guard = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(guard)
 
 # The loop's routine steps (LOOP.md, create-pr): each must run unprompted.
 ROUTINE = [
@@ -67,6 +70,9 @@ NEVER = [
     "git push origin feature/x --mirror",
     "git push -u origin feature/x --receive-pack=evil",
     "git push -u origin feature/x --no-verify",
+    "git push origin feature/x --mirr",   # git's abbreviation of --mirror
+    "git push origin feature/x --forc",
+    "git checkout -b feature/x main && git push origin feature/x",
     "gh pr merge 12 --squash",
     "gh pr close 12",
     "git reset --hard HEAD~1",
@@ -96,13 +102,17 @@ def _one(cmd: str) -> str:
 
 
 def decide(cmd: str) -> str:
-    """allow only when every part of a chained command is allowed."""
-    parts = [p for p in re.split(r"&&|\|\||;|\|", cmd) if p.strip()]
+    """Rules first (deny, then ask, on any part), then the hook's decision on
+    the whole command, then allow rules: allow only when every part is allowed."""
+    parts = [p for p in re.split(r"&&|\|\||;|\||\n", cmd) if p.strip()]
     verdicts = [_one(p) for p in parts]
-    for v in ("deny", "ask", "default"):
+    for v in ("deny", "ask"):
         if v in verdicts:
             return v
-    return "allow"
+    hook = guard.decide(cmd)
+    if hook:
+        return hook
+    return "default" if "default" in verdicts else "allow"
 
 
 def test_every_bash_allow_rule_is_in_the_permitted_set():

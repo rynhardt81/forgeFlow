@@ -59,6 +59,11 @@
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/forge/no-verify-guard.py\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/forge/ticket-branch-guard.py\"",
+            "timeout": 5
           }
         ]
       }
@@ -114,12 +119,6 @@
       "Bash(python3 .claude/scripts/forge/forge.py *)",
       "Bash(git add *)",
       "Bash(git commit *)",
-      "Bash(git checkout -b *)",
-      "Bash(git switch -c *)",
-      "Bash(git push -u origin feature/*)",
-      "Bash(git push -u origin fix/*)",
-      "Bash(git push origin feature/*)",
-      "Bash(git push origin fix/*)",
       "Bash(gh pr create *)",
       "Bash(gh pr view *)",
       "Bash(gh pr checks *)",
@@ -128,22 +127,6 @@
     ],
     "ask": [
       "Bash(rm *)",
-      "Bash(git push)",
-      "Bash(git push * main*)",
-      "Bash(git push * master*)",
-      "Bash(git push *HEAD*)",
-      "Bash(git push *:*)",
-      "Bash(git push *+*)",
-      "Bash(git push *--force*)",
-      "Bash(git push * -f*)",
-      "Bash(git push *--delete*)",
-      "Bash(git push * -d*)",
-      "Bash(git push *--mirror*)",
-      "Bash(git push *--all*)",
-      "Bash(git push *--tags*)",
-      "Bash(git push *--receive-pack*)",
-      "Bash(git push *--exec*)",
-      "Bash(git push *--no-verify*)",
       "Bash(gh pr merge *)",
       "Bash(gh pr close *)",
       "Bash(git reset --hard*)",
@@ -190,8 +173,8 @@
       "Bash(find *)"
     ]
   },
-  "_precompact_stop_note": "UserPromptSubmit and PreCompact are deliberately EMPTY arrays, PreToolUse holds only no-verify-guard.py, and Stop holds only stop-check.py: the installer's per-event merge overwrites consumer settings per event, so these clear retired framework wiring on upgrade (the dead-wiring prune also removes entries whose script is gone). Do not remove.",
-  "_permissions_note": "Bash rules: read-only commands (rg/fd/grep/ls/cat/head/tail/git+gh read-only subcommands) are auto-allowed by Claude Code and need no entry. `ask` gates destructive commands even in permissive modes, where a default prompt would not fire. Interpreters (python3/node/bun/npx) are absent from `allow` except the exact forge CLI under .claude/scripts/ (a protected path, so it cannot be rewritten unasked; a chained command still needs every part allowed). Runner allowlist (skills/run-epic/AUTONOMY.md): the routine steps of an unattended /run-epic — the forge CLI, git add/commit, new branches, pushes to feature/ and fix/ branches, gh pr create/view/checks/diff/list — never prompt; the `ask` rules stop pushes naming main/master/HEAD, force, refspecs, deletes, mirror and merges. Project test/typecheck/lint commands go in .claude/settings.local.json. `find` is denied per the house rule that bare `find` has hung this machine — use `fd`. Override per-project in .claude/settings.local.json.",
+  "_precompact_stop_note": "UserPromptSubmit and PreCompact are deliberately EMPTY arrays, PreToolUse holds only no-verify-guard.py and ticket-branch-guard.py, and Stop holds only stop-check.py: the installer's per-event merge overwrites consumer settings per event, so these clear retired framework wiring on upgrade (the dead-wiring prune also removes entries whose script is gone). Do not remove.",
+  "_permissions_note": "Bash rules: read-only commands (rg/fd/grep/ls/cat/head/tail/git+gh read-only subcommands) are auto-allowed by Claude Code and need no entry. `ask` gates destructive commands even in permissive modes, where a default prompt would not fire. Interpreters (python3/node/bun/npx) are absent from `allow` except the exact forge CLI under .claude/scripts/ (a protected path, so it cannot be rewritten unasked; a chained command still needs every part allowed). Runner allowlist (skills/run-epic/AUTONOMY.md): the routine steps of an unattended /run-epic — the forge CLI, git add/commit, gh pr create/view/checks/diff/list — never prompt. Pushes and new branches are decided by the PreToolUse hook hooks/forge/ticket-branch-guard.py, not by rules: it allows exactly `git push [-u] origin feature|fix/<name>` and `git checkout -b`/`git switch -c` of such a branch, and asks for every other push (a prefix glob cannot stop `--mirr`, git's abbreviation of --mirror). Do not add a `Bash(git push *)` ask rule back: ask rules apply over a hook's allow, so it would stall every push. Project test/typecheck/lint commands go in .claude/settings.local.json. `find` is denied per the house rule that bare `find` has hung this machine — use `fd`. Override per-project in .claude/settings.local.json.",
   "_retired_permissions": {
     "allow": [
       "Write(daily/**)",
