@@ -35,11 +35,88 @@ FORGE = Path(__file__).resolve().parents[2] / "scripts" / "forge" / "forge.py"
     (["src/lib/dates.ts"], "", "x", 2),
     (["src/a.ts", "src/b.ts"], "", "x", 2),
     ([], "", "x", 1),
+    (["prisma/schema.prisma"], "", "x", 3),
+    (["db/structure.sql"], "", "x", 3),
+    (["src/push-notifications/send.ts"], "", "x", 3),
+    (["src/notify.ts"], "", "x", 3),
+    (["src/mail/send.ts"], "", "x", 3),
+    (["src/guards/admin.ts"], "", "x", 3),
+    (["middleware.ts"], "", "x", 3),
+    ([".github/workflows/ci.yml"], "", "x", 3),
+    (["package.json"], "", "x", 3),
+    (["requirements.txt"], "", "x", 3),
+    (["Dockerfile"], "", "x", 3),
+    (["infra/main.tf"], "", "x", 3),
+    ([".claude/settings.json"], "", "x", 3),
+    # routine UI words are not hard floors
+    (["src/components/RoleBadge.tsx"], "", "x", 1),
+    (["src/lib/tokenizer.ts"], "", "x", 2),
+    (["src/components/Dropdown.tsx"], "", "x", 1),
+    (["src/ledger/post.ts"], "", "Post journal entries", 1),
 ])
 def test_tier_from_paths_and_ticket(paths, category, name, tier):
     got, reason = merge_tier(paths, category=category, name=name)
     assert got == tier, (paths, reason)
     assert reason
+
+
+def test_ticket_words_match_whole_words():
+    assert merge_tier(["src/a.ts"], name="Add author field")[0] == 1
+    assert merge_tier(["src/a.ts"], name="Rotate payment keys")[0] == 3
+
+
+def test_every_tier3_hint_can_match_a_path():
+    """A hint the path splitter can never produce is a silent no-op."""
+    from merge_tier import TIER3
+    for reason, hints in TIER3.items():
+        for h in hints:
+            assert merge_tier([f"src/{h}/x.ts"])[0] == 3, (reason, h)
+
+
+def _repo(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(a, cwd=repo, check=True, capture_output=True, text=True)  # noqa: E731
+    run("git", "init", "-q", "-b", "main")
+    return repo, run
+
+
+def test_a_renamed_migration_still_counts(tmp_path):
+    """--name-only shows only a rename's new path: moving a migration out hid it."""
+    repo, run = _repo(tmp_path)
+    (repo / "db" / "migrations").mkdir(parents=True)
+    (repo / "db" / "migrations" / "001.sql").write_text("create table t (id int);\n" * 20)
+    run("git", "add", ".")
+    run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "base")
+    run("git", "switch", "-q", "-c", "feature/x")
+    (repo / "docs").mkdir()
+    run("git", "mv", "db/migrations/001.sql", "docs/old.txt")
+    run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "mv")
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(repo)}
+    proc = subprocess.run([sys.executable, str(FORGE), "merge-tier", "--base", "main", "--json"],
+                          cwd=repo, capture_output=True, text=True, env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["tier"] == 3
+
+
+def test_cli_unknown_task_is_a_clean_error(tmp_path):
+    repo, run = _repo(tmp_path)
+    run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "b")
+    (repo / "docs" / "tasks").mkdir(parents=True)
+    (repo / "docs" / "tasks" / "registry.json").write_text('{"epics": [], "tasks": []}')
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(repo)}
+    proc = subprocess.run([sys.executable, str(FORGE), "merge-tier", "--base", "main", "--task", "T999"],
+                          cwd=repo, capture_output=True, text=True, env=env)
+    assert proc.returncode != 0 and "Traceback" not in proc.stderr, proc.stderr
+
+
+def test_cli_bad_base_exits_nonzero(tmp_path):
+    repo, run = _repo(tmp_path)
+    run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "b")
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(repo)}
+    proc = subprocess.run([sys.executable, str(FORGE), "merge-tier", "--base", "nope"],
+                          cwd=repo, capture_output=True, text=True, env=env)
+    assert proc.returncode == 1 and "tier 3" in proc.stderr
 
 
 def test_cli_dry_run_prints_tier_and_reason(tmp_path):

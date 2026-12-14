@@ -79,7 +79,7 @@ git pull --ff-only
 python3 .claude/scripts/forge/forge.py task complete <T###>
 ```
 
-**Tier 3 is never merged by the loop**, nor any PR with an unresolved MUST-FIX or a `--proceed-anyway` override: leave it `pr_pending` with a comment asking the owner to merge, and name it in the halt summary. Those tasks keep the close pending until they merge.
+**Tier 3 is never merged by the loop**, nor a tier-2 PR without its second full review pass, nor any PR with an unresolved MUST-FIX or a `--proceed-anyway` override. A non-zero exit from `merge-tier` counts as tier 3. Leave it `pr_pending` — its body already states the tier and asks the owner to merge — and name it in the halt summary. Those tasks keep the close pending until they merge.
 
 ## Complete (only on `--no-pr`)
 

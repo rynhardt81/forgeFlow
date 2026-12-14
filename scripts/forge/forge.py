@@ -541,15 +541,19 @@ def cmd_batch(args, project_root: Path) -> int:
     return 0
 
 
+@_cli_errors()
 def cmd_merge_tier(args, project_root: Path) -> int:
     from merge_tier import MERGE, merge_tier
 
-    diff = subprocess.run(["git", "diff", "--name-only", f"{args.base}...HEAD"], cwd=project_root,
-                          capture_output=True, text=True)
+    # --no-renames: a rename shows as delete + add, so a migration moved out of
+    # its folder still counts; -z: paths exactly as stored, no quoting.
+    diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", f"{args.base}...HEAD"],
+                          cwd=project_root, capture_output=True, text=True)
     if diff.returncode != 0:
-        print(f"error: git diff against {args.base!r} failed: {diff.stderr.strip()}", file=sys.stderr)
+        print(f"error: git diff against {args.base!r} failed: {diff.stderr.strip()} "
+              "— treat the PR as tier 3", file=sys.stderr)
         return 1
-    paths = [p for p in diff.stdout.splitlines() if p]
+    paths = [p for p in diff.stdout.split("\0") if p]
     category = name = ""
     if args.task:
         task = ops.find_task(ops.load_registry(_registry_path(project_root)), args.task)

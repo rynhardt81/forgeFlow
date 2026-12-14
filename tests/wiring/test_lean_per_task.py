@@ -56,6 +56,10 @@ def test_hard_floors_survive_the_cut():
     tier = gates[gates.index("## Merge tier"):gates.index("## Step 3.8")]
     assert "one-way or hard-floor, whatever the paths say" in tier
     assert "never self-merged" in tier
+    # The tier is worked out before the push and stated in the PR body.
+    step37 = _read("create-pr/SKILL.md").split("## Step 3.7")[1].split("## Step 3.8")[0]
+    assert "forge merge-tier" in step37 and "tier 2–3" in step37
+    assert _read("create-pr/TEMPLATES.md").count("**Merge tier:**") == 2
     loop = _read("run-epic/LOOP.md")
     assert "**Tier 3 is never merged by the loop**" in loop
     assert "create-pr/GATES.md` → Merge tier" in loop
