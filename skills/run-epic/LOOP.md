@@ -68,17 +68,18 @@ Unless `--no-pr`: invoke `Skill("create-pr")`. It runs its own pre-flight gates;
 
 ## Merge (only on `--auto-merge`)
 
-The user opted in at Step 1 to merge each PR on green, so the next task builds on it:
+The user opted in at Step 1 to merge PRs the merge tier allows, so the next task builds on them. The tier rules are in `create-pr/GATES.md` → Merge tier; this step only applies them:
 
 ```bash
+python3 .claude/scripts/forge/forge.py merge-tier --base "<target>" --task <T###>
 gh pr checks "<N>" --watch --fail-fast          # wait for CI; red → the iteration fails
-gh pr merge "<N>" --squash --delete-branch
+gh pr merge "<N>" --squash --delete-branch      # tier 1, or tier 2 after its second review pass
 git checkout "<target>"
 git pull --ff-only
 python3 .claude/scripts/forge/forge.py task complete <T###>
 ```
 
-**Never auto-merge** a PR that is one-way or in a hard-floor domain (schema once a database is deployed, auth, permissions, real payments, security — not ledger arithmetic or greenfield schema; see `create-pr/GATES.md` Review set), or one with an unresolved MUST-FIX or a `--proceed-anyway` override: leave it `pr_pending` for a human and say so in the halt summary. Those tasks keep the close pending until they merge.
+**Tier 3 is never merged by the loop**, nor any PR with an unresolved MUST-FIX or a `--proceed-anyway` override: leave it `pr_pending` with a comment asking the owner to merge, and name it in the halt summary. Those tasks keep the close pending until they merge.
 
 ## Complete (only on `--no-pr`)
 

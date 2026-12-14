@@ -52,9 +52,13 @@ def test_suite_runs_once_and_is_reused():
 def test_hard_floors_survive_the_cut():
     gates = _read("create-pr/GATES.md")
     assert "second full pass over the whole diff" in gates and "never dropped" in gates
+    # E97 T978: the merge rule lives once, in GATES.md → Merge tier; LOOP applies it.
+    tier = gates[gates.index("## Merge tier"):gates.index("## Step 3.8")]
+    assert "one-way or hard-floor, whatever the paths say" in tier
+    assert "never self-merged" in tier
     loop = _read("run-epic/LOOP.md")
-    assert "**Never auto-merge** a PR that is one-way or in a hard-floor domain" in loop
-    assert "greenfield schema" in loop
+    assert "**Tier 3 is never merged by the loop**" in loop
+    assert "create-pr/GATES.md` → Merge tier" in loop
 
 
 def test_auto_merge_merges_on_green_then_completes():

@@ -541,6 +541,28 @@ def cmd_batch(args, project_root: Path) -> int:
     return 0
 
 
+def cmd_merge_tier(args, project_root: Path) -> int:
+    from merge_tier import MERGE, merge_tier
+
+    diff = subprocess.run(["git", "diff", "--name-only", f"{args.base}...HEAD"], cwd=project_root,
+                          capture_output=True, text=True)
+    if diff.returncode != 0:
+        print(f"error: git diff against {args.base!r} failed: {diff.stderr.strip()}", file=sys.stderr)
+        return 1
+    paths = [p for p in diff.stdout.splitlines() if p]
+    category = name = ""
+    if args.task:
+        task = ops.find_task(ops.load_registry(_registry_path(project_root)), args.task)
+        category, name = str(task.get("category") or ""), str(task.get("name") or "")
+    tier, reason = merge_tier(paths, category=category, name=name)
+    out = {"tier": tier, "reason": reason, "merge": MERGE[tier], "files": len(paths)}
+    if args.json:
+        print(json.dumps(out, indent=2))
+    else:
+        print(f"Merge tier {tier} — {reason}\n{MERGE[tier]}")
+    return 0
+
+
 @_cli_errors()
 def cmd_rename(args, project_root: Path) -> int:
     task = ops.rename_task(
@@ -1354,6 +1376,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the installed framework version",
     )
     ver.set_defaults(func=cmd_version)
+
+    # merge-tier — who may merge this branch (create-pr/GATES.md → Merge tier)
+    mt = sub.add_parser(
+        "merge-tier",
+        help=("Merge tier of the current branch from its changed paths and its ticket: "
+              "1 merge on green, 2 second review pass first, 3 wait for a person (read-only)"),
+    )
+    mt.add_argument("--base", required=True, help="Target branch, e.g. main")
+    mt.add_argument("--task", help="Task ID whose category and name also count, e.g. T042")
+    mt.add_argument("--json", action="store_true")
+    mt.set_defaults(func=cmd_merge_tier)
 
     # memory — deterministic project-memory maintenance
     mem = sub.add_parser("memory", help="Project-memory maintenance (reindex)")

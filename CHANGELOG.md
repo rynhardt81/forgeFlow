@@ -12,6 +12,8 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 - **`forge task batch --epic E##`** (T979): what `/run-epic --parallel` may dispatch together — dependencies merged (not just PR open), scope-disjoint, one migration task per batch; the parallel primary comes from it, with a `waiting-on-merge` halt
 - **Runner allowlist + push gate** (T977): `hooks/settings.json` allows the forge CLI, `git add`/`commit` and `gh pr` create/view/checks/diff/list; new PreToolUse hook `hooks/forge/ticket-branch-guard.py` allows exactly `git push [-u] origin feature|fix/<name>` and creating such a branch, and asks for every other push (a glob rule could not stop git's abbreviated `--mirr`). The blanket `Bash(git push *)` ask is retired. `skills/run-epic/AUTONOMY.md` → Runner allowlist says how a project adds its test commands
 
+- **Merge tier** (T978): who merges follows the cost of undoing the change — `forge merge-tier --base <target> --task <T###>` reads the changed paths and the ticket: tier 1 (docs, tests, one source file) merges on green, tier 2 (shared code, wider changes) after a second full review pass, tier 3 (migrations, auth/permissions, money, outbound messages, data deletion, anything one-way or hard-floor) waits for a person. Rules live once, in `create-pr/GATES.md` → Merge tier
+
 ### Changed
 
 - **One command per Bash call** in the build loop (T975): commit, push, merge and PR commands are separate calls and files change through Edit/Write, because the harness judges a chained command as a whole; pinned by a wiring test
