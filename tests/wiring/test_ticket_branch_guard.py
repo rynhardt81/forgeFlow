@@ -290,6 +290,8 @@ def test_push_is_allowed_only_while_origin_pushes_where_it_fetches(tmp_path, mon
 @pytest.mark.parametrize("flags", [
     "-dR evil/repo --fill", "-fRevil/repo", "-fH main", "-dw", "--fill --repo=o/r", "--editor",
     "--fill extra-positional",
+    "-t {x,-R,evil/r}",              # bash expands the brace after the hook reads words
+    "-t x* --fill", "-t ~evil --fill", "-t x? --fill", "-t [ab] --fill",
 ])
 def test_gh_pr_create_takes_only_known_safe_flags(tmp_path, flags):
     work, run = _repo_with_origin(tmp_path, "feature/x")
@@ -301,7 +303,8 @@ def test_gh_pr_create_routine_forms_are_allowed(tmp_path):
     work, run = _repo_with_origin(tmp_path, "feature/x")
     run("git", "push", "-q", "origin", "feature/x", cwd=work)  # pushed without -u: no @{u}
     for cmd in ('gh pr create --base main --title "Fix #12: totals" --body-file /tmp/b.md',
-                "gh pr create -d -B main -t x -F b.md", "gh pr create --fill --draft --label a,b"):
+                "gh pr create -d -B main -t x -F b.md", "gh pr create --fill --draft --label a,b",
+                "gh pr create -t 'Fix [T1] {a,b} ~x*' --fill"):
         assert guard.decide(cmd, cwd=str(work)) == "allow", cmd
 
 

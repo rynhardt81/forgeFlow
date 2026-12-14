@@ -166,7 +166,7 @@ _GH_VALUED = {"--title", "-t", "--body", "-b", "--body-file", "-F", "--base", "-
 def _lone_gh_pr_create(command: str) -> bool:
     """`gh pr create` with only known-safe flags, and nothing else: no
     expansion, operator or newline."""
-    if re.search(r"[\n\r$`]", command):
+    if re.search(r"[\n\r$`]", command) or _unquoted_expansion(command):
         return False
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()")
@@ -196,6 +196,24 @@ def _lone_gh_pr_create(command: str) -> bool:
 # .mirror) changes what the push sends or runs, so it asks.
 _PUSH_CONFIG_OK = {"remote.origin.url", "remote.origin.fetch", "remote.origin.gh-resolved",
                    "remote.origin.prune", "push.default", "push.autosetupremote"}
+
+
+def _unquoted_expansion(command: str) -> bool:
+    """A brace, glob or tilde outside quotes: bash expands it after the hook has
+    read the words (`-t {x,-R,evil/r}` runs as `-t x -R evil/r`)."""
+    quote, escaped = "", False
+    for ch in command:
+        if escaped:
+            escaped = False
+        elif ch == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "{}*?[]~":
+            return True
+    return False
 
 
 def _is_local_branch(name: str, cwd: str) -> bool:
