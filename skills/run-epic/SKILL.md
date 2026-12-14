@@ -51,7 +51,7 @@ The loop's execute step follows `/fix-bug`, `/new-feature` (its phase guide) or 
 3. **Refuse to start** if all four are 0 — nothing to do — unless `--close` (then skip to Step 3.5).
 4. **Refuse to start** if `in_progress > 0` without `--resume` — interrupted runs deserve a human glance before clobbering.
 5. With `--parallel`: probe the environment's subagent caps and compute the spawn projection ([GUARDRAILS.md](GUARDRAILS.md) §5). `--max-agents` caps a batch, not the run.
-6. Print the drain plan (counts + cap, and the spawn projection under `--parallel`) and confirm once with the user. Tasks are built inline in this conversation; record `orchestrated: yes` in the session file only under `--orchestrate`. With `--auto-merge`, name it in the plan ("PRs merge on green; one-way and hard-floor PRs wait for you") so the confirmation covers it; record `auto-merge: yes` in the session file.
+6. Print the drain plan (counts + cap, the spawn projection under `--parallel`, allow lines for unallowed `forge.check.*` commands) and confirm once with the user. Tasks are built inline; record `orchestrated: yes` in the session file only under `--orchestrate`. With `--auto-merge`, name it in the plan ("PRs merge on green; one-way and hard-floor PRs wait for you") so the confirmation covers it; record `auto-merge: yes` in the session file.
 
 7. **Definition of done.** Unless a goal is already active, print this line for the user to type (a skill cannot set a goal itself; `/goal` is described at https://code.claude.com/docs/en/goal), with the epic and a turn bound of about three turns per open task:
 
