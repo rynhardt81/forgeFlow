@@ -92,16 +92,25 @@ def test_shipped_settings_declares_every_tier(tier):
 def test_no_interpreter_wildcard_in_allow():
     """A wildcard on an interpreter is arbitrary code execution.
 
-    Patterns are prefix matches, so `Bash(python3 x.py *)` also matches
-    `python3 x.py && rm -rf ~`. Named in docs/permission-profiles.md.
+    The one exception is an exact framework script under `.claude/scripts/`
+    (E97: the forge CLI, so an unattended run does not stall): Claude Code
+    treats `.claude/` as a protected path, so the script cannot be rewritten
+    without a prompt, and a chained command runs unprompted only when every
+    part matches an allow rule (https://code.claude.com/docs/en/permissions),
+    so `python3 <script> && rm -rf ~` still stops. `Bash(python3 *)` or a
+    script anywhere else stays forbidden.
     """
     perms = json.loads(SETTINGS.read_text(encoding="utf-8"))["permissions"]
     interpreters = ("python", "python3", "node", "bun", "deno", "ruby", "perl",
                     "php", "sh", "bash", "zsh", "npx", "bunx", "uvx", "eval", "exec")
     for rule in perms.get("allow", []):
-        m = re.match(r"^Bash\(([^\s)]+)", rule)
-        if m and m.group(1) in interpreters:
-            pytest.fail(f"interpreter wildcard in allow: {rule}")
+        m = re.match(r"^Bash\(([^\s)]+)(?: (\S+))?", rule)
+        if not m or m.group(1) not in interpreters:
+            continue
+        script = m.group(2) or ""
+        if re.fullmatch(r"\.claude/scripts/[\w/.-]+\.py", script) and ".." not in script:
+            continue
+        pytest.fail(f"interpreter wildcard in allow: {rule}")
 
 
 # --- dead framework hook wiring ------------------------------------------------
@@ -228,6 +237,17 @@ def test_shipped_settings_ships_no_write_rules_and_retires_them():
         assert f"Write({path})" in retired, f"Write({path}) dropped but not retired"
     for path in (".claude/memories/**", "docs/tasks/**", "docs/project-memory/**"):
         assert f"Edit({path})" in allow, f"Edit({path}) missing — retiring Write would remove access"
+
+
+def test_refresh_retires_the_blanket_push_ask(tmp_path):
+    """E97 T977: ask beats allow, so a consumer still holding `Bash(git push *)`
+    in ask would make every ticket-branch push prompt. The real merge must
+    remove it and bring the narrow asks."""
+    d = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    merged = run_merge(tmp_path, d, {"permissions": {"ask": ["Bash(git push *)", "Bash(make deploy)"]}})
+    ask = merged["permissions"]["ask"]
+    assert "Bash(git push *)" not in ask and "Bash(make deploy)" in ask
+    assert "Bash(git push * main*)" in ask and "Bash(git push -u origin feature/*)" in merged["permissions"]["allow"]
 
 
 def test_session_cannot_edit_its_own_hooks_and_settings_unasked(tmp_path):
