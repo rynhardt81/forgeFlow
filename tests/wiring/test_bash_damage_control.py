@@ -608,3 +608,10 @@ def test_forge_cli_call_site_uses_the_envelope_cwd(tmp_path):
     assert at_root.returncode == 0 and at_root.stdout == "", at_root.stdout + at_root.stderr
     in_sub = run(tmp_path / "sub")
     assert in_sub.returncode == 0 and '"ask"' in in_sub.stdout
+
+
+def test_forge_cli_asks_when_the_framework_is_not_tracked(tmp_path):
+    """An ignored .claude/ shows no change however forge.py is edited."""
+    (tmp_path / ".gitignore").write_text(".claude/\n")
+    _forge_repo(tmp_path)
+    assert verdict(f"{FORGE_CLI} task ls") == "ask"

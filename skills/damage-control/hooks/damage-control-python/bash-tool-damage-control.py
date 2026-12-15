@@ -426,8 +426,7 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         runner_sub = RUNNER_SUBCOMMANDS.get(name, set()).intersection(args)
         if "/" in argv[0]:
             asks.append(f"{argv[0]} runs a file by path, not the allowlisted command")
-        elif name in CODE_RUNNERS and not (len(parsed) == 1 and not env
-                                            and _exact_forge_cli(argv, cwd or os.getcwd())):
+        elif name in CODE_RUNNERS and not (len(parsed) == 1 and _exact_forge_cli(argv, cwd or os.getcwd())):
             asks.append(f"{name} runs code the hook cannot check")
         elif runner_sub:
             asks.append(f"{name} {sorted(runner_sub)[0]} runs code the hook cannot check")
