@@ -324,9 +324,9 @@ def test_a_glob_in_a_filters_pattern_slot_asks(project, cmd):
 
 @pytest.mark.parametrize("cmd", ["sort notes.txt >! ~/.zshrc", "sed -n p notes.txt >! .claude/hooks/x.py",
                                  "printf x >!/tmp/x", "sed -n p notes.txt >!/tmp/x", "sort notes.txt >| /tmp/x"])
-def test_clobber_writes_from_sed_sort_printf_ask(cmd):
-    """PR 14: any unquoted clobber redirect asks (some of these block on other rules)."""
-    assert verdict(cmd) != "allow", cmd
+def test_clobber_writes_from_sed_sort_printf_are_refused(cmd):
+    """PR 14: any unquoted clobber redirect is refused."""
+    assert verdict(cmd) == "block", cmd
 
 
 @pytest.mark.parametrize("cmd", [
