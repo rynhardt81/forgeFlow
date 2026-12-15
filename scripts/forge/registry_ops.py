@@ -518,6 +518,8 @@ def add_task(
     imports that create the epic afterward). Create the epic first with
     `add_epic()` / `forge epic add`.
     """
+    _path_id(task_id)
+    _path_id(epic_id)
     with registry_transaction(registry_path) as registry:
         try:
             find_task(registry, task_id)
@@ -605,6 +607,7 @@ def add_epic(
             else DEFAULT_EPIC_PRIORITY
         )
 
+    _path_id(epic_id)
     with registry_transaction(registry_path) as registry:
         if find_epic(registry, epic_id) is not None:
             raise EpicAlreadyExists(f"Epic {epic_id} already in registry")
@@ -624,6 +627,15 @@ def add_epic(
     return epic
 
 
+def _path_id(value: str) -> str:
+    """A task or epic id that goes into a path: letters, digits, `_`, `-`.
+    `--epic ../../x` would otherwise create folders and files outside docs/
+    (and `*` or `[` would be read as a glob)."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", value or ""):
+        raise RegistryOpError(f"invalid id {value!r}: use letters, digits, '_' and '-' (e.g. T101, E01)")
+    return value
+
+
 def _resolve_epic_dir(project_root: Path, epic_id: str, *, create_if_missing: bool = True) -> Path | None:
     """Find the on-disk epic directory matching `<epic_id>-<slug>/`.
 
@@ -636,6 +648,7 @@ def _resolve_epic_dir(project_root: Path, epic_id: str, *, create_if_missing: bo
     Returns None only when `create_if_missing=False` and no match exists.
     """
     epics_dir = project_root / "docs" / "epics"
+    _path_id(epic_id)
     if epics_dir.exists():
         for candidate in epics_dir.glob(f"{epic_id}-*"):
             if candidate.is_dir():
@@ -715,7 +728,7 @@ def create_task_body_file(
     and objective before locking.
     """
     epic_id = task["epic"]
-    task_id = task["id"]
+    task_id = _path_id(task["id"])
     name = task.get("name", task_id)
 
     epic_dir = _resolve_epic_dir(project_root, epic_id, create_if_missing=True)

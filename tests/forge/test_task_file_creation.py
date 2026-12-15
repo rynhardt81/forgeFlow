@@ -189,3 +189,33 @@ def test_reconcile_skips_tasks_with_existing_files(tmp_path):
     result = ops.reconcile_task_files(_registry_path(repo), repo, apply=True)
     assert result["missing"] == []
     assert result["created"] == []
+
+
+@pytest.mark.parametrize("task_id, epic_id", [
+    ("T8", "../../../../outside/EVIL"), ("../../x/T8", "E1"), ("T8", "E*"), ("T8", "E1/../.."),
+    ("T8", ".hidden"), ("T\n8", "E1"),
+])
+def test_ids_never_become_paths_outside_docs(tmp_path, task_id, epic_id):
+    """T986 security re-review: `forge task add --epic ../../x` created folders
+    and a .md file outside the project, and the damage-control hook now runs
+    the forge CLI unprompted."""
+    repo = make_repo(tmp_path, base_registry(epics=[{"id": "E1", "status": "in_progress", "tasks": []}]))
+    before = sorted(str(p) for p in tmp_path.rglob("*"))
+    with pytest.raises(ops.RegistryOpError):
+        ops.create_task_body_file(repo, {"id": task_id, "epic": epic_id, "name": "pwn"})
+    if epic_id != "E1":
+        with pytest.raises(ops.RegistryOpError):
+            ops.create_epic_dir(repo, {"id": epic_id, "name": "pwn"})
+    assert sorted(str(p) for p in tmp_path.rglob("*")) == before
+
+
+def test_add_task_rejects_a_path_id_before_touching_the_registry(tmp_path):
+    repo = make_repo(tmp_path, base_registry(epics=[{"id": "E1", "status": "in_progress", "tasks": []}]))
+    before = _registry_path(repo).read_text()
+    for task_id, epic_id in (("T8", "../../EVIL"), ("../T8", "E1")):
+        with pytest.raises(ops.RegistryOpError):
+            ops.add_task(_registry_path(repo), task_id=task_id, epic_id=epic_id, name="pwn",
+                         allow_missing_epic=True)
+    with pytest.raises(ops.RegistryOpError):
+        ops.add_epic(_registry_path(repo), epic_id="../../EVIL", name="pwn")
+    assert _registry_path(repo).read_text() == before
