@@ -89,6 +89,7 @@ PASS = [
     "sort -rn -k2 notes.txt",
     "sort -t: -k3,3n notes.txt",
     "sort --key=2 --unique notes.txt",
+    "sort --reverse --numeric-sort notes.txt",
     "sort -k 2 -t , notes.txt",
     "sort notes.txt > /dev/null",
     "printf x > /dev/null",
@@ -168,6 +169,9 @@ STOP = [
     "sort --compress=sh notes.txt",
     "sort --out=x notes.txt",
     "sort --files0-from=list.txt",
+    "sort --files0-from list.txt",
+    "sort --compress-program sh notes.txt",
+    "sort --output sorted.txt notes.txt",
     "sort -T /tmp notes.txt",
     "sort --random-source=/dev/urandom notes.txt",
     "sort --temporary-directory=/tmp notes.txt",
@@ -180,6 +184,10 @@ STOP = [
     "cat db.dump",
     "cat backup.dump)",
     "python3 -c \"open('x.dump')\"",
+    "(cat db.dump)",
+    "echo $(cat x.pem)",
+    "node -e \"require('fs').readFileSync(\\\"id.pem\\\")\"",
+    "bun run lint\ntail -5 notes.txt",
 ]
 
 
@@ -208,3 +216,15 @@ def test_json_dumps_in_a_python_one_liner_asks_not_refused():
     """python3 always asks; the text json.dumps alone no longer refuses it."""
     assert verdict('python3 -c "import json; print(json.dumps({}))"') == "ask"
     assert verdict('python3 -c "import json; json.dump({}, open(\'o.json\', \'w\'))"') == "ask"
+
+
+@pytest.mark.parametrize("cmd", [
+    "python3 -c \"open('x.dump')\"",
+    "node -e \"require('fs').readFileSync(\\\"id.pem\\\")\"",
+    "node -e \"read(server.key)\"",
+    "cat db.dump",
+])
+def test_a_protected_name_in_text_is_still_refused(cmd):
+    """T998 narrows the text match to where a name ends; a quote, an escaped
+    quote, a `)` or a space still end one, so these stay refused, not asked."""
+    assert verdict(cmd) == "block", cmd
