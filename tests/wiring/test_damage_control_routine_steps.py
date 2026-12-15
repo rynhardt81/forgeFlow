@@ -43,6 +43,8 @@ BUN_LOCK = """{
   "packages": {
     "@playwright/test": ["@playwright/test@1.65.2", "", { "dependencies": { "playwright": "1.65.2" }, "bin": { "playwright": "cli.js" } }, "sha512-x"],
     "eslint": ["eslint@9.0.0", "", { "bin": { "eslint": "bin/eslint.js" } }, "sha512-x"],
+    "bun": ["bun@1.3.0", "", {}, "sha512-x"],
+    "gh": ["gh@0.0.1", "", {}, "sha512-x"],
     "playwright": ["playwright@1.65.2", "", { "dependencies": { "playwright-core": "1.65.2" } }, "sha512-x"],
     "prisma": ["prisma@6.0.0", "", {}, "sha512-x"],
     "supabase": ["supabase@2.67.1", "", {}, "sha512-x"],
@@ -265,6 +267,9 @@ NOT_ROUTINE = [
     "bun run test:e2e --headed",
     "bunx eslint .",
     "bunx eslint -c /tmp/x.js .",
+    # a locked package named like a routine command is not that command
+    "bunx gh pr view 12",
+    "npx bun run lint",
     # zsh: clobber redirects and named directories
     "gh pr view 12 >! /tmp/x",
     "gh pr view 12 >!/tmp/x",
@@ -276,6 +281,12 @@ NOT_ROUTINE = [
     'gh pr create --title x --body "$GH_TOKEN"',
     'gh pr view "${(e)${:-${(#):-36}${(#):-40}touch PWNED${(#):-41}}}"',
     'bun run lint "${HOME}"',
+    # globs and braces expand into words the check never sees
+    "bunx playwright test *",
+    "bunx playwright test e2e/*.spec.ts",
+    "bunx playwright test {--output=..,e2e}",
+    "gh pr create --title x -F /tmp/*.md",
+    "supabase start -x studio,{imgproxy,--workdir=..}",
     "time supabase db push",
 ]
 
@@ -390,3 +401,11 @@ def test_pr_body_must_be_a_temp_md_file(project):
             assert verdict(cmd) == "ask", cmd
     finally:
         os.unlink(txt)
+
+
+def test_a_glob_that_matches_an_option_named_file_asks(project):
+    """A file the agent names `--output=..` becomes an option once the shell
+    expands `*`: the hook cannot see that word, so any glob asks."""
+    (project / "--output=..").write_text("")
+    assert verdict("bunx playwright test *") == "ask"
+    assert verdict("bunx playwright test '*'") == "allow"  # quoted: playwright gets the literal filter

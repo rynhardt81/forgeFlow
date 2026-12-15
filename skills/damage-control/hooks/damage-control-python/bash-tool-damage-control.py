@@ -468,6 +468,10 @@ def _routine_reason(segment: str, cwd: str) -> str:
     # (`${(e)…}`); HIDDEN_CODE sees only `$(` and backticks.
     if "$" in segment:
         return "a variable or expansion in a routine step"
+    # The shell expands these into words the checks below never see: a file
+    # named `--output=..` turns `playwright test *` into an option.
+    if _globbed_words(segment) or _unquoted_brace(segment):
+        return "a glob or brace expansion in a routine step"
     masked = _mask_quotes(segment)
     # Judged on the words bash passes, not _argv's, which drops a quoted `'>'`
     # as a redirect and hides the word after it. A quoted or escaped < > or &
