@@ -224,7 +224,9 @@ def test_gh_pr_create_only_when_nothing_is_left_to_push(tmp_path):
     """`gh pr create` pushes an unpushed branch itself, to any name — so the
     hook allows it only on a ticket branch already on origin."""
     work, run = _repo_with_origin(tmp_path, "feature/x")
-    cmd = "gh pr create --title t --body-file b.md"
+    body = tmp_path / "b.md"  # pytest's tmp_path is in the temp folder
+    body.write_text("b")
+    cmd = f"gh pr create --title t --body-file {body}"
     assert guard.decide(cmd, cwd=str(work), root=str(work)) == "ask"        # not pushed yet
     run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
     assert guard.decide(cmd, cwd=str(work), root=str(work)) == "allow"      # nothing to push
@@ -302,8 +304,11 @@ def test_gh_pr_create_takes_only_known_safe_flags(tmp_path, flags):
 def test_gh_pr_create_routine_forms_are_allowed(tmp_path):
     work, run = _repo_with_origin(tmp_path, "feature/x")
     run("git", "push", "-q", "origin", "feature/x", cwd=work)  # pushed without -u: no @{u}
-    for cmd in ('gh pr create --base main --title "Fix #12: totals" --body-file /tmp/b.md',
-                "gh pr create -d -B main -t x -F b.md", "gh pr create --fill --draft --label a,b",
+    body = Path(tempfile.mkdtemp()) / "pr-body.md"  # the temp folder, as create-pr writes it
+    body.write_text("body")
+    for cmd in (f'gh pr create --base main --title "Fix #12: totals" --body-file {body}',
+                f"gh pr create -d -B main -t x -F {body}", f"gh pr create --body-file=/tmp/../{body}",
+                "gh pr create --fill --draft --label a,b",
                 "gh pr create -t 'Fix [T1] {a,b} ~x*' --fill"):
         assert guard.decide(cmd, cwd=str(work)) == "allow", cmd
 
@@ -352,3 +357,51 @@ def test_envelope_in_two_writes_is_read_whole():
     out = proc.stdout.read()
     proc.wait(timeout=10)
     assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "ask"
+
+
+# Second independent review of PR #11 (head 69ef193).
+
+def test_push_asks_when_the_allowed_name_would_land_on_another_branch(tmp_path):
+    """A symref branch, or push.default=upstream/tracking with the branch
+    tracking origin/main, pushed `feature/x -> main` under an allow."""
+    work, run = _repo_with_origin(tmp_path, "main")
+    run("git", "push", "-q", "origin", "main", cwd=work)
+    run("git", "symbolic-ref", "refs/heads/feature/sym", "refs/heads/main", cwd=work)
+    assert guard.decide("git push origin feature/sym", cwd=str(work)) == "ask"
+    run("git", "branch", "-q", "--track", "feature/up", "origin/main", cwd=work)
+    for mode in ("upstream", "tracking"):
+        run("git", "config", "push.default", mode, cwd=work)
+        assert guard.decide("git push origin feature/up", cwd=str(work)) == "ask", mode
+    for mode in ("simple", "current"):  # these push <name> to the same name
+        run("git", "config", "push.default", mode, cwd=work)
+        assert guard.decide("git push origin feature/up", cwd=str(work)) == "allow", mode
+
+
+def test_push_asks_when_core_ssh_command_is_set(tmp_path):
+    """An allowed push runs core.sshCommand (a known limit the gate can check cheaply)."""
+    work, run = _repo_with_origin(tmp_path, "feature/x")
+    run("git", "config", "core.sshCommand", "touch PWNED; ssh", cwd=work)
+    assert guard.decide("git push origin feature/x", cwd=str(work)) == "ask"
+
+
+@pytest.mark.parametrize("flags", [
+    "-F /etc/passwd -t t", "--body-file .env --title t", "--body-file=.env -t t",
+    "-F - -t t", "-F /tmp/../etc/passwd -t t", "-F /tmp/missing-e97.md -t t",
+    "-F /tmp/e97-link.md -t t",       # a symlink in /tmp to a project secret
+    "-F /tmp/e97-body.txt -t t",      # not a .md file
+])
+def test_gh_pr_create_body_file_only_from_a_temp_md(tmp_path, flags):
+    """`-F <file>` posts that file into a public PR: only a .md file in the
+    temp folder (where create-pr writes the body) is allowed."""
+    work, run = _repo_with_origin(tmp_path, "feature/x")
+    run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
+    (work / ".env").write_text("SECRET=1\n")
+    link, txt = Path("/tmp/e97-link.md"), Path("/tmp/e97-body.txt")
+    link.unlink(missing_ok=True)
+    link.symlink_to(work / ".env")
+    txt.write_text("x")
+    try:
+        assert guard.decide(f"gh pr create {flags}", cwd=str(work)) == "ask", flags
+    finally:
+        link.unlink(missing_ok=True)
+        txt.unlink(missing_ok=True)
