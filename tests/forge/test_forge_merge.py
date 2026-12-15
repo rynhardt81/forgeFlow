@@ -78,7 +78,8 @@ def body(head: str, second: bool = False, extra: str = "") -> str:
 
 def run_merge(tmp_path, repo, *, head, pr_body, checks=None, state="OPEN", draft=False,
               base="main", merge_code=0, view_code=0, extra_args=(), pr="12", branch="feature/T101-x",
-              title="T101: write the guide", files=None, changed=None, base_oid=None, after_state="OPEN"):
+              title="T101: write the guide", files=None, changed=None, base_oid=None, after_state="OPEN",
+              pre_args=()):
     checks = [{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}] \
         if checks is None else checks
     if files is None:  # what GitHub would list: the PR's own diff
@@ -103,7 +104,7 @@ def run_merge(tmp_path, repo, *, head, pr_body, checks=None, state="OPEN", draft
     log.write_text("")
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CLAUDE_PROJECT_DIR": str(repo),
            "FAKE_GH_SPEC": str(tmp_path / "spec.json"), "FAKE_GH_LOG": str(log)}
-    proc = subprocess.run([sys.executable, str(FORGE), "merge", pr, "--task", "T101", "--base", "main",
+    proc = subprocess.run([sys.executable, str(FORGE), *pre_args, "merge", pr, "--task", "T101", "--base", "main",
                            *extra_args], cwd=repo, capture_output=True, text=True, env=env)
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     return proc, calls
@@ -351,7 +352,7 @@ def test_another_project_root_is_refused(tmp_path, repo):
     decoy = tmp_path / "decoy"
     decoy.mkdir()
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head),
-                            extra_args=("--project-root", str(decoy)))
+                            pre_args=("--project-root", str(decoy)))
     assert proc.returncode != 0 and not merged(calls)
 
 
@@ -406,8 +407,8 @@ def test_an_empty_github_file_list_is_refused(tmp_path, repo):
 
 def test_any_project_root_flag_is_refused_even_the_repo_itself(tmp_path, repo):
     head = change(repo, "docs/guide.md")
-    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), extra_args=("--project-root", str(repo)))
-    assert proc.returncode != 0 and "--project-root" in proc.stderr and not merged(calls)
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), pre_args=("--project-root", str(repo)))
+    assert proc.returncode == 1 and "without --project-root" in proc.stderr and not merged(calls)
 
 
 def test_a_check_that_is_not_an_object_is_a_clean_refusal(tmp_path, repo):
