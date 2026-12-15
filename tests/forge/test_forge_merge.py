@@ -78,10 +78,11 @@ def body(head: str, second: bool = False, extra: str = "") -> str:
 
 def run_merge(tmp_path, repo, *, head, pr_body, checks=None, checks_code=0, state="OPEN", draft=False,
               base="main", merge_code=0, view_code=0, extra_args=(), pr="12", branch="feature/T101-x",
-              title="T101: write the guide", files=()):
+              title="T101: write the guide", files=(), changed=None):
     checks = [{"name": "test", "state": "SUCCESS", "bucket": "pass"}] if checks is None else checks
     view = {"number": 12, "state": state, "isDraft": draft, "baseRefName": base, "headRefOid": head,
-          "headRefName": branch, "title": title, "body": pr_body, "files": [{"path": f} for f in files]}
+          "headRefName": branch, "title": title, "body": pr_body, "files": [{"path": f} for f in files],
+            "changedFiles": len(files) if changed is None else changed}
     spec = {
         "pr view": {"stdout": json.dumps(view), "code": view_code},
         "pr checks": {"stdout": json.dumps(checks), "code": checks_code},
@@ -256,7 +257,8 @@ def test_the_task_in_the_title_alone_is_enough(tmp_path, repo):
 def test_githubs_file_list_counts_too(tmp_path, repo):
     """A path GitHub reports for the PR raises the tier even if the local diff lacks it."""
     head = change(repo, "docs/guide.md")
-    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), files=["db/migrations/002.sql"])
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head),
+                            files=["docs/guide.md", "db/migrations/002.sql"])
     assert proc.returncode != 0 and "tier 3" in proc.stderr and not merged(calls)
 
 
@@ -266,3 +268,46 @@ def test_review_lines_in_comments_or_code_do_not_count(tmp_path, repo, wrap):
     pr_body = "## Pre-flight notes\n" + wrap.format(f"Review: clean at {head[:7]}") + "\n"
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=pr_body)
     assert proc.returncode != 0 and not merged(calls)
+
+
+def test_a_file_list_github_cut_short_is_refused(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), files=["docs/guide.md"], changed=300)
+    assert proc.returncode != 0 and "incomplete" in proc.stderr and not merged(calls)
+
+
+@pytest.mark.parametrize("bad_head", ["HEAD", "abc1234", "--output=x"])
+def test_a_head_that_is_not_a_commit_id_is_refused(tmp_path, repo, bad_head):
+    change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=bad_head, pr_body=body("0" * 40))
+    assert proc.returncode != 0 and not merged(calls)
+
+
+def test_a_second_review_line_alone_is_not_the_review(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=f"## Pre-flight notes\nSecond review: clean at {head[:7]}\n")
+    assert proc.returncode != 0 and not merged(calls)
+
+
+@pytest.mark.parametrize("wrap", ["    {}", "~~~\n{}\n~~~", "<!--\n{}", "```\n{}"])
+def test_review_lines_in_code_or_open_comments_do_not_count(tmp_path, repo, wrap):
+    head = change(repo, "docs/guide.md")
+    pr_body = "## Pre-flight notes\n" + wrap.format(f"Review: clean at {head[:7]}") + "\n"
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=pr_body)
+    assert proc.returncode != 0 and not merged(calls)
+
+
+def test_every_ticket_the_pr_names_counts(tmp_path, repo):
+    """The title also names a security ticket: its words make the PR tier 3."""
+    reg = repo / "docs" / "tasks" / "registry.json"
+    data = json.loads(reg.read_text())
+    data["tasks"].append({"id": "T102", "epic": "E01", "name": "Rotate the auth token", "status": "pr_pending",
+                          "category": "security"})
+    reg.write_text(json.dumps(data))
+    git(repo, "commit", "-qam", "registry")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "-q", "--ff-only", "feature/T101-x")
+    git(repo, "switch", "-q", "feature/T101-x")
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), title="T101 + T102: guide and token")
+    assert proc.returncode != 0 and "tier 3" in proc.stderr and not merged(calls)
