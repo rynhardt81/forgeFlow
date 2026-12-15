@@ -181,6 +181,10 @@ STOP = {
     "break 'a[$(id)]'": "ask",
     "echo x && printf '%d' 'a[`id`]'": "ask",
     "break a": "ask",
+    "'printf' '%d' 'a[$(id)]'": "ask",                       # T1016: a quoted builtin name
+    "\\printf '%d' 'a[$(id)]'": "ask",
+    "p''rintf '%d' 'a[`id`]'": "ask",
+    "echo ok && 'test' 'a[$(id)]' -eq 1": "ask",
     "git commit -m $'a\\nb'": "ask",                      # ANSI-C quoting
     # an unclosed quote on the temp target runs into the body
     "cat > \"$TMPDIR/x.md <<'EOF'\nx\" ; python3 y.py ; echo \"\nEOF": "stop",

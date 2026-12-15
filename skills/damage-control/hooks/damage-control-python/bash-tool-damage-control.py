@@ -908,6 +908,7 @@ def _in_lockfile(name: str, root: str) -> bool:
 
 
 _ARITH = re.compile(r"(^|[\s;&|(])(printf|break|continue|test|\[)(?=\s|$)")
+_ARITH_NAMES = {"printf", "break", "continue", "test", "["}
 
 
 def _mask_single(command: str) -> str:
@@ -1050,7 +1051,11 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
     # runs nothing. `$'` is ANSI-C quoting itself, so it is looked for as written.
     # Not where zsh evaluates arguments as arithmetic (printf %d, break,
     # continue, test -eq), which runs a `$(…)` from single quotes too.
-    literal = command if _ARITH.search(_mask_quotes(command)) else _mask_single(command)
+    # Decided on the parsed words too: a quoted or escaped name (`'printf'`,
+    # `\printf`) runs the same builtin (T1016).
+    arith = _ARITH.search(_mask_quotes(command)) or any(
+        argv and os.path.basename(argv[0]) in _ARITH_NAMES for argv, _env in parsed)
+    literal = command if arith else _mask_single(command)
     asks: List[str] = [f"{h!r} can run code the hook cannot check" for h in HIDDEN_CODE
                        if (h in command if h == "$'" else h in literal)]
     newline = _newline_reason(command)
