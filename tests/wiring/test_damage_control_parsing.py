@@ -131,6 +131,8 @@ def test_parameter_flags_that_evaluate_ask(cmd):
     'echo x >""~HOME/.zshrc',
     "cp leak.txt ''~HOME/.zshrc",
     'touch ""~HOME/.ssh/x',
+    "echo x >>!~HOME/.zshrc",
+    "echo x >!~HOME/.zshrc",
     "echo x 2>~HOME/err",
     "echo x > ~TMPDIR/x",
     "cp notes.txt ~HOME/.zshrc",
@@ -190,3 +192,23 @@ def test_through_the_hook_process(project):
     allowed = hook("bun test 2>&1")
     assert (allowed.returncode, allowed.stdout) == (0, "")
 
+
+@pytest.mark.parametrize("cmd", [
+    "echo x >! ~/.zshrc",
+    "echo x >!~/.zshrc",
+    "echo x >>! ~/.zshrc",
+    "echo '{}' >! .claude/settings.json",
+    "echo x &>! .claude/settings.json",
+    "echo x >&! .claude/settings.json",
+    "echo 'gh auth token' >! .git/hooks/pre-commit",
+    "echo x >! .git/config",
+    "echo x >! CLAUDE.md",
+])
+def test_zsh_clobber_redirects_meet_the_write_rules(cmd):
+    """zsh's `>!` writes even with noclobber; the hook read `!` as the target."""
+    assert verdict(cmd) == "block", cmd
+
+
+def test_clobber_redirect_inside_the_project_still_runs():
+    assert verdict("echo x >! notes.txt") == "allow"
+    assert verdict("echo x >>! notes.txt") == "allow"

@@ -871,6 +871,14 @@ def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
         tok = toks[i]
         if tok and set(tok) <= set("<>&"):
             target = toks[i + 1] if i + 1 < len(toks) else ""
+            # zsh's clobber forms (`>!`, `>>!`, `&>!`, `>&!`): the `!` is part of
+            # the operator, and the target is what follows it (T1001).
+            if ">" in tok and target.startswith("!"):
+                if target == "!":
+                    i += 1
+                    target = toks[i + 1] if i + 1 < len(toks) else ""
+                else:
+                    target = target[1:]
             if "<<" not in tok and not target.isdigit() and target != "-":
                 redirects.append((tok, target))
             i += 2
@@ -1224,7 +1232,7 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         # `~NAME` is another user's home or, in zsh, a named directory
         # (`~HOME/.zshrc` is the home folder's); `~+`/`~-` are $PWD/$OLDPWD.
         # The path rules resolve none of them, so any unquoted one asks (T1001).
-        if re.search(r"(^|[\s<>&])~[^/\s]", _mask_quotes(re.sub(r"''|\"\"", "", seg))):
+        if re.search(r"(^|[\s<>&!])~[^/\s]", _mask_quotes(re.sub(r"''|\"\"", "", seg))):
             asked = asked or "~NAME, ~user, ~+ or ~- expansion: the hook cannot see the path"
         if any("$" in w or _is_glob(w) for w in writes):
             asked = asked or "a redirect target uses a variable or glob the hook cannot resolve"
