@@ -445,19 +445,35 @@ SUPABASE_SAFE = {
     ("db", "reset"): ({"--local", "--no-seed"}, {"--version"}),
 }
 SUPABASE_ANY = ({"--debug", "--yes"}, {"-o", "--output"})
+# playwright test, only through bunx/npx of the locked package: filters and
+# run settings. --output (cleared recursively before the run), -c/--config,
+# --tsconfig, a reporter module path, --ui and --debug ask.
+PLAYWRIGHT_TEST = ({"--headed", "--list", "--forbid-only", "--fully-parallel", "--pass-with-no-tests",
+                    "--quiet", "--last-failed", "--fail-on-flaky-tests", "-x"},
+                   {"--project", "--grep", "-g", "--grep-invert", "--workers", "-j", "--retries",
+                    "--repeat-each", "--max-failures", "--timeout", "--shard", "--trace", "--reporter"})
+PLAYWRIGHT_REPORTERS = {"list", "line", "dot", "json", "junit", "html", "github", "null", "blob"}
 PACKAGE_RUNNERS = {"bunx", "npx"}  # and `bun x`
-ROUTINE = {"gh", "supabase", "playwright"} | PACKAGE_RUNNERS
+PACKAGE_TOOLS = {"playwright", "supabase"}  # what bunx/npx may run, when the lockfile names it
+ROUTINE = {"gh", "supabase"} | PACKAGE_RUNNERS
 LOCKFILES = ("bun.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock")  # bun.lockb is binary: asks
 
 
-def _routine_reason(segment: str, cwd: str, allowed: set) -> str:
+def _routine_reason(segment: str, cwd: str) -> str:
     """"" when `segment` is a routine build step that runs unprompted, else why it asks."""
     root = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    if not root:
+        return "no project folder (CLAUDE_PROJECT_DIR is unset)"
+    # A variable can hold a secret (`--body "$GH_TOKEN"`) or, in zsh, run code
+    # (`${(e)…}`); HIDDEN_CODE sees only `$(` and backticks.
+    if "$" in segment:
+        return "a variable or expansion in a routine step"
     masked = _mask_quotes(segment)
-    # Judged on the words bash passes, not _argv's: that drops a quoted `'>'`
-    # as a redirect, hiding the word after it. A quoted or escaped < or > asks.
-    if not root or sum(map(segment.count, "<>")) != sum(map(masked.count, "<>")):
-        return "a quoted < or > in a routine step"
+    # Judged on the words bash passes, not _argv's, which drops a quoted `'>'`
+    # as a redirect and hides the word after it. A quoted or escaped < > or &
+    # asks: the lexer below cannot tell it from an operator.
+    if sum(map(segment.count, "<>&")) != sum(map(masked.count, "<>&")):
+        return "a quoted <, > or & in a routine step"
     root, cwd = os.path.realpath(root), os.path.realpath(cwd)
     if _outside(cwd, root):
         return "a routine step run from outside the project"
@@ -472,24 +488,25 @@ def _routine_reason(segment: str, cwd: str, allowed: set) -> str:
     i = 0
     while i < len(toks):
         tok = toks[i]
-        if set(tok) <= set("<>&"):  # every < > is unquoted (checked above): a real redirect
+        if tok and set(tok) <= set("<>&"):  # every < > & is unquoted (checked above): a redirect
             if words and words[-1].isdigit() and re.search(rf"(^|\s){words[-1]}{re.escape(tok)}", masked):
                 words.pop()  # the fd of `2>`, not an argument
             target = toks[i + 1] if i + 1 < len(toks) else ""
-            # `>&1` names a file `1` in the folder: inside the project, so it
-            # passes. A `$` or glob target asks in the path rules (_path_verdict).
-            if target != "/dev/null" and _outside(os.path.realpath(_resolve(target, cwd)[0]), root):
-                return f"a redirect to {target or 'nothing'} outside the project"
+            # A plain path only: zsh reads `>!x` as a clobber redirect to x and
+            # `~HOME/x` as a named directory. `>&1` names a file `1` here, inside.
+            if target != "/dev/null" and (not re.fullmatch(r"[\w./-]+", target)
+                                          or _outside(os.path.realpath(_resolve(target, cwd)[0]), root)):
+                return f"a redirect to {target or 'nothing'}: only /dev/null or a plain path inside the project"
             i += 2
             continue
         words.append(tok)
         i += 1
     while words and _ASSIGN.match(words[0]):
         words.pop(0)  # SAFE_ENV is checked by the caller
-    return _routine_form(words, cwd, root, allowed) if words else "no command"
+    return _routine_form(words, cwd, root) if words else "no command"
 
 
-def _routine_form(words: List[str], cwd: str, root: str, allowed: set) -> str:
+def _routine_form(words: List[str], cwd: str, root: str) -> str:
     name, args = words[0], words[1:]
     if name == "gh":
         if len(args) >= 2 and args[1] in GH_READS.get(args[0], ()):
@@ -498,23 +515,48 @@ def _routine_form(words: List[str], cwd: str, root: str, allowed: set) -> str:
             return ""
         return "gh: only reading PRs, runs and the repo, or a plain gh pr create, runs unprompted"
     if name == "supabase":
-        return _supabase_reason(args)
+        for sub, (flags, valued) in SUPABASE_SAFE.items():
+            if tuple(args[:len(sub)]) == sub:
+                ok = _options_ok(args[len(sub):], flags | SUPABASE_ANY[0], valued | SUPABASE_ANY[1], False)
+                return "" if ok else f"supabase {' '.join(sub)}: an option not on the local-stack list"
+        return "supabase: only start, status, stop and db reset of the local stack run unprompted"
     if name == "playwright":
-        return "" if args[:1] == ["test"] else "playwright: only `playwright test` runs unprompted"
-    if name == "bun" and args[:1] == ["run"]:
-        script = args[1] if len(args) > 1 else ""
-        if script in _scripts(cwd):
+        reporters = [a.split("=", 1)[1] if "=" in a else b for a, b in zip(args, args[1:] + [""])
+                     if a.split("=", 1)[0] == "--reporter"]
+        if args[:1] == ["test"] and _options_ok(args[1:], *PLAYWRIGHT_TEST, True) and all(
+                set(r.split(",")) <= PLAYWRIGHT_REPORTERS for r in reporters):
             return ""
-        return "bun run: only a script named in this folder's package.json runs unprompted"
+        return "playwright: only `playwright test` with filters and run settings runs unprompted"
+    if name == "bun" and args[:1] == ["run"]:
+        # No extra arguments: they are appended to the script (`test:e2e --output ~`).
+        if len(args) == 2 and args[1] in _scripts(cwd):
+            return ""
+        return "bun run: only a script named in this folder's package.json, with no arguments, runs unprompted"
     if name in PACKAGE_RUNNERS or (name == "bun" and args[:1] == ["x"]):
         tool = args[1:] if name == "bun" else args
-        # An option, a version, a path or a URL is never a lockfile entry's name.
-        if not tool or not _in_lockfile(tool[0], root):
-            return f"{name}: only a package named in the project's lockfile runs unprompted"
-        # The tool is judged by its own rules: `bunx supabase db push` asks.
-        _, inner, why = analyze_command(shlex.join(tool), allowed, cwd)
-        return "" if inner == "allow" else f"{name} {tool[0]}: {why or 'not allowlisted'}"
+        # An option, a version, a path or a URL is never one of these names.
+        if not tool or tool[0] not in PACKAGE_TOOLS or not _in_lockfile(tool[0], root):
+            return f"{name}: only playwright or supabase, named in the project's lockfile, runs unprompted"
+        return _routine_form(tool, cwd, root)
     return f"{name} is not a routine step"
+
+
+def _options_ok(rest: List[str], flags: set, valued: set, positionals: bool) -> bool:
+    """Every option is listed (a valued one takes a value that is not an
+    option); a word that is not an option is allowed only if `positionals`."""
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        key, has_value = a.split("=", 1)[0], "=" in a
+        if key in flags:
+            i += 1
+        elif key in valued and (has_value or (i + 1 < len(rest) and not rest[i + 1].startswith("-"))):
+            i += 1 if has_value else 2
+        elif positionals and not a.startswith("-"):
+            i += 1
+        else:
+            return False
+    return True
 
 
 def _gh_create_ok(rest: List[str], cwd: str) -> bool:
@@ -544,25 +586,6 @@ def _temp_md(path: str) -> bool:
     real = os.path.realpath(path)
     temps = {os.path.realpath(d) + "/" for d in ("/tmp", tempfile.gettempdir())}
     return real.endswith(".md") and os.path.isfile(real) and real.startswith(tuple(temps))
-
-
-def _supabase_reason(args: List[str]) -> str:
-    for sub, (flags, valued) in SUPABASE_SAFE.items():
-        if tuple(args[:len(sub)]) == sub:
-            break
-    else:
-        return "supabase: only start, status, stop and db reset of the local stack run unprompted"
-    flags, valued = flags | SUPABASE_ANY[0], valued | SUPABASE_ANY[1]
-    rest, i = args[len(sub):], 0
-    while i < len(rest):
-        key, has_value = rest[i].split("=", 1)[0], "=" in rest[i]
-        if key in flags:
-            i += 1
-        elif key in valued and (has_value or (i + 1 < len(rest) and not rest[i + 1].startswith("-"))):
-            i += 1 if has_value else 2
-        else:
-            return f"supabase {' '.join(sub)} {rest[i]}: not on the local-stack option list"
-    return ""
 
 
 def _scripts(cwd: str) -> dict:
@@ -615,7 +638,7 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         if "/" in argv[0]:
             asks.append(f"{argv[0]} runs a file by path, not the allowlisted command")
         elif name in ROUTINE or (name == "bun" and args[:1] in (["run"], ["x"])):
-            why = (_routine_reason(segments[0], cwd or os.getcwd(), allowed) if len(parsed) == 1
+            why = (_routine_reason(segments[0], cwd or os.getcwd()) if len(parsed) == 1
                    else f"{name} runs unprompted only alone, not chained or piped")
             if why:
                 asks.append(why)
