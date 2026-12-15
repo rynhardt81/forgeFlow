@@ -551,11 +551,12 @@ def cmd_merge_tier(args, project_root: Path) -> int:
         print(json.dumps(out, indent=2) if args.json else f"Merge tier 3 — {why}\n{MERGE[3]}")
         return 1
 
-    # The base must be a branch: an option (`--output=x`, `--relative=docs/`)
-    # or a commit (`HEAD`, `HEAD~1`) diffs something other than the PR.
+    # The base must be a branch, passed as its full ref: an option
+    # (`--output=x`, `--relative=docs/`) or a commit (`HEAD`, `HEAD~1`) diffs
+    # something other than the PR.
     base = next((ref for ref in (f"refs/heads/{args.base}", f"refs/remotes/origin/{args.base}",
                                  f"refs/remotes/{args.base}")
-                 if not args.base.startswith("-") and subprocess.run(
+                 if subprocess.run(
                      ["git", "show-ref", "--verify", "--quiet", ref], cwd=project_root).returncode == 0),
                 None)
     if base is None:
