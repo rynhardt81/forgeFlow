@@ -295,7 +295,21 @@ def test_cd_to_the_project_root_keeps_routine_steps(project):
     assert verdict(f"cd {project}/src && bun run test") == "ask"
     (project / "src" / "link").symlink_to("/tmp")
     assert verdict("cd src/link/.. && bun run test") == "ask"    # the shell's .. is logical: src
-    assert verdict("cd app && bun run test") == "ask"            # a plain name can follow CDPATH
+
+
+
+def test_cd_to_the_root_by_name_asks_but_by_path_passes(project, monkeypatch):
+    """From the parent folder: `app` can follow CDPATH, `./app` cannot."""
+    monkeypatch.chdir(project.parent)
+    assert verdict("cd app && bun run test") == "ask"
+    assert verdict("cd ./app && bun run test") == "allow"
+    assert verdict(f"cd {project} && bun run test") == "allow"
+
+
+def test_a_quoted_tmp_folder_is_checked_as_tmp(monkeypatch, project):
+    """`"/tmp"/x.md` writes to /tmp, whatever $TMPDIR says."""
+    monkeypatch.setenv("TMPDIR", str(project / ".claude"))
+    assert verdict('cat > "/tmp"/forge-t1007-probe.md <<\'EOF\'\nx\nEOF') == "allow"
 
 
 def test_a_heredoc_needs_tmpdir_set(monkeypatch):
