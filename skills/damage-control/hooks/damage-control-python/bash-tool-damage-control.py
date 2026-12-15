@@ -387,7 +387,10 @@ def _exact_forge_cli(argv: List[str], cwd: str) -> bool:
     forge.py tracked and nothing under .claude/scripts/ differing from the
     commit: .claude/ is no-delete, not read-only, so an edited forge.py or a
     module planted beside it (python puts the script's folder first on
-    sys.path) must not run unprompted. Compiled caches are not checked."""
+    sys.path), ignored or not, must not run unprompted. Compiled caches are
+    not checked, and HEAD is the anchor: an agent that commits its edit first
+    gets through, like any file it writes and runs through an allowed tool
+    (ARCHITECTURE.md: the boundary against a determined agent is the sandbox)."""
     root = os.environ.get("CLAUDE_PROJECT_DIR", "")
     if argv[:2] != FORGE_CLI or not root or os.path.realpath(cwd) != os.path.realpath(root):
         return False
@@ -395,7 +398,7 @@ def _exact_forge_cli(argv: List[str], cwd: str) -> bool:
         def git(*a: str) -> subprocess.CompletedProcess:
             return subprocess.run(["git", "-C", root, *a], capture_output=True, text=True, timeout=3)
         tracked = git("ls-files", "--error-unmatch", "--", FORGE_CLI[1])
-        status = git("status", "--porcelain", "--untracked-files=all", "--", ".claude/scripts/")
+        status = git("status", "--porcelain", "--untracked-files=all", "--ignored", "--", ".claude/scripts/")
     except (OSError, subprocess.SubprocessError):
         return False
     changed = [line for line in status.stdout.splitlines() if "__pycache__/" not in line]
