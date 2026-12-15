@@ -34,7 +34,7 @@ FORGE = Path(__file__).resolve().parents[2] / "scripts" / "forge" / "forge.py"
     (["src/leave.ts", "tests/leave.test.ts"], "", "x", 2),
     (["src/lib/dates.ts"], "", "x", 2),
     (["src/a.ts", "src/b.ts"], "", "x", 2),
-    ([], "", "x", 1),
+    ([], "", "x", 3),                 # no paths read: fail closed
     (["prisma/schema.prisma"], "", "x", 3),
     (["db/structure.sql"], "", "x", 3),
     (["src/push-notifications/send.ts"], "", "x", 3),
@@ -260,3 +260,55 @@ def test_deploy_dependency_and_migration_files_are_tier3(path):
 ])
 def test_plain_docs_and_tests_stay_tier1(paths):
     assert merge_tier(paths)[0] == 1, (paths, merge_tier(paths))
+
+
+# Second independent review of PR #11 (69ef193): each was tier 1.
+@pytest.mark.parametrize("path", [
+    "app/tests/page.tsx", "pages/tests/index.tsx", "app/e2e/route.ts", "pages/api/tests/run.ts",
+    "src/lib/tests/util.ts", "src/pkg/tests/__init__.py", "tests/foo.go",
+    "tests/vitest.setup.ts", "tests/fixtures/users.ts", "e2e/helpers.ts",   # setup and fixtures run
+    "pages/__tests__/a.test.tsx",                    # the pages router serves every file
+])
+def test_test_folder_code_that_ships_or_runs_is_not_tier1(path):
+    assert merge_tier([path])[0] != 1, (path, merge_tier([path]))
+
+
+@pytest.mark.parametrize("path", [
+    "tests/test_ui.py", "tests/ui_test.py", "src/__tests__/Button.test.tsx", "e2e/home.spec.ts",
+    "tests/handler_test.go", "src/app/__tests__/page.test.tsx", "tests/models/user_spec.rb",
+])
+def test_test_named_files_in_a_test_folder_stay_tier1(path):
+    assert merge_tier([path])[0] == 1, (path, merge_tier([path]))
+
+
+def _branch_changing(tmp_path, path):
+    repo, run = _repo(tmp_path)
+    commit = lambda m: run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", m)  # noqa: E731
+    commit("base")
+    run("git", "switch", "-q", "-c", "feature/x")
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / path).write_text("x = 1\n")
+    run("git", "add", ".")
+    commit("change")
+    return repo
+
+
+@pytest.mark.parametrize("base", ["--output=out", "--relative=docs/", "HEAD", "HEAD~1", "-p"])
+def test_cli_a_base_that_is_not_a_branch_is_tier3(tmp_path, base):
+    """`--base=--output=out` wrote `out...HEAD` and said tier 1; `--base HEAD`
+    diffed nothing and said tier 1 for a branch changing src/auth/login.py."""
+    repo = _branch_changing(tmp_path, "src/auth/login.py")
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(repo)}
+    proc = subprocess.run([sys.executable, str(FORGE), "merge-tier", f"--base={base}", "--json"],
+                          cwd=repo, capture_output=True, text=True, env=env)
+    assert proc.returncode != 0, (base, proc.stdout)
+    assert json.loads(proc.stdout)["tier"] == 3, (base, proc.stdout)
+    assert sorted(p.name for p in repo.iterdir()) == [".git", "src"], base   # nothing written
+
+
+def test_cli_the_right_base_still_works(tmp_path):
+    repo = _branch_changing(tmp_path, "tests/test_ui.py")
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(repo)}
+    proc = subprocess.run([sys.executable, str(FORGE), "merge-tier", "--base", "main", "--json"],
+                          cwd=repo, capture_output=True, text=True, env=env)
+    assert proc.returncode == 0 and json.loads(proc.stdout)["tier"] == 1, proc.stdout + proc.stderr

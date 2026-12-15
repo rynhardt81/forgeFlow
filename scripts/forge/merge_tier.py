@@ -62,12 +62,16 @@ _CONTROL = re.compile(
 # Tier 1 is an allowlist. Docs: .md/.rst/.adoc under docs/ (not agent memory,
 # which loads into every session) or a README/CHANGELOG/CONTRIBUTING anywhere;
 # `.mdx` renders as app code, `README.py` runs, `skills/x/SKILL.md` steers an
-# agent. Tests: code inside a tests/, __tests__/ or e2e/ folder — not a name
-# that looks like one (`ab-test.ts`, `test_mode.py`, `app/test/page.tsx` ship).
+# agent. Tests: a test-named file (`test_x.py`, `x.test.ts`, `x_test.go`)
+# inside a tests/, __tests__/ or e2e/ folder, and not under pages/ (the pages
+# router serves every file). Either alone ships or runs: `ab-test.ts`,
+# `test_mode.py`, `app/tests/page.tsx`, `tests/foo.go`, `tests/vitest.setup.ts`.
 _DOC = re.compile(r"((^|/)docs/(?!project-memory/)[^\n]*|(^|/)(README|CHANGELOG|CONTRIBUTING)[^/]*)"
                   r"\.(md|rst|adoc)$", re.IGNORECASE)
-_TEST = re.compile(r"(^|/)(tests|__tests__|e2e)/[^\n]*\.(py|[cm]?[jt]sx?|go|rb|rs|java|kts?|php|cs)$",
-                   re.IGNORECASE)
+_TEST = re.compile(
+    r"^(?!(.*/)?pages/)(.*/)?(tests|__tests__|e2e)/(.*/)?"
+    r"(test_[^/]*\.py|[^/]*_test\.(py|go|rb)|[^/]*_spec\.rb|[^/]*\.(test|spec)\.[cm]?[jt]sx?"
+    r"|[^/]*Tests?\.(java|kt|php|cs))$", re.IGNORECASE)
 
 
 def _tokens(text: str) -> set[str]:
@@ -85,6 +89,8 @@ MERGE = {
 def merge_tier(paths: list[str], *, category: str = "", name: str = "") -> tuple[int, str]:
     """(tier, reason) for a change touching `paths` from a ticket with this
     category and name. See skills/create-pr/GATES.md → Merge tier."""
+    if not paths:  # nothing read (a bad base, an empty diff): fail closed
+        return 3, "no changed paths were read"
     for p in paths:
         if _CONTROL.search(p):
             return 3, f"CI, dependencies, deploy or framework config: {p}"
