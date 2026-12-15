@@ -386,9 +386,9 @@ def test_push_asks_when_core_ssh_command_is_set(tmp_path):
 
 @pytest.mark.parametrize("flags", [
     "-F /etc/passwd -t t", "--body-file .env --title t", "--body-file=.env -t t",
-    "-F - -t t", "-F /tmp/../etc/passwd -t t", "-F /tmp/missing-e97.md -t t",
-    "-F /tmp/e97-link.md -t t",       # a symlink in /tmp to a project secret
-    "-F /tmp/e97-body.txt -t t",      # not a .md file
+    "-F - -t t", "-F /tmp/../etc/passwd -t t", "-F {tmp}/missing.md -t t",
+    "-F {tmp}/link.md -t t",          # a symlink in the temp folder to a project secret
+    "-F {tmp}/body.txt -t t",         # not a .md file
 ])
 def test_gh_pr_create_body_file_only_from_a_temp_md(tmp_path, flags):
     """`-F <file>` posts that file into a public PR: only a .md file in the
@@ -396,12 +396,7 @@ def test_gh_pr_create_body_file_only_from_a_temp_md(tmp_path, flags):
     work, run = _repo_with_origin(tmp_path, "feature/x")
     run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
     (work / ".env").write_text("SECRET=1\n")
-    link, txt = Path("/tmp/e97-link.md"), Path("/tmp/e97-body.txt")
-    link.unlink(missing_ok=True)
-    link.symlink_to(work / ".env")
-    txt.write_text("x")
-    try:
-        assert guard.decide(f"gh pr create {flags}", cwd=str(work)) == "ask", flags
-    finally:
-        link.unlink(missing_ok=True)
-        txt.unlink(missing_ok=True)
+    (tmp_path / "link.md").symlink_to(work / ".env")
+    (tmp_path / "body.txt").write_text("x")
+    flags = flags.format(tmp=tmp_path)
+    assert guard.decide(f"gh pr create {flags}", cwd=str(work)) == "ask", flags

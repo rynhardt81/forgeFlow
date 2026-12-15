@@ -40,7 +40,7 @@ Opens a PR behind pre-push gates, then triages review feedback. Flow: Analyze �
 Branch names (`git check-ref-format` permits `;`, `$(…)`, `&&`), commit topics, review findings and the `forge.reviewBot` line may hold shell metacharacters. **Never interpolate them into a command string.**
 
 - **Pass values as separate arguments** (`gh pr view "$n" --json body`), never concatenated into one command string.
-- **Prose goes through a file** (`--body-file`), never `--body "…<finding>…"` — it makes bot output inert and keeps @-mentions intact.
+- **Prose goes through a file** (`--body-file /tmp/<name>.md`), never `--body "…<finding>…"` — it makes bot output inert and keeps @-mentions intact.
 
 ## Invocation
 

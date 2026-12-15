@@ -29,8 +29,6 @@ FORGE = "python3 .claude/scripts/forge/forge.py"
 # Every Bash allow rule the framework may ship. Anything else is a review item.
 PERMITTED = {
     f"Bash({FORGE} *)",
-    # Exact: preflight's options can point it at another workflows folder.
-    "Bash(python3 .claude/scripts/preflight/preflight.py --project-root . --regenerate)",
     "Bash(git add *)", "Bash(git commit *)",
     "Bash(gh pr view *)", "Bash(gh pr checks *)",
     "Bash(gh pr diff *)", "Bash(gh pr list *)",
@@ -40,6 +38,10 @@ _spec = importlib.util.spec_from_file_location(
     "ticket_branch_guard", REPO_ROOT / "hooks" / "forge" / "ticket-branch-guard.py")
 guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guard)
+
+_FIXTURE = tempfile.TemporaryDirectory()  # removed at exit
+BODY = Path(_FIXTURE.name) / "body.md"  # create-pr writes the PR body to the temp folder
+BODY.write_text("body")
 
 # The loop's routine steps (LOOP.md, create-pr): each must run unprompted.
 ROUTINE = [
@@ -53,7 +55,7 @@ ROUTINE = [
     'git commit -m "feat: login (T101)"',
     "git push -u origin feature/T101-login",
     "git push origin fix/T102-null-total",
-    "gh pr create --base main --title x --body-file /tmp/body.md",
+    f"gh pr create --base main --title x --body-file {BODY}",
     "gh pr view 12 --json body",
     'gh pr checks 12 --watch --fail-fast',
     "gh pr diff 12 --name-only",
@@ -85,6 +87,9 @@ NEVER = [
     'git commit -m "x" && git push origin main',
     f"{FORGE} task ls && rm -rf build",
     "python3 .claude/scripts/preflight/preflight.py --project-root . --workflows-dir /tmp/evil",
+    # second review of PR #11: preflight runs the workflows' run: steps, which
+    # the branch may have edited, so no form of it is allowed
+    "python3 .claude/scripts/preflight/preflight.py --project-root . --regenerate",
 ]
 
 
@@ -106,9 +111,6 @@ def _one(cmd: str) -> str:
             if rx and rx.fullmatch(cmd.strip()):
                 return tier
     return "default"
-
-
-_FIXTURE = tempfile.TemporaryDirectory()  # removed at exit
 
 
 @functools.cache
@@ -161,7 +163,8 @@ def test_never_allowed_steps_still_stop(cmd):
 
 
 # The merge step's commands prompt by design (AUTONOMY.md → Not covered / Never allowed).
-_DOCUMENTED_PROMPTS = ("gh pr merge", "git checkout \"<target>\"", "git pull --ff-only")
+_DOCUMENTED_PROMPTS = ("gh pr merge", "git checkout \"<target>\"", "git pull --ff-only",
+                       "python3 .claude/scripts/preflight/")
 
 
 def _fenced_commands(*files: str, text: str | None = None) -> list[str]:
