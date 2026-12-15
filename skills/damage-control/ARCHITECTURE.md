@@ -4,6 +4,7 @@
 - Security Philosophy: Defense in Depth, How It Works
 - After Installation: Project Hooks, Global Hooks
 - Integration with Claude Forge
+- Known limits of the unattended-run gates
 
 ## Security Philosophy
 
@@ -127,3 +128,11 @@ The patterns.yaml includes protection for:
 - `docs/tasks/` and `docs/epics/` (task management)
 - Session files and progress notes
 - `registry.json` (task registry)
+
+## Known limits of the unattended-run gates
+
+Damage control sits beside two other gates an unattended `/run-epic` relies on: the push gate (`hooks/forge/ticket-branch-guard.py`) and the merge tier (`scripts/forge/merge_tier.py`). These limits are known and accepted:
+
+- **An allowed git step runs the repo's git hooks.** `git push`, `git commit` and `git checkout -b` run `.git/hooks/*` or the folder `core.hooksPath` names (`.husky`), as git always does; commits were allowed before the push gate existed. The push gate asks when `core.sshCommand` is set, but not on a set `core.hooksPath`: that would stall every push in a husky project. A hook the branch itself edits runs on its next push.
+- **Docs rendered as MDX run code at tier 1.** A docs site that parses `.md` as MDX (Docusaurus does by default) executes imports and JSX from `docs/`, which the merge tier still treats as docs. Test setup, fixture and helper files are tier 2: only a test-named file inside a test folder is tier 1.
+- **The asks are heuristics.** Each gate allows a short list and asks for the forms it recognises; anything else falls to the permission rules (in auto mode, the classifier). The push gate's docstring lists what it does not recognise.
