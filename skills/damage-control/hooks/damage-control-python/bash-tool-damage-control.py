@@ -865,14 +865,17 @@ def _protects(abs_path: str, rule: str, root: str) -> bool:
     project (anywhere at all for a path outside it); a glob matches one
     component; `~` and absolute rules match by prefix."""
     # Lowercased: macOS filesystems ignore case (`claude.md` is CLAUDE.md).
-    r = os.path.expanduser(rule).rstrip("/").lower()
+    raw = os.path.expanduser(rule).rstrip("/")
+    r = raw.lower()
     abs_path, root = abs_path.lower(), root.lower()
     rel = os.path.relpath(abs_path, root)
     base = abs_path if rel == ".." or rel.startswith("../") else rel
     if _is_glob(r):
         return any(fnmatch.fnmatch(c, r) for c in base.split("/"))
     if os.path.isabs(r):
-        return abs_path == r or abs_path.startswith(r + "/")
+        # Both spellings: a path resolved through a symlinked HOME (/var ->
+        # /private/var) must still match `~/.ssh/` expanded as written.
+        return any(abs_path == x or abs_path.startswith(x + "/") for x in {r, os.path.realpath(raw).lower()})
     return ("/" + r + "/") in ("/" + base + "/")
 
 
