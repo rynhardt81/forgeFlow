@@ -196,6 +196,12 @@ STOP = [
     "bun run lint | grep \"${X}\"",
     "bun run lint | head -20 > out.txt",
     "gh pr view 1 | grep -r BEGIN ~",
+    "bun run lint; wc -l",
+    "bun run lint && tail -5",
+    "bun run lint & head -3",
+    "bun run lint | sort",
+    "bun run lint | cat",
+    "bun run lint | sed -n 1,5p",
     "gh pr view 1 | grep -r KEY",
     "gh pr view 1 | grep -R KEY",
     "gh pr view 1 | grep KEY notes.txt",
@@ -291,3 +297,11 @@ def test_a_protected_name_in_text_is_still_refused(cmd):
     """T998 narrows the text match to where a name ends; a quote, an escaped
     quote, a `)` or a space still end one, so these stay refused, not asked."""
     assert verdict(cmd) == "block", cmd
+
+
+@pytest.mark.parametrize("cmd", ["gh pr view 1 | grep *", "gh pr view 1 | rg *", "gh pr view 1 | grep a?"])
+def test_a_glob_in_a_filters_pattern_slot_asks(project, cmd):
+    """With files present, the shell turns the pattern glob into file names
+    and grep reads those instead of the pipe."""
+    (project / "ab").write_text("")
+    assert verdict(cmd) == "ask", cmd

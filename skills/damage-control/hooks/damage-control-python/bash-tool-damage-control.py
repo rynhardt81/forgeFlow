@@ -616,9 +616,10 @@ def _filter_reads_the_pipe(argv: List[str]) -> bool:
 
 
 def _pipe_filter(segment: str, argv: List[str]) -> bool:
-    """A text filter a routine step may feed: no expanded `$`, glob or
-    redirect but `2>&1` / `>/dev/null`, any of which could hide an option
-    (`rg x *` with a file named `--pre=sh`)."""
+    """A text filter a routine step may feed: it reads the pipe (no file
+    operand) and holds no expanded `$`, glob or redirect but `2>&1` /
+    `>/dev/null`. A glob in grep's pattern slot expands to file names: the
+    first becomes the pattern, the rest files it reads instead of the pipe."""
     masked = re.sub(r"\d*>&\d|\d*>>?\s*/dev/null", "", _mask_quotes(segment))
     return (bool(argv) and argv[0] in PIPE_FILTERS and _filter_reads_the_pipe(argv) and not _expands(segment)
             and not any(c in masked for c in "<>") and not _globbed_words(segment))
