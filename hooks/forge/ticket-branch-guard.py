@@ -3,15 +3,18 @@
 
 Approves exactly, as the whole command:
   git push [-u | --set-upstream] origin <feature|fix>/<name>
-      — only when <name> is a local branch and not also a tag, origin has
-        one push URL equal to its configured fetch URL (no (push)insteadOf
-        rewrite), and no origin or push setting outside a short known list
-        is set in any config file (push.followTags, remote.origin.receivepack,
-        .vcs, .push, .pushurl, .mirror all ask)
+      — only when <name> is a local branch, not also a tag and not a symref,
+        origin has one push URL equal to its configured fetch URL (no
+        (push)insteadOf rewrite), push.default is not upstream/tracking (they
+        send <name> to the branch it tracks), core.sshCommand is unset, and
+        no origin or push setting outside a short known list is set in any
+        config file (push.followTags, remote.origin.receivepack, .vcs, .push,
+        .pushurl, .mirror all ask)
   git checkout -b <feature|fix>/<name>      git switch -c <feature|fix>/<name>
   gh pr create [flags]   — alone, with only known-safe flags (title, body,
-      body file, base, labels, reviewers, draft, fill; each its own token, so
-      `-dR` asks), on such a branch whose HEAD origin already holds
+      base, labels, reviewers, draft, fill; each its own token, so `-dR`
+      asks; a body file only if it is an existing .md file in the temp
+      folder), on such a branch whose HEAD origin already holds
 where <name> is letters, digits, `.`, `_`, `-`, `/` (no `..`, no `//`).
 Asks (fail closed) for the forms it recognises: a command that names `git`
 or `gh` and `push` after quotes and backslashes are dropped (the default
@@ -28,8 +31,10 @@ Not recognised (see the E99 push-gate task): routes with no "push" text
 (git send-pack, gh api ref updates, base64 | sh), globs or variables that
 expand to .git/config, `git init --template`, `git config edit`, writes to
 ~/.gitconfig other than a redirect of origin (caught at push time), and a
-git alias for push already in the user's gitconfig. Settings ask/deny rules
-still apply over this hook's allow.
+git alias for push already in the user's gitconfig. An allowed push, commit
+or checkout runs the repo's git hooks (.git/hooks, core.hooksPath such as
+.husky) as git always does; asking on those would stall every husky project.
+Settings ask/deny rules still apply over this hook's allow.
 
 Why a hook: permission rules are prefix globs and git accepts abbreviated
 long options, so no glob can say "this branch and nothing after it". An
@@ -45,6 +50,7 @@ import posixpath
 import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -113,7 +119,7 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     # any name. The hook allows only the lone command with nothing to push.
     flat = re.sub(r"['\"\\]", "", command)
     if re.search(r"\bgh\b.*\bpr\b.*\b(create|new)\b", flat, re.DOTALL):
-        return "allow" if _lone_gh_pr_create(command) and _nothing_to_push(command, here) else "ask"
+        return "allow" if _lone_gh_pr_create(command, here) and _nothing_to_push(command, here) else "ask"
     # Fail closed: no guessing which segment runs git (`env git push`,
     # `xargs git push`, `bash -c '...'`). Quotes and backslashes are dropped
     # first (`git pu""sh`), and "push" counts inside a word (`pushInsteadOf`).
@@ -163,7 +169,7 @@ _GH_VALUED = {"--title", "-t", "--body", "-b", "--body-file", "-F", "--base", "-
               "--assignee", "-a", "--reviewer", "-r", "--milestone", "-m", "--project", "-p"}
 
 
-def _lone_gh_pr_create(command: str) -> bool:
+def _lone_gh_pr_create(command: str, cwd: str) -> bool:
     """`gh pr create` with only known-safe flags, and nothing else: no
     expansion, operator or newline."""
     if re.search(r"[\n\r$`]", command) or _unquoted_expansion(command):
@@ -183,12 +189,25 @@ def _lone_gh_pr_create(command: str) -> bool:
         if t in _GH_BOOL:
             i += 1
         elif t in _GH_VALUED and i + 1 < len(rest):
+            if t in ("-F", "--body-file") and not _temp_md(os.path.join(cwd, rest[i + 1])):
+                return False
             i += 2
         elif t.startswith("--") and "=" in t and t.split("=", 1)[0] in _GH_VALUED:
+            if t.startswith("--body-file=") and not _temp_md(os.path.join(cwd, t.split("=", 1)[1])):
+                return False
             i += 1
         else:
             return False
     return True
+
+
+def _temp_md(path: str) -> bool:
+    """A body file gh posts into a public PR: only an existing .md file in the
+    temp folder, where create-pr writes it (`-F .env` or `-F -` asks). Resolved
+    through symlinks, so a link in /tmp to a secret asks."""
+    real = os.path.realpath(path)
+    temps = {os.path.realpath(d) + "/" for d in ("/tmp", tempfile.gettempdir())}
+    return real.endswith(".md") and os.path.isfile(real) and real.startswith(tuple(temps))
 
 
 # The only origin and push settings an allowed push may run with; anything
@@ -196,6 +215,8 @@ def _lone_gh_pr_create(command: str) -> bool:
 # .mirror) changes what the push sends or runs, so it asks.
 _PUSH_CONFIG_OK = {"remote.origin.url", "remote.origin.fetch", "remote.origin.gh-resolved",
                    "remote.origin.prune", "push.default", "push.autosetupremote"}
+# push.default upstream/tracking sends `<name>` to the branch it tracks (main).
+_PUSH_DEFAULT_OK = {"simple", "current", "matching", "nothing"}
 
 
 def _unquoted_expansion(command: str) -> bool:
@@ -217,12 +238,16 @@ def _unquoted_expansion(command: str) -> bool:
 
 
 def _is_local_branch(name: str, cwd: str) -> bool:
-    """`name` is a local branch and not also a tag (a tag push can start release CI)."""
+    """`name` is a local branch, not also a tag (a tag push can start release CI)
+    and not a symref (`feature/x` -> refs/heads/main pushes main)."""
     def ref_exists(ref: str) -> bool:
         return subprocess.run(["git", "show-ref", "--verify", "--quiet", ref], cwd=cwd,
                               capture_output=True, timeout=2).returncode == 0
     try:
-        return ref_exists(f"refs/heads/{name}") and not ref_exists(f"refs/tags/{name}")
+        full = subprocess.run(["git", "rev-parse", "--symbolic-full-name", f"refs/heads/{name}"], cwd=cwd,
+                              capture_output=True, text=True, timeout=2).stdout.strip()
+        return ref_exists(f"refs/heads/{name}") and not ref_exists(f"refs/tags/{name}") \
+            and full == f"refs/heads/{name}"
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -234,13 +259,17 @@ def _origin_is_plain(cwd: str) -> bool:
         def git(*args: str) -> str:
             return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
                                   timeout=2, check=True).stdout.strip()
-        found = subprocess.run(["git", "config", "--get-regexp", r"^(remote\.origin|push)\."],
+        # core.sshCommand runs on every ssh push; .git/hooks and core.hooksPath
+        # (husky) run too, and are left to the documented known limits.
+        found = subprocess.run(["git", "config", "--get-regexp", r"^(remote\.origin\.|push\.|core\.sshcommand$)"],
                                cwd=cwd, capture_output=True, text=True, timeout=2)
         if found.returncode not in (0, 1):  # 1: nothing set
             return False
-        if any(line.split(" ", 1)[0].lower() not in _PUSH_CONFIG_OK
-               for line in found.stdout.splitlines()):
-            return False
+        for line in found.stdout.splitlines():
+            key, _, value = line.partition(" ")
+            if key.lower() not in _PUSH_CONFIG_OK or \
+                    (key.lower() == "push.default" and value.strip().lower() not in _PUSH_DEFAULT_OK):
+                return False
         urls = git("remote", "get-url", "--push", "--all", "origin").splitlines()
         return len(urls) == 1 and urls[0] == git("config", "--get", "remote.origin.url")
     except (OSError, subprocess.SubprocessError):
