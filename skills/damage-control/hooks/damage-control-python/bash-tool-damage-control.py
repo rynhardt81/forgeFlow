@@ -191,7 +191,7 @@ _GLOB_SUBST = re.compile(r"\$\{?[\^=]*~")
 _ZSH_RANGE = re.compile(r"<\d*-\d*>")
 # Clobber redirects (`>|`, `>>|`, `&>|`, `>&|`, zsh's `>!` family): bash and
 # zsh read `>! word` differently (zsh writes `word`, bash writes `!` and runs
-# `word`), and `>|` looks like a pipe to the scanner. Not modelled: they ask.
+# `word`), and `>|` looks like a pipe to the scanner. Not modelled: refused.
 _CLOBBER = re.compile(r">&?[!|]")
 SAFE_ENV = re.compile(r"^(NODE_ENV|CI|FORCE_COLOR|NO_COLOR|TZ|LANG|LC_\w+)$")
 # Options that make an allowlisted tool run a program or write a file the path
@@ -654,8 +654,6 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
     asks: List[str] = [f"{h!r} can run code the hook cannot check" for h in HIDDEN_CODE if h in command]
     if _GLOB_SUBST.search(command):
         asks.append("zsh ${~…} turns on glob substitution, which can run code")
-    if _CLOBBER.search(_mask_quotes(command)):
-        asks.append("a clobber redirect (>!, >|): bash and zsh read it differently")
     if _ZSH_RANGE.search(_mask_quotes(command)):
         asks.append("zsh reads <N-M> as a glob of numbered files, not as redirects")
     for argv, env in parsed:
@@ -1234,7 +1232,7 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         # `~NAME` is another user's home or, in zsh, a named directory
         # (`~HOME/.zshrc` is the home folder's); `~+`/`~-` are $PWD/$OLDPWD.
         # The path rules resolve none of them, so any unquoted one asks (T1001).
-        if re.search(r"(^|[\s<>&!])Q*~[^/\s]", _mask_quotes(seg)):  # Q*: zsh's ""~HOME
+        if re.search(r"(^|[\s<>&])Q*~[^/\s]", _mask_quotes(seg)):  # Q*: zsh's ""~HOME
             asked = asked or "~NAME, ~user, ~+ or ~- expansion: the hook cannot see the path"
         if any("$" in w or _is_glob(w) for w in writes):
             asked = asked or "a redirect target uses a variable or glob the hook cannot resolve"
@@ -1356,6 +1354,8 @@ def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[
     # 1. ALLOWLIST CHECK (deny by default) — every command that would run,
     # including substitutions, `sh -c`, `find -exec`; unvalidatable inline
     # code asks (S1).
+    if _CLOBBER.search(_mask_quotes(command)):
+        return True, False, "Blocked: a clobber redirect (>!, >|) — bash and zsh read it differently; use >"
     commands, verdict, launch_reason = analyze_command(command, allowed_commands, cwd)
     if verdict == "block":
         return True, False, launch_reason
