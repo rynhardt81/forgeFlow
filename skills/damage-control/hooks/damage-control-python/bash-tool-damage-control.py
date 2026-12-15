@@ -615,12 +615,25 @@ def _filter_reads_the_pipe(argv: List[str]) -> bool:
     return not recursive and not _read_operands(name, args)
 
 
+def _glob_makes_option(segment: str, cwd: str) -> bool:
+    """A glob the shell expands to a name starting with `-`: `printf -? PATH x`
+    with a file named `-v` sets PATH; macOS sort reads options after files."""
+    for word in _globbed_words(segment):
+        base = os.path.join(cwd, os.path.dirname(word))
+        if not os.path.dirname(word) and any(
+                os.path.basename(m).startswith("-")
+                for m in itertools.islice(glob.iglob(os.path.join(base, word)), GLOB_CAP)):
+            return True
+    return False
+
+
 def _pipe_filter(segment: str, argv: List[str]) -> bool:
     """A text filter a routine step may feed: it reads the pipe (no file
     operand) and holds no expanded `$`, glob or redirect but `2>&1` /
     `>/dev/null`. A glob in grep's pattern slot expands to file names: the
     first becomes the pattern, the rest files it reads instead of the pipe."""
-    masked = re.sub(r"\d*>&\d|\d*>>?\s*/dev/null", "", _mask_quotes(segment))
+    # Whole words only: zsh reads `>&1/../x` or `2>&1x` as a redirect to a file.
+    masked = re.sub(r"(?<!\S)(\d*>&\d+|\d*>>?\s*/dev/null)(?!\S)", "", _mask_quotes(segment))
     return (bool(argv) and argv[0] in PIPE_FILTERS and _filter_reads_the_pipe(argv) and not _expands(segment)
             and not any(c in masked for c in "<>") and not _globbed_words(segment))
 
@@ -905,6 +918,8 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
                 asks.append(reason)
         if name in ("sed", "sort", "printf") and _expands(seg):
             asks.append(f"a variable in {name}: its value can be a script or an option the hook cannot see")
+        if name in ("sed", "sort", "printf") and _glob_makes_option(seg, cwd or os.getcwd()):
+            asks.append(f"a glob in {name} matches a file named like an option (`-v`, `-o`)")
         if name == "sort" and not _sort_ok(args):
             asks.append("a sort option not on the safe list (-o writes a file, --files0-from reads a list of them)")
         if name == "sed":
@@ -1637,9 +1652,10 @@ def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[
     for zero_path in zero_access_paths:
         if is_glob_pattern(zero_path):
             # Ending where a name ends (T998): `json.dumps` and `json.dump(`
-            # are not `*.dump` files; `cat db.dump`, `'x.dump'` and curl's
-            # `@id.pem,notes.txt` (a comma separates file names) are.
-            glob_regex = glob_to_regex(zero_path) + r"(?![\w.(-])"
+            # are not `*.dump` files; `cat db.dump`, `'x.dump'`, curl's
+            # `@id.pem,notes.txt` (a comma separates file names) and backup
+            # copies (`x.key.bak`, `db.dump.gz`) are.
+            glob_regex = glob_to_regex(zero_path) + r"(?![\w(])"
             try:
                 if re.search(glob_regex, command, re.IGNORECASE):
                     return True, False, f"Blocked: zero-access pattern {zero_path}"

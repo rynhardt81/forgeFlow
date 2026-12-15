@@ -333,3 +333,33 @@ def test_zsh_clobber_writes_meet_the_sed_sort_printf_rule(cmd, want):
     """PR 14 reads `>!` / `>|` as redirects; the outside-the-project and
     protected-path write rules then apply to sed, sort and printf too."""
     assert verdict(cmd) == want, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "gh pr view 1 | grep x >&1/../../../../../../../../Users/x/.zprofile",
+    "gh pr view 1 | grep x 2>&1x",
+    "gh pr view 1 | grep x 2>&1/../../notes2",
+    "gh pr view 1 | tail -5 >/dev/nullx",
+])
+def test_a_filter_redirect_must_be_a_whole_word_exemption(cmd):
+    """zsh reads `>&1/../x` and `2>&1x` as redirects to files."""
+    assert verdict(cmd) == "ask", cmd
+
+
+@pytest.mark.parametrize("cmd", ["printf -? PATH sub", "sort *", "sed -n -e p *", "sort -? notes.txt"])
+def test_a_glob_that_matches_an_option_named_file_asks(project, cmd):
+    (project / "-v").write_text("")
+    (project / "-o").write_text("")
+    assert verdict(cmd) == "ask", cmd
+
+
+def test_a_glob_without_option_named_files_still_runs(project):
+    (project / "b.txt").write_text("b\n")
+    assert verdict("sort *.txt") == "allow"
+    assert verdict("sed -n 1p *.txt") == "allow"
+
+
+@pytest.mark.parametrize("cmd", ["cat db.dump.gz", "cat x.key.bak", "cat id.pem.orig", "cat cert.p12-old",
+                                 "cat deploy-credentials.json.bak"])
+def test_backup_copies_of_protected_files_stay_refused(cmd):
+    assert verdict(cmd) == "block", cmd
