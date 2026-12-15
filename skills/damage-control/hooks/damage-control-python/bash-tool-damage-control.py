@@ -189,6 +189,10 @@ HIDDEN_CODE = ("$(", "`", "$'", "<(", ">(", "\n", "${(", "@P}")
 _GLOB_SUBST = re.compile(r"\$\{?[\^=]*~")
 # zsh reads `<->` / `<N-M>` as a glob of all-digit file names, not redirects.
 _ZSH_RANGE = re.compile(r"<\d*-\d*>")
+# Clobber redirects (`>|`, `>>|`, `&>|`, `>&|`, zsh's `>!` family): bash and
+# zsh read `>! word` differently (zsh writes `word`, bash writes `!` and runs
+# `word`), and `>|` looks like a pipe to the scanner. Not modelled: they ask.
+_CLOBBER = re.compile(r">&?[!|]")
 SAFE_ENV = re.compile(r"^(NODE_ENV|CI|FORCE_COLOR|NO_COLOR|TZ|LANG|LC_\w+)$")
 # Options that make an allowlisted tool run a program or write a file the path
 # rules can't see: (long names, short letters). Long names match by prefix
@@ -225,10 +229,8 @@ KEYWORDS_DROP = {"if", "then", "else", "elif", "fi", "while", "until", "do",
                  "done", "!", "{", "}", "time", "esac"}
 KEYWORDS_NO_COMMAND = {"for", "case", "select", "in"}
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
-# The clobber forms (`>|`, `>>|`, `&>|`, `>&|`, and zsh's `!` versions) are
-# operators too: `>>| ls python3 -c x` runs python3, not ls.
-_REDIRECT_OP = re.compile(r"^\d*(>>?[|!]?|<<?-?|<<<|&>>?[|!]?|>&[|!]?|<&)$")
-_REDIRECT_ATTACHED = re.compile(r"^\d*(>>?[|!]?|<<?|&>>?[|!]?|>&[|!]?|<&)\S")
+_REDIRECT_OP = re.compile(r"^\d*(>>?|<<?-?|<<<|&>>?|>&|<&|>\|)$")
+_REDIRECT_ATTACHED = re.compile(r"^\d*(>>?|<<?|&>>?|>&|<&)\S")
 
 
 class ParseError(ValueError):
@@ -299,13 +301,6 @@ def _scan(s: str) -> List[str]:
         # A redirect (`>&`, `&>`), not a separator — only right after a real
         # `>`: an escaped `\>` is a word, so `echo \>& cmd` runs cmd (T1000).
         if ch == "&" and (gt or s[i + 1:i + 2] == ">"):
-            buf.append(ch)
-            prev_gt = True  # `>&|` / `&>|` are clobber redirects too
-            i += 1
-            continue
-        # `>|` (and `>>|`, `2>|`, `&>|`, `>&|`) is the clobber redirect in bash
-        # and zsh, not a pipe: `rm >| x -rf src` runs `rm -rf src`.
-        if ch == "|" and gt:
             buf.append(ch)
             i += 1
             continue
@@ -659,6 +654,8 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
     asks: List[str] = [f"{h!r} can run code the hook cannot check" for h in HIDDEN_CODE if h in command]
     if _GLOB_SUBST.search(command):
         asks.append("zsh ${~…} turns on glob substitution, which can run code")
+    if _CLOBBER.search(_mask_quotes(command)):
+        asks.append("a clobber redirect (>!, >|): bash and zsh read it differently")
     if _ZSH_RANGE.search(_mask_quotes(command)):
         asks.append("zsh reads <N-M> as a glob of numbered files, not as redirects")
     for argv, env in parsed:
@@ -873,7 +870,7 @@ def _is_glob(path: str) -> bool:
 
 def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
     """(words, [(redirect operator, target)]). Quotes are removed, as bash does."""
-    lex = shlex.shlex(segment, posix=True, punctuation_chars="<>&|")
+    lex = shlex.shlex(segment, posix=True, punctuation_chars="<>&")
     lex.whitespace_split = True
     lex.commenters = ""  # bash starts a comment only at a word start; `x#y` is a word
     words: List[str] = []
@@ -882,20 +879,8 @@ def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
     i = 0
     while i < len(toks):
         tok = toks[i]
-        # `|` is in the punctuation: a real `>|` is one operator token, a quoted
-        # `'|'` stays a word (_scan already split every pipe).
-        if tok and set(tok) <= set("<>&|"):
+        if tok and set(tok) <= set("<>&"):
             target = toks[i + 1] if i + 1 < len(toks) else ""
-            # zsh's clobber forms (`>!`, `>>!`, `&>!`, `>&!`) write to what
-            # follows the `!`; bash writes to `!x` (or to `!`, with the next word
-            # an argument), and so does zsh for `> ! x`. Quotes and spacing are
-            # gone here, so every reading is checked: `!x` and `x` are targets,
-            # and after a lone `!` the next word is a target and stays a word.
-            if ">" in tok and target.startswith("!"):
-                nxt = toks[i + 2] if target == "!" and i + 2 < len(toks) else ""
-                extra = target[1:] or (nxt if nxt and not set(nxt) <= set("<>&") else "")
-                if extra:
-                    redirects.append((tok, extra))
             if "<<" not in tok and not target.isdigit() and target != "-":
                 redirects.append((tok, target))
             i += 2

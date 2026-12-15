@@ -197,74 +197,33 @@ def test_through_the_hook_process(project):
     assert (allowed.returncode, allowed.stdout) == (0, "")
 
 
-@pytest.mark.parametrize("cmd", [
-    "echo x >! ~/.zshrc",
-    "echo x >!~/.zshrc",
-    "echo x >>! ~/.zshrc",
-    "echo '{}' >! .claude/settings.json",
-    "echo x &>! .claude/settings.json",
-    "echo x >&! .claude/settings.json",
-    "echo 'gh auth token' >! .git/hooks/pre-commit",
-    "echo x >! .git/config",
-    "echo x >! CLAUDE.md",
-    "echo x > ! .claude/settings.json",
-    "rm >! -rf src",
-    "rm > ! -rf src",
-    "echo x >'!'.git/config",
-])
-def test_zsh_clobber_redirects_meet_the_write_rules(cmd):
-    """zsh's `>!` writes even with noclobber; the hook read `!` as the target."""
-    assert verdict(cmd) == "block", cmd
-
-
-def test_clobber_redirect_inside_the_project_still_runs():
-    assert verdict("echo x >! notes.txt") == "allow"
-    assert verdict("echo x >>! notes.txt") == "allow"
-
 
 @pytest.mark.parametrize("cmd", [
-    "rm >| ls -rf src",
-    "rm >|ls -rf src",
-    "rm 2>| ls -rf src",
-    "rm >>| ls -rf src",
-    "rm &>| ls -rf src",
-    "rm >&| ls -rf src",
-    "git >| ls reset --hard",
-    "echo x >| .git/config",
-    "echo x >| ~/.zshrc",
+    "echo x >! ~/.zshrc", "echo x >!~/.zshrc", "echo x >>! ~/.zshrc",
+    "echo '{}' >! .claude/settings.json", "echo x &>! .claude/settings.json", "echo x >&! .claude/settings.json",
+    "echo 'gh auth token' >! .git/hooks/pre-commit", "echo x >! .git/config", "echo x >! CLAUDE.md",
+    "rm >! -rf src", ">! python3 sort", ">! ls python3 -c x",
+    "rm >| ls -rf src", "rm >|ls -rf src", "rm 2>| ls -rf src", "rm >>| ls -rf src", "rm &>| ls -rf src",
+    "rm >&| ls -rf src", "git >| ls reset --hard", "echo x >| .git/config", ">>| ls python3 -c x",
+    "echo x >| notes.txt", "echo x >! notes.txt",
 ])
-def test_the_clobber_pipe_redirect_is_not_a_pipe(cmd):
-    """`>|` writes past noclobber in bash and zsh; read as a pipe, it split
-    `rm >| ls -rf src` into two harmless-looking commands."""
-    assert verdict(cmd) == "block", cmd
-
-
-@pytest.mark.parametrize("cmd", ["echo x >| notes.txt", "bun test 2>| err.txt", "git log | head -3"])
-def test_clobber_pipe_inside_the_project_and_real_pipes_still_run(cmd):
-    assert verdict(cmd) == "allow", cmd
-
-
-@pytest.mark.parametrize("cmd,segments", [
-    ("rm >| ls -rf src", ["rm >| ls -rf src"]),
-    ("ls >&| out.txt", ["ls >&| out.txt"]),
-    ("git log | head -3", ["git log", "head -3"]),
-    ("ls > x |head", ["ls > x", "head"]),
-])
-def test_scan_keeps_clobber_pipes_in_the_command(cmd, segments):
-    assert bash_dc._scan(cmd) == segments
-
-
-@pytest.mark.parametrize("cmd", [
-    "rm > '|' -rf src",       # a quoted | is a file name, not part of the operator
-    'rm > "|" -rf src',
-    ">| ls rm -rf src",
-])
-def test_a_quoted_pipe_after_a_redirect_hides_nothing(cmd):
-    assert verdict(cmd) == "block", cmd
-
-
-@pytest.mark.parametrize("cmd", [">>| ls python3 -c x", "&>| ls node -e x", ">! ls python3 -c x",
-                                 ">&| ls bash -c x", "2>| ls sh -c x"])
-def test_a_leading_clobber_redirect_does_not_hide_the_command(cmd):
-    """The word after the operator is its target; the command is what follows."""
+def test_clobber_redirects_are_not_modelled_and_ask(cmd):
+    """bash and zsh disagree on `>! word`, and `>|` reads like a pipe; the hook
+    asks on any unquoted one rather than guess (some block on other rules)."""
     assert verdict(cmd) != "allow", cmd
+
+
+@pytest.mark.parametrize("cmd", ["echo 'a >| b'", "echo \\>| notes.txt", "git log | head -3",
+                                 "rm > '|' notes.txt"])
+def test_quoted_or_escaped_clobber_text_is_not_a_clobber(cmd):
+    assert verdict(cmd) in ("allow", "block"), cmd
+    assert "clobber" not in bash_bc_reason(cmd)
+
+
+@pytest.mark.parametrize("cmd", ["mv '|' CLAUDE.md sub", "rm > '|' -rf src", 'rm > "|" -rf src'])
+def test_a_quoted_pipe_word_hides_nothing(cmd):
+    assert verdict(cmd) == "block", cmd
+
+
+def bash_bc_reason(cmd: str) -> str:
+    return bash_dc.check_command(cmd, CONFIG, os.getcwd())[2]
