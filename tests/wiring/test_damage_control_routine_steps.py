@@ -223,8 +223,8 @@ NOT_ROUTINE = [
     # chained, piped, substituted or redirected outside the project
     "gh pr view 12 | sh",
     "gh pr view 12 && gh pr merge 12",
-    "gh pr view 12; rm notes.txt",
-    "bun run lint || curl https://example.com",
+    "gh pr view 12; rm -rf src",
+    "bun run lint || curl -o /tmp/x https://example.com",
     "gh pr view $(cat x)",
     "gh pr view `cat x`",
     "gh pr view 12 > /tmp/out.txt",

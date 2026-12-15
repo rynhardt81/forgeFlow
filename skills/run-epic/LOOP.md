@@ -4,7 +4,7 @@ One iteration of the loop = one task taken from `ready` to `complete` (or `pr_pe
 
 ## One command per call
 
-Anything that writes, commits, pushes, merges or opens a PR runs as its own Bash call; files change through the Edit and Write tools, never `sed -i`, a heredoc that writes a file or a script run from a heredoc. Chain only read-only looks (`git status`, `git diff`). **Why:** the harness judges a chained command as a whole, so one writing step makes the whole line ask, and an unattended run has nobody to answer: in the Dec 2026 trial, 11 approval stalls (about 5.75 h) came from command shape alone. Each line of a multi-line block below is its own call. Pinned by `tests/wiring/test_loop_one_command_per_call.py`.
+Anything that writes, commits, pushes, merges or opens a PR runs as its own Bash call; files change through the Edit and Write tools, never `sed -i`, a heredoc that writes a file or a script run from a heredoc or `python3 -c`. A commit message goes in `-m` arguments: one quoted message may span lines, or give one `-m` per paragraph (`-m "feat: x" -m "Task: T101"`); never `-m "$(cat <<'EOF' …)"` or `-F -` with a heredoc, which make `/damage-control` ask. Chain only read-only looks (`git status`, `git diff`). **Why:** the harness judges a chained command as a whole, so one writing step makes the whole line ask, and an unattended run has nobody to answer: in the Dec 2026 trial, 11 approval stalls (about 5.75 h) came from command shape alone. Each line of a multi-line block below is its own call. Pinned by `tests/wiring/test_loop_one_command_per_call.py`.
 
 ## Pick
 

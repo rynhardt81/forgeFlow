@@ -176,14 +176,14 @@ SAFE_SUBCOMMANDS = {"bun": BUN_SAFE, "npm": NPM_SAFE, "pnpm": NPM_SAFE - {"expla
                     "docker-compose": {"ps", "logs", "images", "version"},
                     "uv": set(), "poetry": {"version", "show", "check", "about"}}
 SAFE_OPTIONS = {"npm": NPM_OPTIONS, "pnpm": NPM_OPTIONS, "pip": PIP_OPTIONS, "pip3": PIP_OPTIONS}
-# Shell syntax that runs code inside another command. A newline asks too:
-# comments and heredoc delimiters can make the scanner and bash disagree on
-# where a line ends, and the scanner does not try to model either.
+# Shell syntax that runs code inside another command. A newline outside
+# quotes asks too (_newline_reason): comments and heredoc delimiters can make
+# the scanner and bash disagree on where a line ends.
 # T1001: `${(` starts zsh parameter flags: `(e)` evaluates the value and `(#)`
 # turns numbers into characters, so `${(e)…}` runs code with no `$(` in the
 # text. bash 4.4+ `${…@P}` expands a value as a prompt, which can run code
 # (matched by its end, `@P}`: a subscript can hold a `}`).
-HIDDEN_CODE = ("$(", "`", "$'", "<(", ">(", "\n", "${(", "@P}")
+HIDDEN_CODE = ("$(", "`", "$'", "<(", ">(", "${(", "@P}")
 # zsh `${~x}` / `$~x`, also combined (`${^~x}`, `$=~x`): GLOB_SUBST, so a
 # `*(e:cmd:)` glob qualifier in the value runs.
 _GLOB_SUBST = re.compile(r"\$\{?[\^=]*~")
@@ -244,9 +244,12 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
     """Split a shell string into command segments (quote-, escape- and
     heredoc-aware). `(` and `)` are separators; no substitution is modelled —
     any is caught by HIDDEN_CODE before this verdict can allow. `seps`, when
-    given, collects each separator in order (`||` is two `|`)."""
+    given, gets the operator text at each boundary: before the first segment,
+    between each two, and after the last (`a && b |c` → ["", "&&", "|", ""];
+    an unquoted newline is "\n")."""
     segs: List[str] = []
     buf: List[str] = []
+    ops: List[str] = []
     quote = None
     heredocs: List[str] = []
     i, n = 0, len(s)
@@ -255,6 +258,9 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
         seg = "".join(buf).strip()
         if seg:
             segs.append(seg)
+            if seps is not None:
+                seps.append("".join(ops))
+            ops.clear()
         buf.clear()
 
     prev_gt = False  # the character before this one was an unquoted, unescaped `>`
@@ -290,6 +296,7 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
             continue
         if ch == "\n":
             flush()
+            ops.append(ch)
             i += 1
             for delim in heredocs:  # skip each body up to its delimiter line
                 while True:
@@ -310,8 +317,7 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
             continue
         if ch in ";|&()":
             flush()
-            if seps is not None:
-                seps.append(ch)
+            ops.append(ch)
             i += 1
             continue
         buf.append(ch)
@@ -320,7 +326,48 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
     if quote or heredocs:
         raise ParseError("unterminated quote or heredoc")
     flush()
+    if seps is not None:
+        seps.append("".join(ops))
     return segs
+
+
+# A chain whose parts each run on their own: pipes, `&&`, `||` and `;` only
+# (no background `&`, `|&`, subshell or newline).
+CHAIN_OPS = {"|", "&&", "||", ";"}
+
+
+def _pipeline_heads(seps: List[str]) -> "List[bool] | None":
+    """For each segment, whether it starts a pipeline; None when the command
+    is not a plain chain (a trailing `;` is fine)."""
+    if seps[0] or seps[-1] not in ("", ";") or not set(seps[1:-1]) <= CHAIN_OPS:
+        return None
+    return [k == 0 or seps[k] != "|" for k in range(len(seps) - 1)]
+
+
+# `timeout [options] DURATION cmd …` runs cmd: it is judged as cmd (GNU and
+# Homebrew's gtimeout). An option or duration outside this shape leaves
+# `timeout` as the command, which is not on the allowlist.
+_DURATION = re.compile(r"\d+(\.\d+)?[smhd]?")
+
+
+def _unwrap(words: List[str]) -> List[str]:
+    """The command a `timeout` prefix runs, or `words` unchanged."""
+    while words and words[0] in ("timeout", "gtimeout"):
+        i = 1
+        while i < len(words) and words[i].startswith("-"):
+            w = words[i]
+            if w in ("--preserve-status", "--foreground", "-v", "--verbose"):
+                i += 1
+            elif w in ("-s", "--signal", "-k", "--kill-after"):
+                i += 2
+            elif re.fullmatch(r"(-s|-k)\w+|--(signal|kill-after)=\S+", w):
+                i += 1
+            else:
+                return words
+        if i + 1 >= len(words) or not _DURATION.fullmatch(words[i]):
+            return words
+        words = words[i + 1:]
+    return words
 
 
 def _argv(segment: str) -> Tuple[List[str], List[str]]:
@@ -346,7 +393,7 @@ def _argv(segment: str) -> Tuple[List[str], List[str]]:
             if tok in KEYWORDS_NO_COMMAND:
                 return [], env
         out.append(tok)
-    return out, env
+    return _unwrap(out), env
 
 
 def _runs(args: List[str], longs: set, shorts: str) -> bool:
@@ -539,8 +586,9 @@ def _routine_reason(segment: str, cwd: str) -> str:
             continue
         words.append(tok)
         i += 1
-    while words and _ASSIGN.match(words[0]):
+    while words and (_ASSIGN.match(words[0]) or words[0] in KEYWORDS_DROP):
         words.pop(0)  # SAFE_ENV is checked by the caller
+    words = _unwrap(words)
     return _routine_form(words, cwd, root) if words else "no command"
 
 
@@ -856,6 +904,43 @@ def _in_lockfile(name: str, root: str) -> bool:
     return False
 
 
+def _newline_reason(command: str) -> str:
+    """"" when every newline sits inside quotes (a multi-line `git commit -m`
+    message), else why it asks: an unquoted or backslash-continued newline
+    starts another line the scanner and the shell may split differently, and
+    a `#` comment can hide a quote from the scanner, so any asks."""
+    if "\n" not in command:
+        return ""
+    quote, i = None, 0
+    while i < len(command):
+        ch = command[i]
+        if ch == "\\" and quote != "'":
+            if command[i + 1:i + 2] == "\n":
+                return "a backslash-newline continues a line the hook cannot split reliably"
+            i += 2
+            continue
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "\n":
+            return "a newline outside quotes starts a line the hook cannot split reliably"
+        elif ch == "#":  # a comment starts after a space, `;`, `|`, `>` …: any asks
+            return "a # comment in a multi-line command can hide a quote from the hook"
+        i += 1
+    return ""
+
+
+# T1003: a read of one of Forge's own settings (`git config forge.reviewBot`,
+# `git config --get forge.localReview`); any other git config use asks.
+_FORGE_CONFIG_READ = re.compile(r"forge\.[A-Za-z][\w-]*")
+
+
+def _forge_config_read(args: List[str]) -> bool:
+    rest = args[2:] if args[1:2] == ["--get"] else args[1:]
+    return args[:1] == ["config"] and len(rest) == 1 and bool(_FORGE_CONFIG_READ.fullmatch(rest[0]))
+
+
 def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str], str, str]:
     """Returns (names, verdict, reason); verdict is "allow", "ask" or "block".
 
@@ -867,19 +952,29 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         parsed = [_argv(seg) for seg in segments]
     except ValueError as exc:
         return [], "block", f"Could not parse command for security validation ({exc})"
-    # Alone, or first in a plain pipeline (`a | b | c`: no `||`, `|&`, `;`, `&`)
-    # whose later parts are text filters (T1002).
-    alone = len(parsed) == 1 or (
-        len(seps) == len(segments) - 1 and set(seps) == {"|"}
-        and all(_pipe_filter(seg, argv) for seg, (argv, _) in zip(segments[1:], parsed[1:])))
+    # A routine step or the forge CLI runs unprompted where it starts a
+    # pipeline in a plain chain (`;`, `&&`, `||`, `|`) and every later part
+    # of its pipeline is a text filter (T1002, T1007); a `cd` earlier in the
+    # chain moves the folder its checks assume.
+    heads = _pipeline_heads(seps)
+    moved = False
+
+    def placed(k: int) -> bool:
+        if heads is None or not heads[k] or moved:
+            return False
+        end = next((j for j in range(k + 1, len(segments)) if heads[j]), len(segments))
+        return all(_pipe_filter(segments[j], parsed[j][0]) for j in range(k + 1, end))
 
     names: List[str] = []
     asks: List[str] = [f"{h!r} can run code the hook cannot check" for h in HIDDEN_CODE if h in command]
+    newline = _newline_reason(command)
+    if newline:
+        asks.append(newline)
     if _GLOB_SUBST.search(command):
         asks.append("zsh ${~…} turns on glob substitution, which can run code")
     if _ZSH_RANGE.search(_mask_quotes(command)):
         asks.append("zsh reads <N-M> as a glob of numbered files, not as redirects")
-    for seg, (argv, env) in zip(segments, parsed):
+    for k, (seg, (argv, env)) in enumerate(zip(segments, parsed)):
         asks += [f"setting {v} is not on the safe environment list" for v in env if not SAFE_ENV.match(v)]
         if not argv:
             continue
@@ -892,11 +987,12 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         if "/" in argv[0]:
             asks.append(f"{argv[0]} runs a file by path, not the allowlisted command")
         elif name in ROUTINE or (name == "bun" and args[:1] in (["run"], ["x"])):
-            why = (_routine_reason(segments[0], cwd or os.getcwd()) if alone
-                   else f"{name} runs unprompted only alone or piped into {', '.join(sorted(PIPE_FILTERS))}")
+            why = (_routine_reason(seg, cwd or os.getcwd()) if placed(k)
+                   else f"{name} runs unprompted only at the head of a pipeline into "
+                        f"{', '.join(sorted(PIPE_FILTERS))}, in a chain of ;, &&, || with no cd before it")
             if why:
                 asks.append(why)
-        elif name in CODE_RUNNERS and not (len(parsed) == 1 and _exact_forge_cli(segments[0], cwd or os.getcwd())):
+        elif name in CODE_RUNNERS and not (placed(k) and _exact_forge_cli(seg, cwd or os.getcwd())):
             asks.append(f"{name} runs code the hook cannot check")
         elif runner_sub:
             asks.append(f"{name} {sorted(runner_sub)[0]} runs code the hook cannot check")
@@ -922,10 +1018,11 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
             asks.append("find -exec/-delete runs or deletes beyond the allowlist")
         if name in TOOL_RUNS and _runs(args, *TOOL_RUNS[name]):
             asks.append(f"this {name} option runs a program")
-        if name == "git":
+        if name == "git" and not _forge_config_read(args):
             reason = _git_reason(args)
             if reason:
                 asks.append(reason)
+        moved = moved or name in ("cd", "pushd", "popd")
 
     if not names:
         return [], "block", "Could not parse command for security validation"
@@ -1103,9 +1200,39 @@ def _is_glob(path: str) -> bool:
     return any(c in path for c in "*?[")
 
 
+# T1006: shlex's punctuation_chars loses quoting, so a quoted `'&'` read as a
+# redirect hid the next word (`mv '&' .claude/settings.json x`). Quoted and
+# escaped operator characters are swapped for private-use stand-ins before
+# lexing and swapped back in each word.
+_OPS = "<>&|;"
+_STAND_IN = {c: chr(0xE000 + i) for i, c in enumerate(_OPS)}
+_RESTORE = str.maketrans({v: k for k, v in _STAND_IN.items()})
+
+
+def _shield_quoted_ops(segment: str) -> str:
+    out, quote, i = [], None, 0
+    while i < len(segment):
+        ch = segment[i]
+        if ch == "\\" and quote != "'" and i + 1 < len(segment):
+            out.append(ch + _STAND_IN.get(segment[i + 1], segment[i + 1]))
+            i += 2
+            continue
+        if quote:
+            quote = None if ch == quote else quote
+            out.append(_STAND_IN.get(ch, ch) if quote else ch)
+        elif ch in "'\"":
+            quote = ch
+            out.append(ch)
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
-    """(words, [(redirect operator, target)]). Quotes are removed, as bash does."""
-    lex = shlex.shlex(segment, posix=True, punctuation_chars="<>&")
+    """(words, [(redirect operator, target)]). Quotes are removed, as bash does;
+    a quoted or escaped operator character is a word, never a redirect."""
+    lex = shlex.shlex(_shield_quoted_ops(segment), posix=True, punctuation_chars="<>&")
     lex.whitespace_split = True
     lex.commenters = ""  # bash starts a comment only at a word start; `x#y` is a word
     words: List[str] = []
@@ -1116,17 +1243,18 @@ def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
         tok = toks[i]
         if tok and set(tok) <= set("<>&"):
             target = toks[i + 1] if i + 1 < len(toks) else ""
+            target = target.translate(_RESTORE)
             if "<<" not in tok and not target.isdigit() and target != "-":
                 redirects.append((tok, target))
             i += 2
             continue
-        words.append(tok)
+        words.append(tok.translate(_RESTORE))
         i += 1
     while words and _ASSIGN.match(words[0]):
         words.pop(0)
     while words and words[0] in KEYWORDS_DROP:
         words.pop(0)
-    return words, redirects
+    return _unwrap(words), redirects
 
 
 def _resolve(word: str, cwd: str, root: str = "") -> List[str]:
@@ -1575,6 +1703,67 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
 
 
 # ============================================================================
+# EXACT SHAPES (T1007)
+# ============================================================================
+
+# `cat > $TMPDIR/pr.md <<'EOF'` … `EOF`: a quoted delimiter makes the body
+# literal text (no expansion), so the command only writes that text to a .md or
+# .txt file directly in the temp folder (a PR body, a note).
+_TEMP_HEREDOC = re.compile(
+    r"cat\s*(?:>\s*(?P<t1>\S+)\s*<<-?\s*(?P<q1>['\"])(?P<d1>\w+)(?P=q1)"
+    r"|<<-?\s*(?P<q2>['\"])(?P<d2>\w+)(?P=q2)\s*>\s*(?P<t2>\S+))[ \t]*\n")
+_TEMP_TARGET = re.compile(r"(?P<q>\"?)(?:\$TMPDIR|\$\{TMPDIR\}|/tmp)/(?P<name>[\w-]+(?:\.[\w-]+)*\.(?:md|txt))(?P=q)")
+_TEMP_ROOTS = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
+
+
+def _temp_heredoc(command: str) -> bool:
+    m = _TEMP_HEREDOC.match(command)
+    if not m:
+        return False
+    target, delim = m.group("t1") or m.group("t2"), m.group("d1") or m.group("d2")
+    rest = command[m.end():]
+    lines = rest.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    # The delimiter line ends the command, and only there (no second command after it).
+    if not lines or lines[-1] != delim or delim in lines[:-1]:
+        return False
+    t = _TEMP_TARGET.fullmatch(target)
+    if not t:
+        return False
+    folder = "/tmp" if "/tmp/" in target else os.environ.get("TMPDIR", "")
+    if not folder:
+        return False  # $TMPDIR unset: the shell would write to /<name>
+    real_dir = os.path.realpath(folder) + "/"
+    path = os.path.join(real_dir, t.group("name"))
+    # Outside the project (a $TMPDIR pointed at .claude/ is not a temp folder),
+    # and a link planted at that name would aim the write elsewhere.
+    root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    return real_dir.startswith(_TEMP_ROOTS) and _outside(real_dir, root) and not os.path.islink(path) and (
+        not os.path.exists(path) or os.path.isfile(path))
+
+
+# `for v in a b c; do …; done` with plain words: judged as the body once per
+# word, with `$v` / `${v}` replaced, which is what the shell runs. A `$v` the
+# shell would not expand (single quotes, `\$v`) keeps the loop asking.
+_FOR_LOOP = re.compile(r"for\s+(?P<v>[A-Za-z_]\w*)\s+in\s+(?P<words>(?:[\w./:@%+,=-]+\s+)*[\w./:@%+,=-]+)"
+                       r"\s*;\s*do\s+(?P<body>.+?)\s*;?\s*done\s*;?")
+
+
+def _expand_for(command: str) -> str:
+    m = _FOR_LOOP.fullmatch(command.strip())
+    if not m:
+        return ""
+    v, body = m.group("v"), m.group("body")
+    ref = re.compile(rf"\$(?:{v}\b|\{{{v}\}})")
+    # Every reference must be one the shell expands: outside single quotes, unescaped.
+    shown = _mask_quotes(body.replace('"', ""))  # double quotes still expand
+    if len(ref.findall(body)) != len(ref.findall(shown)) or re.search(rf"\$\{{{v}[^}}]", body):
+        return ""
+    return "; ".join(ref.sub(w, body) for w in m.group("words").split())
+
+
+# ============================================================================
 # MAIN COMMAND CHECKER
 # ============================================================================
 
@@ -1587,6 +1776,11 @@ def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[
       - blocked=False, ask=True: Show confirmation dialog
       - blocked=False, ask=False: Allow the command
     """
+    if _temp_heredoc(command):
+        return False, False, ""
+    expanded = _expand_for(command)
+    if expanded:
+        return check_command(expanded, config, cwd)
     allowed_commands = set(config.get("allowedCommands", []))
     patterns = config.get("bashToolPatterns", [])
     zero_access_paths = config.get("zeroAccessPaths", [])
