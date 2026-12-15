@@ -1550,7 +1550,7 @@ def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[
         if is_glob_pattern(zero_path):
             # Ending where a name ends (T998): `json.dumps` and `json.dump(`
             # are not `*.dump` files; `cat db.dump` and `'x.dump'` are.
-            glob_regex = glob_to_regex(zero_path) + r"(?=$|[\s'\"/;|&<>])"
+            glob_regex = glob_to_regex(zero_path) + r"(?=$|[\s'\"/;|&<>)\\])"
             try:
                 if re.search(glob_regex, command, re.IGNORECASE):
                     return True, False, f"Blocked: zero-access pattern {zero_path}"
