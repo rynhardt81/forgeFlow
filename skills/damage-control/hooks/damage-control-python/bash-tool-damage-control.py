@@ -401,7 +401,11 @@ def _exact_forge_cli(argv: List[str], cwd: str) -> bool:
         status = git("status", "--porcelain", "--untracked-files=all", "--ignored", "--", ".claude/scripts/")
     except (OSError, subprocess.SubprocessError):
         return False
-    changed = [line for line in status.stdout.splitlines() if "__pycache__/" not in line]
+    # A tracked file changed, or a new file python can import (-uall lists
+    # each file, ignored ones too); `.DS_Store`, editor swap files and
+    # python's own __pycache__ do not count.
+    changed = [line for line in status.stdout.splitlines() if "__pycache__/" not in line and (
+        line[:2] not in ("??", "!!") or line.endswith((".py", ".pyc", ".pyd", ".so", ".pth")))]
     return tracked.returncode == 0 and status.returncode == 0 and not changed
 
 
