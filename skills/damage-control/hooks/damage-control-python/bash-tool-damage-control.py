@@ -931,6 +931,18 @@ def _newline_reason(command: str) -> str:
     return ""
 
 
+# A `for`/`select` loop sets its variable for the body: a name the
+# environment already uses (PATH, IFS, BASH_ENV, http_proxy, anything set)
+# changes what the body's tools do, so only a short lowercase name that is
+# not set and not a proxy setting passes.
+_LOOP_HEAD = re.compile(r"\s*(?:for|select)\s+(\S+)")
+
+
+def _loop_var_ok(v: str) -> bool:
+    return bool(re.fullmatch(r"[a-z][a-z0-9_]{0,15}", v)) and "proxy" not in v and \
+        v.upper() not in {k.upper() for k in os.environ}
+
+
 # T1003: a read of one of Forge's own settings (`git config forge.reviewBot`,
 # `git config --get forge.localReview`); any other git config use asks.
 _FORGE_CONFIG_READ = re.compile(r"forge\.[A-Za-z][\w-]*")
@@ -976,6 +988,9 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         asks.append("zsh reads <N-M> as a glob of numbered files, not as redirects")
     for k, (seg, (argv, env)) in enumerate(zip(segments, parsed)):
         asks += [f"setting {v} is not on the safe environment list" for v in env if not SAFE_ENV.match(v)]
+        loop = _LOOP_HEAD.match(seg)
+        if loop and not _loop_var_ok(loop.group(1)):
+            asks.append(f"a loop that sets {loop.group(1)}: only a short lowercase name not already set")
         if not argv:
             continue
         name = os.path.basename(argv[0])
@@ -1708,10 +1723,12 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
 
 # `cat > $TMPDIR/pr.md <<'EOF'` … `EOF`: a quoted delimiter makes the body
 # literal text (no expansion), so the command only writes that text to a .md or
-# .txt file directly in the temp folder (a PR body, a note).
+# .txt file directly in the temp folder (a PR body, a note). Not `<<-`: it
+# strips leading tabs, so a tab-indented delimiter in the body would end the
+# heredoc early and run the lines after it.
 _TEMP_HEREDOC = re.compile(
-    r"cat\s*(?:>\s*(?P<t1>\S+)\s*<<-?\s*(?P<q1>['\"])(?P<d1>\w+)(?P=q1)"
-    r"|<<-?\s*(?P<q2>['\"])(?P<d2>\w+)(?P=q2)\s*>\s*(?P<t2>\S+))[ \t]*\n")
+    r"cat\s*(?:>\s*(?P<t1>\S+)\s*<<\s*(?P<q1>['\"])(?P<d1>\w+)(?P=q1)"
+    r"|<<\s*(?P<q2>['\"])(?P<d2>\w+)(?P=q2)\s*>\s*(?P<t2>\S+))[ \t]*\n")
 _TEMP_TARGET = re.compile(r"(?P<q>\"?)(?:\$TMPDIR|\$\{TMPDIR\}|/tmp)/(?P<name>[\w-]+(?:\.[\w-]+)*\.(?:md|txt))(?P=q)")
 _TEMP_ROOTS = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
 
@@ -1743,10 +1760,11 @@ def _temp_heredoc(command: str) -> bool:
         not os.path.exists(path) or os.path.isfile(path))
 
 
-# `for v in a b c; do …; done` with plain words: judged as the body once per
-# word, with `$v` / `${v}` replaced, which is what the shell runs. A `$v` the
+# `for v in a b c; do …; done` with plain words and a short lowercase name:
+# judged as the body once per word, with `$v` / `${v}` replaced, which is
+# what the shell runs (`for PATH in …` would change what the body runs). A `$v` the
 # shell would not expand (single quotes, `\$v`) keeps the loop asking.
-_FOR_LOOP = re.compile(r"for\s+(?P<v>[A-Za-z_]\w*)\s+in\s+(?P<words>(?:[\w./:@%+,=-]+\s+)*[\w./:@%+,=-]+)"
+_FOR_LOOP = re.compile(r"for\s+(?P<v>\w+)\s+in\s+(?P<words>(?:[\w./:@%+,=-]+\s+)*[\w./:@%+,=-]+)"
                        r"\s*;\s*do\s+(?P<body>.+?)\s*;?\s*done\s*;?")
 
 
@@ -1755,6 +1773,8 @@ def _expand_for(command: str) -> str:
     if not m:
         return ""
     v, body = m.group("v"), m.group("body")
+    if not _loop_var_ok(v) or "${!" in body:
+        return ""
     ref = re.compile(rf"\$(?:{v}\b|\{{{v}\}})")
     # Every reference must be one the shell expands: outside single quotes, unescaped.
     shown = _mask_quotes(body.replace('"', ""))  # double quotes still expand

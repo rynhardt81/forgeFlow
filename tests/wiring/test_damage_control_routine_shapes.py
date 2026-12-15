@@ -102,6 +102,7 @@ PASS = [
     "for s in lint test typecheck; do bun run $s; done",
     'for s in lint test; do bun run "$s"; done',
     "for s in lint; do bun run ${s} 2>&1 | tail -5; done",
+    "if [ -f package.json ]; then bun run lint; fi",
     # 4. quoted heredoc to a temp .md / .txt
     "cat > $TMPDIR/pr-body.md <<'EOF'\n## Summary\nUses $HOME and `x`.\nEOF",
     'cat > "$TMPDIR/note.txt" <<"EOF"\nline\nEOF\n',
@@ -164,6 +165,22 @@ STOP = {
     "for f in .claude/settings.json; do echo x > $f; done": "block",
     "for f in -rf; do rm $f src; done": "block",
     "for f in nope; do bun run $f; done": "ask",
+    "for PATH in src; do bun run lint; done": "stop",
+    "for PATH in src; do git status; done": "ask",            # passed on main
+    "select IFS in a; do echo x; done": "ask",
+    "for IFS in x; do bun run lint; done": "stop",
+    "for http_proxy in x; do curl https://example.com; done": "stop",
+    "for home in x; do bun run lint; done": "stop",
+    "for f in lint; do bun run ${!f}; done": "stop",
+    "(bun run lint)": "ask",
+    "bun run lint &": "ask",
+    "timeout": "block",
+    "timeout -s": "block",
+    "timeout 5 sort notes.txt > /tmp/x": "ask",
+    "cat > /tmp/x.md <<-'EOF'\nx\n\tEOF\nrm -rf src\nEOF": "block",
+    "cat > /tmp/x.md <<-'EOF'\nx\n\tEOF\npython3 x.py\nEOF": "stop",
+    "cat > /tmp/x.md <<'EOF'\nx": "stop",
+    "cat > /tmp/x.md;python3 <<'EOF'\nx\nEOF": "stop",
     # heredoc: only the exact temp-file shape
     "cat > /tmp/x.md <<'EOF'\nEOF\nrm -rf src\nEOF": "block",
     "cat > /tmp/x.md <<EOF\n$(id)\nEOF": "ask",
@@ -225,7 +242,12 @@ def test_a_heredoc_needs_tmpdir_set(monkeypatch):
     assert verdict("cat > $TMPDIR/x.md <<'EOF'\nx\nEOF") != "allow"
 
 
-def test_a_heredoc_tmpdir_outside_the_temp_folders_stops(monkeypatch, project):
+def test_a_heredoc_tmpdir_that_is_no_temp_folder_stops(monkeypatch):
+    monkeypatch.setenv("TMPDIR", "/etc")
+    assert verdict("cat > $TMPDIR/x.md <<'EOF'\nx\nEOF") != "allow"
+
+
+def test_a_heredoc_tmpdir_inside_the_project_stops(monkeypatch, project):
     (project / ".claude").mkdir()
     monkeypatch.setenv("TMPDIR", str(project / ".claude"))
     assert verdict("cat > $TMPDIR/x.md <<'EOF'\nx\nEOF") != "allow"
