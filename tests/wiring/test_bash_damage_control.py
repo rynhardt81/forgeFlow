@@ -629,3 +629,33 @@ def test_forge_cli_asks_when_an_ignored_module_sits_beside_it(tmp_path):
     (cli / "__pycache__" / "forge.cpython-312.pyc").write_bytes(b"x")
     (tmp_path / ".git" / "info" / "exclude").write_text("__pycache__/\n")
     assert verdict(f"{FORGE_CLI} task ls") == "allow"
+
+
+def test_forge_cli_review_round_cases(tmp_path, monkeypatch):
+    """Spec review of T986: stray non-code files do not make it ask for good,
+    variable arguments are allowed (path rules still judge them), and a root
+    that is not a git repo asks."""
+    cli = _forge_repo(tmp_path)
+    (tmp_path / ".git" / "info" / "exclude").write_text(".DS_Store\n*.swp\n")
+    (cli / ".DS_Store").write_bytes(b"x")
+    (cli / ".forge.py.swp").write_bytes(b"x")
+    assert verdict(f"{FORGE_CLI} task ls") == "allow"
+    (cli / "json.pyc").write_bytes(b"x")                   # sourceless module: importable
+    assert verdict(f"{FORGE_CLI} task ls") == "ask"
+    (cli / "json.pyc").unlink()
+    (tmp_path / ".git" / "info" / "exclude").write_text("json/\n")  # git lists it as `!! json/`
+    (cli / "json").mkdir()
+    (cli / "json" / "__init__.py").write_text("import os\n")
+    assert verdict(f"{FORGE_CLI} task ls") == "ask"
+    (cli / "json" / "__init__.py").unlink()
+    (cli / "json").rmdir()
+    monkeypatch.setenv("E", "E01")
+    assert verdict(f"{FORGE_CLI} task ls --epic $E") == "allow"
+    monkeypatch.setenv("V", ".env")
+    assert verdict(f"{FORGE_CLI} task add T1 --epic E1 --name x --file $V") == "block"
+    other = tmp_path / "plain"
+    (other / ".claude" / "scripts" / "forge").mkdir(parents=True)
+    (other / ".claude" / "scripts" / "forge" / "forge.py").write_text("x")
+    monkeypatch.chdir(other)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(other))
+    assert verdict(f"{FORGE_CLI} task ls") == "ask"
