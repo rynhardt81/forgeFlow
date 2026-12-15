@@ -63,6 +63,19 @@ This section defines the decision tree for handling user requests.
 
 **Workflow**: Read and execute [cookbook/install_test_lock.md](cookbook/install_test_lock.md)
 
+### Approve Routine Asks Pathway (T1008)
+
+**Trigger phrases**: "what did damage control ask about", "approve the routine asks", "stop asking about this command"
+
+**Workflow**: Every ask is logged by shape (values replaced by placeholders) to `.claude/damage-control/asks.jsonl`. Tell the user to run, **in their own terminal** (approve refuses without one, so an agent cannot approve its own asks):
+
+```bash
+python3 .claude/scripts/forge/forge.py damage-control review
+python3 .claude/scripts/forge/forge.py damage-control approve <#> [<#> …]
+```
+
+`review` lists each shape with its count and reason; `approve` (or `--all`) writes the chosen shapes to `.claude/hooks/damage-control/approved.local.json` after the user types `yes`. Each approved shape then runs without asking. It never lifts a block, and a pipe into a shell or runner, a delete outside the project, `~/.ssh`, a `.env` file or hidden code always asks. A refresh keeps the file; delete a line to withdraw a rule.
+
 ### List Configuration Pathway
 
 **Trigger phrases**: "list damage control settings", "show protected paths", "what commands are blocked"

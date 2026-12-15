@@ -63,7 +63,27 @@ def is_glob_pattern(pattern: str) -> bool:
 
 
 def path_matches(file_path: str, pattern: str) -> bool:
-    """Check if file_path matches a pattern (glob or literal)."""
+    """Check if file_path matches a pattern (glob or literal). A relative
+    literal pattern (`.git/`, `.claude/hooks/damage-control/approved.local.json`)
+    names a path in the project: the tool's absolute path is also compared
+    relative to CLAUDE_PROJECT_DIR (T1008; before, such entries never matched)."""
+    # Dot-paths only (`.git/`, `.env`, `.claude/…`): other relative entries
+    # (`build/`, lockfiles) stay as before. Compared case-insensitively, since
+    # macOS reads `.GIT/` as `.git/`.
+    root = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    if root and pattern.startswith(".") and not is_glob_pattern(pattern) and os.path.isabs(file_path):
+        rel = os.path.relpath(os.path.realpath(file_path), os.path.realpath(root))
+        if rel != ".." and not rel.startswith("../") and _literal_match(rel.lower(), pattern.lower()):
+            return True
+    return _literal_or_glob(file_path, pattern)
+
+
+def _literal_match(norm_path: str, pattern: str) -> bool:
+    norm_pattern = os.path.normpath(pattern)
+    return norm_path == norm_pattern or norm_path.startswith(norm_pattern + os.sep)
+
+
+def _literal_or_glob(file_path: str, pattern: str) -> bool:
     # Expand ~ in both
     expanded_path = os.path.expanduser(file_path)
     expanded_pattern = os.path.expanduser(pattern)
@@ -106,7 +126,10 @@ def check_file_path(file_path: str, config: Dict[str, Any]) -> tuple[bool, str]:
 
     # Check zero-access paths (no access at all)
     for protected in zero_access_paths:
-        if path_matches(file_path, protected):
+        # A plain file name (`dump.sql`) is that file anywhere, as in the bash hook.
+        named = "/" not in protected and not is_glob_pattern(protected) and \
+            os.path.basename(file_path).lower() == protected.lower()
+        if named or path_matches(file_path, protected):
             return True, f"Blocked: zero-access path {protected}"
 
     # Check read-only paths (no modifications)
