@@ -42,12 +42,14 @@ allowedCommands:
   - printf   # Validated (T999): -v and a write outside the project ask
   - sort     # Validated (T999): -o, --compress-program and a write outside the project ask
   - sed      # Validated (T999): read-only scripts only; -i is refused
-  # Conditions (T1007): test reads no file content; zero-access paths still block
+  # Conditions (T1007): test reads no file content; zero-access paths still block.
+  # Not [[: its -eq operands are arithmetic, which can assign (PATH=0).
   - test
   - "["
-  - "[["
   - "true"
   - "false"
+  - "break"
+  - "continue"
 
   # Node.js Development
   - npm

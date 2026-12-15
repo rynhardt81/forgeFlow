@@ -119,7 +119,6 @@ ZSH_CODE = '"${(e)${:-${(#):-36}${(#):-40}touch PWNED${(#):-41}}}"'
     'a="*(e:touch p4:)"; echo $^~a',
     'echo ${=~a}',
     'echo $=~a',
-    "echo '${(e)x}'",  # over-asks: literal in single quotes, matched as text like '$('
 ])
 def test_parameter_flags_that_evaluate_ask(cmd):
     assert verdict(cmd) != "allow", cmd
@@ -172,6 +171,7 @@ def test_zsh_number_range_globs_ask(cmd):
     "git commit -m 'note: ~HOME is zsh'",
     "echo \\~HOME",
     "echo '<->'",
+    "echo '${(e)x}'",  # literal in single quotes (T1007: single-quoted text is masked)
     "ls ~/",
 ])
 def test_quoted_or_unrelated_forms_still_run(cmd):

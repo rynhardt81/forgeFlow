@@ -96,18 +96,21 @@ PASS = [
     "echo done",
     "[ -f notes.txt ] && echo yes",
     "test -d src || echo missing",
-    "[[ -n x ]] && echo y",
     "true && echo y",
     "for f in a b; do echo $f; done",
-    "for s in lint test typecheck; do bun run $s; done",
-    'for s in lint test; do bun run "$s"; done',
-    "for s in lint; do bun run ${s} 2>&1 | tail -5; done",
+    "for t in 1 2; do bun run lint; done",              # a body that passes as written
     "if [ -f package.json ]; then bun run lint; fi",
     # 4. quoted heredoc to a temp .md / .txt
     "cat > $TMPDIR/pr-body.md <<'EOF'\n## Summary\nUses $HOME and `x`.\nEOF",
     'cat > "$TMPDIR/note.txt" <<"EOF"\nline\nEOF\n',
     "cat <<'EOF' > ${TMPDIR}/b.md\nx\nEOF",
     "cat > /tmp/pr.md <<'EOF'\nx\nEOF",
+    # review round: single-quoted backticks are text; cd to the root; quoting forms
+    "git commit -m 'feat: add `foo`\n\nUses $(nothing) literally.\n\nTask: T1'",
+    'git commit -m "a\n\nb"\n',
+    "cd . && bun run test",
+    'cat > "$TMPDIR"/pr.md <<\'PR-BODY\'\nx\nPR-BODY',
+    "for i in 1 2 3; do sleep 1; gh pr checks 12 && break; done",
     # T1003: Forge's own settings
     "git config forge.reviewBot",
     "git config --get forge.localReview",
@@ -162,8 +165,20 @@ STOP = {
     "for f in $(ls); do echo $f; done": "ask",
     "for f in a; do echo x; done; rm -rf src": "block",
     "for f in a; do echo x; done & python3 x.py": "ask",
-    "for f in .claude/settings.json; do echo x > $f; done": "block",
-    "for f in -rf; do rm $f src; done": "block",
+    "for f in .claude/settings.json; do echo x > $f; done": "stop",
+    "for f in -rf; do rm $f src; done": "stop",
+    # a body that uses the loop variable is judged as written: it asks (the hook
+    # cannot know the value — a nested loop or zsh's [[ =~ ]] can change it)
+    "for s in lint test; do bun run $s; done": "ask",
+    "for v in notes.txt; do for v in .claude/settings.json; do echo '{}' > $v; done; done": "stop",
+    "for v in notes.txt; do true; done; for v in .claude/settings.json; do true; done; echo x > $v": "stop",
+    "for v in notes.txt; do echo x >> $v:s@notes.txt@/Users/x/.zsh@rc; done": "stop",
+    "for match in notes.txt; do [[ .claude/settings.json =~ '(.*)' ]]; echo x > $match; done": "stop",
+    # [[ evaluates -eq operands as arithmetic, which can assign PATH
+    "[[ PATH=0 -eq 0 ]] && git status": "block",
+    "[[ -n x ]] && echo y": "block",
+    # a quoted newline must not split a pattern rule's .*
+    'git push "origin\nx" main --force': "stop",
     "for f in nope; do bun run $f; done": "ask",
     "for PATH in src; do bun run lint; done": "stop",
     "for PATH in src; do git status; done": "ask",            # passed on main
@@ -214,6 +229,24 @@ STOP = {
     "git config --global forge.x": "ask",
     "git config --list": "ask",
     "git -C /tmp config forge.x": "ask",
+    # review round: zsh modifiers and subscripts on a loop variable
+    "for f in notes.txt; do cat $f:a:h:h:h:h:h:h/.ssh/id_rsa; done": "stop",
+    "for f in x; do rm $f:a:h:h/.zshrc; done": "stop",
+    "for f in x; do cp notes.txt $f:a:h:h:h/.zshrc; done": "stop",
+    "for f in x; do echo hi > $f:a:h:h/y; done": "stop",
+    'for f in x; do mv notes.txt "$f:a:h:h/y"; done': "stop",
+    "for f in notes.txt; do cat $f[1]; done": "stop",
+    # review round: T1006 in the per-command checks too
+    "find src '>' -delete": "stop",
+    "rg '>' --pre ./x foo": "stop",
+    "sort '>' -o .claude/settings.json notes.txt": "stop",
+    "find src '<' -exec rm {} +": "stop",
+    "git log '>' --output=/tmp/x": "stop",
+    # review round: a write before the forge CLI in a chain
+    "git checkout side -- .claude/scripts/forge/json.py && python3 .claude/scripts/forge/forge.py task ls": "stop",
+    "echo x > .claude/scripts/forge/json.py; python3 .claude/scripts/forge/forge.py task ls": "stop",
+    'git commit -m "x `id`"': "ask",
+    "git commit -m \"it's $(id)\"": "ask",
     # conditions read no file content, but zero-access paths still block
     "[ -f .env ]": "block",
     "test -r ~/.ssh/id_rsa": "block",
@@ -238,6 +271,17 @@ def test_risky_shapes_still_stop(cmd, want):
 def test_a_heredoc_target_that_is_a_link_stops(project, tmp_path):
     (tmp_path / "tmp" / "pr.md").symlink_to(project / "notes.txt")
     assert verdict("cat > $TMPDIR/pr.md <<'EOF'\nx\nEOF") != "allow"
+
+
+def test_a_heredoc_target_with_a_second_link_stops(project, tmp_path):
+    """A hard link to a protected file (`cp -l`) would write through."""
+    os.link(project / "notes.txt", tmp_path / "tmp" / "pr.md")
+    assert verdict("cat > $TMPDIR/pr.md <<'EOF'\nx\nEOF") != "allow"
+
+
+def test_cd_to_the_project_root_keeps_routine_steps(project):
+    assert verdict(f"cd {project} && bun run test") == "allow"
+    assert verdict(f"cd {project}/src && bun run test") == "ask"
 
 
 def test_a_heredoc_needs_tmpdir_set(monkeypatch):
