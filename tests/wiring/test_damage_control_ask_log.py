@@ -419,6 +419,7 @@ def test_an_approval_with_another_reason_lifts_nothing(project):
 
 @pytest.mark.parametrize("cmd", [
     "sed -n 's/x/y/e' f", "sed -n 'w ~/.zshrc' f", "sed -n '/[.]/r /etc/hosts' f", "sed -f script.sed f",
+    "sed -f p f", "sed --file=p f",                       # a script file, named with none of e/w/r
     "find . -name x -exec rm {} +", "find . -ok rm {} ;", "find . -fprint out.txt", "find . -fls out.txt",
 ])
 def test_sed_that_can_run_or_write_and_find_exec_are_never_approvable(project, cmd):

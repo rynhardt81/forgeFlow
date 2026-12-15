@@ -147,3 +147,18 @@ def test_approve_with_nothing_picked_says_how(root, capsys):
 
 def test_review_explains_the_placeholders(root):
     assert "<path> any path" in dcr.review(root)
+
+
+def test_one_shape_asking_for_two_reasons_is_two_rows(tmp_path):
+    """The hook lifts an ask only when shape and reason both match, so each
+    reason is approved on its own row and written with its reason."""
+    write_log(tmp_path, ("sed -n <str> <arg>", "a bracket", ""), ("sed -n <str> <arg>", "a write", ""))
+    rows = dcr.group(dcr.load_log(tmp_path))
+    assert sorted(r["reason"] for r in rows) == ["a bracket", "a write"]
+    pick = [r["reason"] for r in rows].index("a bracket") + 1
+    assert dcr.approve(tmp_path, [pick], False, True, confirm=lambda _: "yes") == 0
+    assert [(r["shape"], r["reason"]) for r in dcr.load_approved(tmp_path)] == [("sed -n <str> <arg>", "a bracket")]
+    listed = dcr.review(tmp_path)
+    assert "a bracket  [approved]" in listed and "a write  [can approve]" in listed
+    assert dcr.approve(tmp_path, [], True, True, confirm=lambda _: "yes") == 0   # --all: exact shapes only
+    assert len(dcr.load_approved(tmp_path)) == 1
