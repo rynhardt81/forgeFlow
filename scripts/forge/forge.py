@@ -596,11 +596,13 @@ def cmd_merge_tier(args, project_root: Path) -> int:
 
 
 # T1005: the review evidence /create-pr writes in the PR body's Pre-flight
-# notes (create-pr/GATES.md → Merge tier). Line-start anchored, so
-# `Second review:` is not read as `Review:`.
-_REVIEWED = re.compile(r"^\W*review:\s*clean at\s+([0-9a-f]{7,40})\b", re.IGNORECASE | re.MULTILINE)
-_SECOND_REVIEWED = re.compile(r"^\W*second review:\s*clean at\s+([0-9a-f]{7,40})\b",
-                              re.IGNORECASE | re.MULTILINE)
+# notes (create-pr/GATES.md → Merge tier), in its exact form at a line start
+# (a `- ` bullet allowed), so `Second review:` is not read as `Review:` and an
+# indented code line does not count.
+_REVIEWED = re.compile(r"^(?:[-*] )?Review: clean at ([0-9a-f]{7,40})\b", re.MULTILINE)
+_SECOND_REVIEWED = re.compile(r"^(?:[-*] )?Second review: clean at ([0-9a-f]{7,40})\b", re.MULTILINE)
+# A ticket ID in a branch name or title (T42, T1005), not a digit-run inside another.
+_TASK_ID = re.compile(r"(?<![A-Za-z0-9])T[0-9]+(?![0-9])")
 
 
 @_cli_errors()
@@ -628,27 +630,30 @@ def cmd_merge(args, project_root: Path) -> int:
 
     try:
         pr = json.loads(gh("pr", "view", pr_id, "--json",
-                           "number,state,isDraft,baseRefName,headRefName,headRefOid,title,body,files"))
+                           "number,state,isDraft,baseRefName,headRefName,headRefOid,title,body,files,"
+                           "changedFiles"))
     except ValueError as exc:  # also a reply that is not JSON
         return refuse(str(exc))
     if not isinstance(pr, dict) or pr.get("state") != "OPEN" or pr.get("isDraft"):
         return refuse("it is not an open, ready PR")
     if pr.get("baseRefName") != args.base:
         return refuse(f"it targets {pr.get('baseRefName')!r}, not {args.base!r}")
-    # The ticket's words can only raise the tier, so a caller naming a harmless
-    # ticket must not lower it: the ticket has to be the PR's own.
-    if not re.search(rf"(?<![A-Za-z0-9]){re.escape(args.task)}(?![0-9])",
-                     f"{pr.get('headRefName') or ''} {pr.get('title') or ''}"):
+    # A ticket's words can only raise the tier, so a caller naming a harmless
+    # ticket must not lower it: --task must be one the PR names, and every
+    # ticket the branch or title names counts (the riskiest wins).
+    tasks = sorted(set(_TASK_ID.findall(f"{pr.get('headRefName') or ''} {pr.get('title') or ''}")))
+    if args.task not in tasks:
         return refuse(f"{args.task} is not in the PR's branch name or title")
     head = str(pr.get("headRefOid") or "").lower()
-    if not re.fullmatch(r"[0-9a-f]{40}", head) or subprocess.run(
-            ["git", "cat-file", "-e", f"{head}^{{commit}}"], cwd=project_root, capture_output=True).returncode:
-        return refuse(f"its head {head[:7] or '?'} is not in this clone (fetch it first)")
-    try:
-        # GitHub's own file list joins the local diff, so a local base that is
-        # ahead of the remote one cannot hide a path.
-        github_paths = [str(f.get("path")) for f in (pr.get("files") or []) if isinstance(f, dict) and f.get("path")]
-        tier, reason, _ = _tier_of(project_root, args.base, head, args.task, github_paths)
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        return refuse(f"its head {head[:7] or '?'} is not a commit id")
+    # GitHub's own file list joins the local diff, so a local base that is
+    # ahead of the remote one cannot hide a path; a list GitHub cut short asks.
+    files = [str(f.get("path")) for f in (pr.get("files") or []) if isinstance(f, dict) and f.get("path")]
+    if not isinstance(pr.get("changedFiles"), int) or len(files) < pr["changedFiles"]:
+        return refuse("GitHub's list of the PR's files is incomplete; that counts as tier 3: a person merges")
+    try:  # a head missing from this clone fails the diff, so it refuses here too
+        tier, reason, _ = max(_tier_of(project_root, args.base, head, t, files) for t in tasks)
     except ValueError as exc:
         return refuse(f"{exc}; that counts as tier 3: a person merges")
     if tier == 3:
@@ -658,7 +663,7 @@ def cmd_merge(args, project_root: Path) -> int:
         return refuse("a --proceed-anyway override is recorded: a person merges")
     # Evidence counts only as written text: not inside an HTML comment or a
     # code block (the template's own example line sits in one).
-    body = re.sub(r"```.*?```", "", re.sub(r"<!--.*?-->", "", body, flags=re.S), flags=re.S)
+    body = re.sub(r"(```|~~~).*?(\1|\Z)", "", re.sub(r"<!--.*?(-->|\Z)", "", body, flags=re.S), flags=re.S)
     if not any(head.startswith(sha.lower()) for sha in _REVIEWED.findall(body)):
         return refuse(f"the PR body records no 'Review: clean at <sha>' for its head {head[:7]}"
                       " (a commit after the review needs a new review)")
