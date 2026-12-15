@@ -207,10 +207,10 @@ def test_through_the_hook_process(project):
     "rm >&| ls -rf src", "git >| ls reset --hard", "echo x >| .git/config", ">>| ls python3 -c x",
     "echo x >| notes.txt", "echo x >! notes.txt",
 ])
-def test_clobber_redirects_are_not_modelled_and_ask(cmd):
+def test_clobber_redirects_are_not_modelled_and_refused(cmd):
     """bash and zsh disagree on `>! word`, and `>|` reads like a pipe; the hook
-    asks on any unquoted one rather than guess (some block on other rules)."""
-    assert verdict(cmd) != "allow", cmd
+    refuses any unquoted one rather than guess."""
+    assert verdict(cmd) == "block", cmd
 
 
 @pytest.mark.parametrize("cmd", ["echo 'a >| b'", "echo \\>| notes.txt", "git log | head -3",
