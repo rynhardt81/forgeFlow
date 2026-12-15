@@ -496,3 +496,22 @@ def test_git_diff_operands_resolve_from_the_c_folder_and_folders_outside_ask(tmp
     for cmd in ("git diff --stat -- src", "git -C src diff a.txt", "git diff main...HEAD -- src",
                 "git -C src status"):
         assert verdict(cmd) == "allow", cmd
+
+
+def test_home_behind_a_symlink_still_matches_home_rules(tmp_path, monkeypatch):
+    """T992, found re-checking item 6: with HOME through a symlink (a mktemp
+    home on macOS, /var -> /private/var) a path resolved through the link
+    never matched the `~/.ssh/` rule expanded as written."""
+    (tmp_path / "real" / "h" / "proj" / "src").mkdir(parents=True)
+    (tmp_path / "real" / "h" / ".ssh").mkdir()
+    (tmp_path / "real" / "h" / ".ssh" / "id_rsa").write_text("KEY")
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    home = tmp_path / "link" / "h"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(home / "proj")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(home / "proj"))
+    subprocess.run(["git", "init", "-q", str(home / "proj")], check=True)
+    for cmd in ("cat ../.ssh/id_rsa", "cat ~/.ssh/id_rsa", f"cat {tmp_path / 'real' / 'h' / '.ssh' / 'id_rsa'}",
+                "git -C src diff ../../.ssh/id_rsa a.txt", "git -C .. diff .ssh/id_rsa proj/src/a.txt"):
+        assert verdict(cmd) == "block", cmd
+    assert verdict("cat src/a.txt") == "allow"
