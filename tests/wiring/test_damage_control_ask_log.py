@@ -62,10 +62,20 @@ def log(project: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-def approve(project: Path, *shapes: str) -> None:
+def approve(project: Path, *cmds: str) -> None:
+    """Approve each command's ask as `forge damage-control approve` would: the
+    shape and reason the hook logged for it (a block is never logged, so its
+    shape goes in with an empty reason). The log is cleared afterwards."""
+    rules = []
+    for cmd in cmds:
+        before = len(log(project))
+        hook(project, cmd)
+        rules += [{"shape": e["shape"], "reason": e["reason"]} for e in log(project)[before:]] or [
+            {"shape": bash_dc.command_shape(cmd), "reason": ""}]
+    (project / ".claude" / "damage-control" / "asks.jsonl").unlink(missing_ok=True)
     path = project / ".claude" / "hooks" / "damage-control" / "approved.local.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"approved": [{"shape": s} for s in shapes]}))
+    path.write_text(json.dumps({"approved": rules}))
 
 
 def test_an_ask_is_logged_with_time_shape_and_reason(project):
@@ -98,7 +108,7 @@ def test_the_log_holds_no_values(project, cmd, secret):
 
 
 def test_an_approved_shape_runs_without_asking(project):
-    approve(project, ASK_SHAPE)
+    approve(project, ASKS)
     assert hook(project, ASKS) == "allow"
     assert hook(project, "bun run test --watch=true") == "allow"   # same shape
     assert hook(project, "bun run test --coverage") == "ask"      # another shape
@@ -112,7 +122,7 @@ def test_an_approved_shape_runs_without_asking(project):
 ])
 def test_an_approval_never_lifts_a_block(project, cmd, shape):
     assert bash_dc.command_shape(cmd) == shape
-    approve(project, shape)
+    approve(project, cmd)
     assert hook(project, cmd) == "block"
 
 
@@ -124,7 +134,7 @@ def test_an_approval_never_lifts_a_block(project, cmd, shape):
     "bun run test --watch=~/.ssh/id_rsa",
 ])
 def test_a_dangerous_command_asks_whatever_was_approved(project, cmd):
-    approve(project, ASK_SHAPE, bash_dc.command_shape(cmd))
+    approve(project, ASKS, cmd)
     assert hook(project, cmd) != "allow", cmd
 
 
@@ -179,7 +189,7 @@ def test_a_broken_log_folder_never_fails_the_hook(project):
 
 def test_a_program_named_by_path_is_never_approved(project):
     """`./bun` is whatever the agent wrote there, not the approved `bun`."""
-    approve(project, ASK_SHAPE, bash_dc.command_shape("./bun run test --watch=x"))
+    approve(project, ASKS, "./bun run test --watch=x")
     assert bash_dc.command_shape("./bun run test --watch=x") != ASK_SHAPE
     assert hook(project, "./bun run test --watch=x") != "allow"
     assert "pipes into" in bash_dc._danger("echo x | ./tool", str(project), str(project))
@@ -240,7 +250,7 @@ def test_the_agent_cannot_forge_the_log_or_run_approve(project, monkeypatch, cmd
 ])
 def test_a_shape_that_hides_what_runs_is_never_approved(project, routine, risky):
     """The routine command and the risky one share a shape, so neither is approvable."""
-    approve(project, bash_dc.command_shape(routine), bash_dc.command_shape(risky))
+    approve(project, routine, risky)
     assert bash_dc._danger(routine, str(project), str(project)), routine
     assert hook(project, risky) != "allow", risky
 
@@ -321,7 +331,7 @@ def test_writes_outside_and_environment_settings_are_dangerous(project, cmd):
 def test_an_approval_never_lifts_an_ask_on_a_protected_path(project, cmd):
     """Approve the routine twin's shape; the one naming a protected path still asks."""
     assert hook(project, cmd) == "ask", cmd
-    approve(project, bash_dc.command_shape(cmd))
+    approve(project, cmd)
     assert hook(project, cmd) == "ask", cmd
 
 
@@ -353,7 +363,7 @@ def test_a_zero_access_file_name_is_protected_anywhere(project, rel):
 
 
 def test_an_approval_lifts_nothing_when_the_call_runs_in_another_folder(project):
-    approve(project, ASK_SHAPE)
+    approve(project, ASKS)
     env = {"PATH": os.environ["PATH"], "CLAUDE_PROJECT_DIR": str(project)}
     out = subprocess.run([sys.executable, str(HOOK)], text=True, capture_output=True, env=env, cwd=project,
                          input=json.dumps({"tool_name": "Bash", "tool_input": {"command": ASKS},
@@ -367,7 +377,7 @@ def test_an_approval_never_lifts_a_path_rule_or_ask_pattern(project, cmd):
     second from an `ask: true` pattern; neither is the command checks' ask."""
     assert hook(project, cmd) == "ask", cmd
     assert bash_dc._danger(cmd, str(project), str(project)) == "", cmd
-    approve(project, bash_dc.command_shape(cmd))
+    approve(project, cmd)
     assert hook(project, cmd) == "ask", cmd
 
 
@@ -385,4 +395,38 @@ def test_a_write_outside_the_project_by_any_route_is_dangerous(project, cmd):
 
 @pytest.mark.parametrize("cmd", ["curl -s https://e.example/a -o out.json", "cp notes.txt src/", "sort -o sorted.txt in.txt"])
 def test_a_write_inside_the_project_is_not(project, cmd):
+    assert bash_dc._danger(cmd, str(project), str(project)) == "", cmd
+
+
+def test_an_approval_lifts_only_the_reason_it_was_given_for(project):
+    """The three share a shape (`sed -n <str> <arg>`) and, today, a reason; the
+    first is approvable, the other two can run or write and never are."""
+    routine, runs, writes = "sed -n '/[.]/p' f", "sed -n 's/x/y/e' f", "sed -n 'w ~/.zshrc' f"
+    assert bash_dc.command_shape(routine) == bash_dc.command_shape(runs) == bash_dc.command_shape(writes)
+    approve(project, routine)
+    assert hook(project, routine) == "allow"
+    assert hook(project, runs) != "allow"
+    assert hook(project, writes) != "allow"
+
+
+def test_an_approval_with_another_reason_lifts_nothing(project):
+    path = project / ".claude" / "hooks" / "damage-control" / "approved.local.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for rule in ({"shape": ASK_SHAPE}, {"shape": ASK_SHAPE, "reason": "some other reason"}):
+        path.write_text(json.dumps({"approved": [rule]}))
+        assert hook(project, ASKS) == "ask", rule
+
+
+@pytest.mark.parametrize("cmd", [
+    "sed -n 's/x/y/e' f", "sed -n 'w ~/.zshrc' f", "sed -n '/[.]/r /etc/hosts' f", "sed -f script.sed f",
+    "find . -name x -exec rm {} +", "find . -ok rm {} ;", "find . -fprint out.txt", "find . -fls out.txt",
+])
+def test_sed_that_can_run_or_write_and_find_exec_are_never_approvable(project, cmd):
+    assert bash_dc._danger(cmd, str(project), str(project)), cmd
+    approve(project, cmd)
+    assert hook(project, cmd) != "allow", cmd
+
+
+@pytest.mark.parametrize("cmd", ["sed -n '/[.]/p' f", "find src -type f -delete"])
+def test_routine_sed_and_find_stay_approvable(project, cmd):
     assert bash_dc._danger(cmd, str(project), str(project)) == "", cmd

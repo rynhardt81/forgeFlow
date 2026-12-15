@@ -74,7 +74,7 @@ python3 .claude/scripts/forge/forge.py damage-control review
 python3 .claude/scripts/forge/forge.py damage-control approve <#> [<#> …]
 ```
 
-`review` lists each shape with its count and reason; `approve` (or `--all`) writes the chosen shapes to `.claude/hooks/damage-control/approved.local.json` after the user types `yes`. Each approved shape then runs without asking. It never lifts a block, and a pipe into a shell or runner, a delete outside the project, `~/.ssh`, a `.env` file or hidden code always asks. A refresh keeps the file; delete a line to withdraw a rule.
+`review` lists each shape with its count and reason; `approve` (or `--all`) writes the chosen shapes to `.claude/hooks/damage-control/approved.local.json` after the user types `yes`. Each approved shape then runs without asking when it asks for the same reason it was approved for. It never lifts a block, and a pipe into a shell or runner, a sed script that can run, write or read a file, `find -exec`, a delete outside the project, `~/.ssh`, a `.env` file or hidden code always asks. A refresh keeps the file; delete a line to withdraw a rule.
 
 ### List Configuration Pathway
 
