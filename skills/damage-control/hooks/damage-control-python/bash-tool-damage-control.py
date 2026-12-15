@@ -371,18 +371,21 @@ def _unwrap(words: List[str]) -> List[str]:
 
 
 def _argv(segment: str) -> Tuple[List[str], List[str]]:
-    """(argv, env assignments) with redirects and keywords removed."""
+    """(argv, env assignments) with redirects and keywords removed. A quoted or
+    escaped operator character is a word (T1006: `find src '>' -delete` hid
+    -delete from the find check)."""
     out: List[str] = []
     env: List[str] = []
     skip_next = False
-    for tok in shlex.split(segment):
+    for raw in shlex.split(_shield_quoted_ops(segment)):
+        tok = raw.translate(_RESTORE)
         if skip_next:
             skip_next = False
             continue
-        if _REDIRECT_OP.match(tok):
+        if _REDIRECT_OP.match(raw):
             skip_next = True
             continue
-        if _REDIRECT_ATTACHED.match(tok):
+        if _REDIRECT_ATTACHED.match(raw):
             continue
         if not out:
             if _ASSIGN.match(tok):
@@ -904,11 +907,38 @@ def _in_lockfile(name: str, root: str) -> bool:
     return False
 
 
+def _mask_single(command: str) -> str:
+    """The command with single-quoted text and escaped characters masked
+    (`Q`); double-quoted text stays, since `$(` and backticks run there."""
+    out, quote, i = [], None, 0
+    while i < len(command):
+        ch = command[i]
+        if ch == "\\" and quote != "'":
+            out.append("QQ")
+            i += 2
+            continue
+        if quote == "'":
+            quote = None if ch == "'" else quote
+            out.append("Q")
+        elif quote == '"':
+            quote = None if ch == '"' else quote
+            out.append(ch)
+        elif ch == "'":
+            quote = "'"
+            out.append("Q")
+        else:
+            quote = '"' if ch == '"' else None
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _newline_reason(command: str) -> str:
     """"" when every newline sits inside quotes (a multi-line `git commit -m`
     message), else why it asks: an unquoted or backslash-continued newline
     starts another line the scanner and the shell may split differently, and
     a `#` comment can hide a quote from the scanner, so any asks."""
+    command = command.rstrip()  # a trailing newline starts no second command
     if "\n" not in command:
         return ""
     quote, i = None, 0
@@ -960,6 +990,23 @@ def _loop_var_ok(v: str) -> bool:
         v.upper() not in {k.upper() for k in os.environ}
 
 
+# Commands that change no file: what may come before the forge CLI in a chain,
+# whose check reads .claude/scripts/ before the chain runs.
+_NO_WRITE = {"echo", "sleep", "test", "[", "[[", "true", "false"}
+_GIT_NO_WRITE = {"status", "diff", "log", "show", "add", "commit"}
+
+
+def _writes_nothing(segment: str, argv: List[str]) -> bool:
+    masked = re.sub(r"(?<!\S)(\d*>&\d+|\d*>>?\s*/dev/null)(?!\S)", "", _mask_quotes(segment))
+    if ">" in masked:
+        return False
+    if not argv:
+        return True
+    name = os.path.basename(argv[0])
+    return (name in _NO_WRITE or argv[:2] == FORGE_CLI
+            or (name == "git" and len(argv) > 1 and argv[1] in _GIT_NO_WRITE))
+
+
 # T1003: a read of one of Forge's own settings (`git config forge.reviewBot`,
 # `git config --get forge.localReview`); any other git config use asks.
 _FORGE_CONFIG_READ = re.compile(r"forge\.[A-Za-z][\w-]*")
@@ -987,6 +1034,7 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
     # chain moves the folder its checks assume.
     heads = _pipeline_heads(seps)
     moved = False
+    here = cwd or os.getcwd()
 
     def placed(k: int) -> bool:
         if heads is None or not heads[k] or moved:
@@ -995,7 +1043,11 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         return all(_pipe_filter(segments[j], parsed[j][0]) for j in range(k + 1, end))
 
     names: List[str] = []
-    asks: List[str] = [f"{h!r} can run code the hook cannot check" for h in HIDDEN_CODE if h in command]
+    # Single-quoted text is literal: a backtick in `git commit -m '… `x` …'`
+    # runs nothing. `$'` is ANSI-C quoting itself, so it is looked for as written.
+    literal = _mask_single(command)
+    asks: List[str] = [f"{h!r} can run code the hook cannot check" for h in HIDDEN_CODE
+                       if (h in command if h == "$'" else h in literal)]
     newline = _newline_reason(command)
     if newline:
         asks.append(newline)
@@ -1019,12 +1071,14 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         if "/" in argv[0]:
             asks.append(f"{argv[0]} runs a file by path, not the allowlisted command")
         elif name in ROUTINE or (name == "bun" and args[:1] in (["run"], ["x"])):
-            why = (_routine_reason(seg, cwd or os.getcwd()) if placed(k)
+            why = (_routine_reason(seg, here) if placed(k)
                    else f"{name} runs unprompted only at the head of a pipeline into "
                         f"{', '.join(sorted(PIPE_FILTERS))}, in a chain of ;, &&, || with no cd before it")
             if why:
                 asks.append(why)
-        elif name in CODE_RUNNERS and not (placed(k) and _exact_forge_cli(seg, cwd or os.getcwd())):
+        elif name in CODE_RUNNERS and not (placed(k) and all(_writes_nothing(segments[j], parsed[j][0])
+                                                            for j in range(k))
+                                           and _exact_forge_cli(seg, here)):
             asks.append(f"{name} runs code the hook cannot check")
         elif runner_sub:
             asks.append(f"{name} {sorted(runner_sub)[0]} runs code the hook cannot check")
@@ -1054,7 +1108,15 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
             reason = _git_reason(args)
             if reason:
                 asks.append(reason)
-        moved = moved or name in ("cd", "pushd", "popd")
+        if name in ("cd", "pushd", "popd"):
+            # Only a plain `cd <project root>` keeps the checks' folder known.
+            dest = os.path.realpath(os.path.join(here, args[0])) if len(args) == 1 and \
+                re.fullmatch(r"[\w./+@%,-]+", args[0]) and name == "cd" else ""
+            root = os.environ.get("CLAUDE_PROJECT_DIR", "")
+            if root and dest == os.path.realpath(root):
+                here = dest
+            else:
+                moved = True
 
     if not names:
         return [], "block", "Could not parse command for security validation"
@@ -1186,7 +1248,7 @@ def check_path_patterns(command: str, path: str, patterns: List[Tuple[str, str]]
         for pattern_template, operation in patterns:
             try:
                 cmd_prefix = pattern_template.replace("{path}", "")
-                if cmd_prefix and re.search(cmd_prefix + glob_regex, command, re.IGNORECASE):
+                if cmd_prefix and re.search(cmd_prefix + glob_regex, command, re.IGNORECASE | re.DOTALL):
                     return True, f"Blocked: {operation} operation on {path_type} {path}"
             except re.error:
                 continue
@@ -1199,7 +1261,7 @@ def check_path_patterns(command: str, path: str, patterns: List[Tuple[str, str]]
             pattern_expanded = pattern_template.replace("{path}", escaped_expanded)
             pattern_original = pattern_template.replace("{path}", escaped_original)
             try:
-                if re.search(pattern_expanded, command) or re.search(pattern_original, command):
+                if re.search(pattern_expanded, command, re.DOTALL) or re.search(pattern_original, command, re.DOTALL):
                     return True, f"Blocked: {operation} operation on {path_type} {path}"
             except re.error:
                 continue
@@ -1744,9 +1806,10 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
 # strips leading tabs, so a tab-indented delimiter in the body would end the
 # heredoc early and run the lines after it.
 _TEMP_HEREDOC = re.compile(
-    r"cat\s*(?:>\s*(?P<t1>\S+)\s*<<\s*(?P<q1>['\"])(?P<d1>\w+)(?P=q1)"
-    r"|<<\s*(?P<q2>['\"])(?P<d2>\w+)(?P=q2)\s*>\s*(?P<t2>\S+))[ \t]*\n")
-_TEMP_TARGET = re.compile(r"(?P<q>\"?)(?:\$TMPDIR|\$\{TMPDIR\}|/tmp)/(?P<name>[\w-]+(?:\.[\w-]+)*\.(?:md|txt))(?P=q)")
+    r"cat\s*(?:>\s*(?P<t1>\S+)\s*<<\s*(?P<q1>['\"])(?P<d1>[\w-]+)(?P=q1)"
+    r"|<<\s*(?P<q2>['\"])(?P<d2>[\w-]+)(?P=q2)\s*>\s*(?P<t2>\S+))[ \t]*\n")
+_TEMP_TARGET = re.compile(r"(?P<q>\"?)(?:\$TMPDIR|\$\{TMPDIR\}|/tmp)(?:(?P=q)/|/)(?P<name>[\w-]+(?:\.[\w-]+)*\.(?:md|txt))"
+                          r"(?(q)(?<!\")\"?|)")
 _TEMP_ROOTS = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
 
 
@@ -1773,31 +1836,9 @@ def _temp_heredoc(command: str) -> bool:
     # Outside the project (a $TMPDIR pointed at .claude/ is not a temp folder),
     # and a link planted at that name would aim the write elsewhere.
     root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    # A hard link (`cp -l .claude/settings.json /tmp/x.md`) would write through too.
     return real_dir.startswith(_TEMP_ROOTS) and _outside(real_dir, root) and not os.path.islink(path) and (
-        not os.path.exists(path) or os.path.isfile(path))
-
-
-# `for v in a b c; do …; done` with plain words and a short lowercase name:
-# judged as the body once per word, with `$v` / `${v}` replaced, which is
-# what the shell runs (`for PATH in …` would change what the body runs). A `$v` the
-# shell would not expand (single quotes, `\$v`) keeps the loop asking.
-_FOR_LOOP = re.compile(r"for\s+(?P<v>\w+)\s+in\s+(?P<words>(?:[\w./:@%+,=-]+\s+)*[\w./:@%+,=-]+)"
-                       r"\s*;\s*do\s+(?P<body>.+?)\s*;?\s*done\s*;?")
-
-
-def _expand_for(command: str) -> str:
-    m = _FOR_LOOP.fullmatch(command.strip())
-    if not m:
-        return ""
-    v, body = m.group("v"), m.group("body")
-    if not _loop_var_ok(v):
-        return ""
-    ref = re.compile(rf"\$(?:{v}\b|\{{{v}\}})")
-    # Every reference must be one the shell expands: outside single quotes, unescaped.
-    shown = _mask_quotes(body.replace('"', ""))  # double quotes still expand
-    if len(ref.findall(body)) != len(ref.findall(shown)):
-        return ""
-    return "; ".join(ref.sub(w, body) for w in m.group("words").split())
+        not os.path.exists(path) or (os.path.isfile(path) and os.stat(path).st_nlink == 1))
 
 
 # ============================================================================
@@ -1815,9 +1856,6 @@ def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[
     """
     if _temp_heredoc(command):
         return False, False, ""
-    expanded = _expand_for(command)
-    if expanded:
-        return check_command(expanded, config, cwd)
     allowed_commands = set(config.get("allowedCommands", []))
     patterns = config.get("bashToolPatterns", [])
     zero_access_paths = config.get("zeroAccessPaths", [])
@@ -1845,7 +1883,8 @@ def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[
         should_ask = item.get("ask", False)
 
         try:
-            if re.search(pattern, command, re.IGNORECASE):
+            # DOTALL: `.*` must cross a newline inside a quoted argument (T1007)
+            if re.search(pattern, command, re.IGNORECASE | re.DOTALL):
                 if should_ask:
                     pattern_ask = pattern_ask or reason
                     continue
