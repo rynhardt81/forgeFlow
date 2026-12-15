@@ -179,7 +179,13 @@ SAFE_OPTIONS = {"npm": NPM_OPTIONS, "pnpm": NPM_OPTIONS, "pip": PIP_OPTIONS, "pi
 # Shell syntax that runs code inside another command. A newline asks too:
 # comments and heredoc delimiters can make the scanner and bash disagree on
 # where a line ends, and the scanner does not try to model either.
-HIDDEN_CODE = ("$(", "`", "$'", "<(", ">(", "\n")
+HIDDEN_CODE = ("$(", "`", "$'", "<(", ">(", "\n", "${(")
+# T1001: `${(` starts zsh parameter flags: `(e)` evaluates the value and `(#)`
+# turns numbers into characters, so `${(e)…}` runs code with no `$(` in the
+# text. bash 4.4+ `${x@P}` expands a value as a prompt, which can run code too.
+_PROMPT_EXPANSION = re.compile(r"\$\{[^}]*@P")
+# zsh reads `<->` / `<N-M>` as a glob of all-digit file names, not redirects.
+_ZSH_RANGE = re.compile(r"<\d*-\d*>")
 SAFE_ENV = re.compile(r"^(NODE_ENV|CI|FORCE_COLOR|NO_COLOR|TZ|LANG|LC_\w+)$")
 # Options that make an allowlisted tool run a program or write a file the path
 # rules can't see: (long names, short letters). Long names match by prefix
@@ -240,8 +246,10 @@ def _scan(s: str) -> List[str]:
             segs.append(seg)
         buf.clear()
 
+    prev_gt = False  # the character before this one was an unquoted, unescaped `>`
     while i < n:
         ch = s[i]
+        gt, prev_gt = prev_gt, False
         if quote == "'":
             buf.append(ch)
             quote = None if ch == "'" else quote
@@ -283,8 +291,10 @@ def _scan(s: str) -> List[str]:
                         break
             heredocs = []
             continue
-        if ch == "&" and ("".join(buf).rstrip().endswith(">") or s[i + 1:i + 2] == ">"):
-            buf.append(ch)  # a redirect (>&, &>), not a separator
+        # A redirect (`>&`, `&>`), not a separator — only right after a real
+        # `>`: an escaped `\>` is a word, so `echo \>& cmd` runs cmd (T1000).
+        if ch == "&" and (gt or s[i + 1:i + 2] == ">"):
+            buf.append(ch)
             i += 1
             continue
         if ch in ";|&()":
@@ -292,6 +302,7 @@ def _scan(s: str) -> List[str]:
             i += 1
             continue
         buf.append(ch)
+        prev_gt = ch == ">"
         i += 1
     if quote or heredocs:
         raise ParseError("unterminated quote or heredoc")
@@ -634,6 +645,10 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
 
     names: List[str] = []
     asks: List[str] = [f"{h!r} can run code the hook cannot check" for h in HIDDEN_CODE if h in command]
+    if _PROMPT_EXPANSION.search(command):
+        asks.append("${…@P} expands a value as a prompt, which can run code")
+    if _ZSH_RANGE.search(_mask_quotes(command)):
+        asks.append("zsh reads <N-M> as a glob of numbered files, not as redirects")
     for argv, env in parsed:
         asks += [f"setting {v} is not on the safe environment list" for v in env if not SAFE_ENV.match(v)]
         if not argv:
@@ -1207,6 +1222,11 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         writes = [t for op, t in redirects if _is_write_redirect(op)]
         if _unquoted_brace(seg):
             asked = asked or "brace expansion: the hook cannot see the paths it makes"
+        # `~NAME` is another user's home or, in zsh, a named directory
+        # (`~HOME/.zshrc` is the home folder's); `~+`/`~-` are $PWD/$OLDPWD.
+        # The path rules resolve none of them, so any unquoted one asks (T1001).
+        if re.search(r"(^|[\s<>])~[^/\s]", _mask_quotes(seg)):
+            asked = asked or "~NAME, ~user, ~+ or ~- expansion: the hook cannot see the path"
         if any("$" in w or _is_glob(w) for w in writes):
             asked = asked or "a redirect target uses a variable or glob the hook cannot resolve"
         for target in reads:
