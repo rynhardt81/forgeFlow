@@ -212,9 +212,8 @@ TOOL_RUNS = {
               "--write-out", "--ssl-sessions"}, "oOKDcw"),
     # -t puts the destination first, past the path rules' "last argument" match.
     "cp": ({"--target-directory"}, "t"),
-    # T999: sort -o writes a file; --compress-program runs one. printf -v sets
-    # a shell variable (PATH, so later commands resolve elsewhere).
-    "sort": ({"--output", "--compress-program"}, "o"),
+    # T999: printf -v sets a shell variable (PATH, so later commands resolve
+    # elsewhere). sort has its own option list (_sort_ok).
     "printf": (set(), "v"),
     "mv": ({"--target-directory"}, "t"),
 }
@@ -291,8 +290,6 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
             continue
         if ch == "\n":
             flush()
-            if seps is not None:
-                seps.append(ch)
             i += 1
             for delim in heredocs:  # skip each body up to its delimiter line
                 while True:
@@ -620,7 +617,7 @@ def _sed_command_ok(cmd: str) -> bool:
     if len(parts) < 2:  # pattern and replacement, each closed by the delimiter
         return False
     flags = body[i:]
-    return set(flags) <= _SED_FLAGS if body[0] == "s" else not flags
+    return set(flags) <= _SED_FLAGS
 
 
 def _sed_parts(args: List[str]) -> Dict[str, Any]:
@@ -664,6 +661,41 @@ def _sed_parts(args: List[str]) -> Dict[str, Any]:
     if not why and not all(_sed_command_ok(c.strip()) for s in scripts for c in s.split(";") if c.strip()):
         why = "this sed script writes, reads another file or runs a command (w, r, e)"
     return {"scripts": scripts, "files": positionals, "in_place": in_place, "why": why}
+
+
+# T999: sort's ordering and key options. -o/--output, -T, --files0-from,
+# --random-source, --compress-program and anything unlisted ask.
+SORT_FLAGS = set("bdfghiMnRrsuVcCmz")
+SORT_VALUED = set("ktS")
+SORT_LONG_FLAGS = {"--ignore-leading-blanks", "--dictionary-order", "--ignore-case", "--general-numeric-sort",
+                   "--human-numeric-sort", "--ignore-nonprinting", "--month-sort", "--numeric-sort",
+                   "--random-sort", "--reverse", "--version-sort", "--check", "--merge", "--stable",
+                   "--unique", "--zero-terminated"}
+SORT_LONG_VALUED = {"--key", "--field-separator", "--buffer-size", "--parallel", "--sort"}
+
+
+def _sort_ok(args: List[str]) -> bool:
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            return True
+        if a.startswith("--"):
+            key = a.split("=", 1)[0]
+            if key in SORT_LONG_VALUED:
+                i += 1 if "=" in a else 2
+                continue
+            if key not in SORT_LONG_FLAGS or "=" in a:
+                return False
+        elif a.startswith("-") and len(a) > 1:
+            for j, c in enumerate(a[1:], start=1):
+                if c in SORT_VALUED:
+                    i += 0 if a[j + 1:] else 1
+                    break
+                if c not in SORT_FLAGS:
+                    return False
+        i += 1
+    return True
 
 
 def _options_ok(rest: List[str], flags: set, valued: set, positionals: bool) -> bool:
@@ -760,7 +792,7 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         asks.append("zsh ${~…} turns on glob substitution, which can run code")
     if _ZSH_RANGE.search(_mask_quotes(command)):
         asks.append("zsh reads <N-M> as a glob of numbered files, not as redirects")
-    for idx, (argv, env) in enumerate(parsed):
+    for argv, env in parsed:
         asks += [f"setting {v} is not on the safe environment list" for v in env if not SAFE_ENV.match(v)]
         if not argv:
             continue
@@ -773,7 +805,7 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         if "/" in argv[0]:
             asks.append(f"{argv[0]} runs a file by path, not the allowlisted command")
         elif name in ROUTINE or (name == "bun" and args[:1] in (["run"], ["x"])):
-            why = (_routine_reason(segments[0], cwd or os.getcwd()) if idx == 0 and alone
+            why = (_routine_reason(segments[0], cwd or os.getcwd()) if alone
                    else f"{name} runs unprompted only alone or piped into {', '.join(sorted(PIPE_FILTERS))}")
             if why:
                 asks.append(why)
@@ -785,6 +817,8 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
             reason = _safe_sub_reason(name, args)
             if reason:
                 asks.append(reason)
+        if name == "sort" and not _sort_ok(args):
+            asks.append("a sort option not on the safe list (-o writes a file, --files0-from reads a list of them)")
         if name == "sed":
             parts = _sed_parts(args)
             if parts["in_place"]:
@@ -1516,7 +1550,7 @@ def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[
         if is_glob_pattern(zero_path):
             # Ending where a name ends (T998): `json.dumps` and `json.dump(`
             # are not `*.dump` files; `cat db.dump` and `'x.dump'` are.
-            glob_regex = glob_to_regex(zero_path) + r"(?=$|[\s'\"/;|&<>)])"
+            glob_regex = glob_to_regex(zero_path) + r"(?=$|[\s'\"/;|&<>])"
             try:
                 if re.search(glob_regex, command, re.IGNORECASE):
                     return True, False, f"Blocked: zero-access pattern {zero_path}"
