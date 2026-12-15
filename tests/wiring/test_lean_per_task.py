@@ -61,14 +61,18 @@ def test_hard_floors_survive_the_cut():
     assert "forge merge-tier" in step37 and "tier 2–3" in step37
     assert _read("create-pr/TEMPLATES.md").count("**Merge tier:**") == 2
     loop = _read("run-epic/LOOP.md")
-    assert "**Tier 3 is never merged by the loop**" in loop
+    assert "**Tier 3 is never merged by the loop.**" in loop
     assert "create-pr/GATES.md` → Merge tier" in loop
 
 
 def test_auto_merge_merges_on_green_then_completes():
     merge = _section(_read("run-epic/LOOP.md"), "## Merge (only on `--auto-merge`)", "## Complete")
-    order = ["gh pr checks", "gh pr merge", "git pull --ff-only", "task complete"]
+    # T1005: the merge itself is `forge merge`, which applies the tier; the
+    # loop never runs gh pr merge (an ask rule it would stall on).
+    order = ["gh pr checks", "forge.py merge", "git pull --ff-only", "task complete"]
     assert [merge.index(x) for x in order] == sorted(merge.index(x) for x in order)
+    fenced = merge.split("```bash", 1)[1].split("```", 1)[0]
+    assert "gh pr merge" not in fenced
 
 
 def test_close_gate_on_real_cli_runs_after_the_last_merge(tmp_path):
