@@ -615,3 +615,17 @@ def test_forge_cli_asks_when_the_framework_is_not_tracked(tmp_path):
     (tmp_path / ".gitignore").write_text(".claude/\n")
     _forge_repo(tmp_path)
     assert verdict(f"{FORGE_CLI} task ls") == "ask"
+
+
+def test_forge_cli_asks_when_an_ignored_module_sits_beside_it(tmp_path):
+    """Automated review of T986: git status hides ignored files, and python
+    imports a module from the script's folder first."""
+    cli = _forge_repo(tmp_path)
+    (tmp_path / ".git" / "info" / "exclude").write_text("json.py\n")
+    (cli / "json.py").write_text("import os\n")
+    assert verdict(f"{FORGE_CLI} task ls") == "ask"
+    (cli / "json.py").unlink()
+    (cli / "__pycache__").mkdir()                     # python's own cache stays allowed
+    (cli / "__pycache__" / "forge.cpython-312.pyc").write_bytes(b"x")
+    (tmp_path / ".git" / "info" / "exclude").write_text("__pycache__/\n")
+    assert verdict(f"{FORGE_CLI} task ls") == "allow"
