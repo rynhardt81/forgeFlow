@@ -389,3 +389,29 @@ def test_the_body_create_pr_writes_is_accepted(tmp_path, repo):
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=pr_body, title="docs: write the guide (T101)",
                             branch="feature/write-guide")
     assert proc.returncode == 0 and merged(calls), proc.stderr
+
+
+def test_a_lowercase_ticket_in_the_title_is_the_task(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), title="docs: guide (t101)",
+                            branch="feature/guide")
+    assert proc.returncode == 0 and merged(calls), proc.stderr
+
+
+def test_an_empty_github_file_list_is_refused(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), files=[])
+    assert proc.returncode != 0 and "incomplete" in proc.stderr and not merged(calls)
+
+
+def test_any_project_root_flag_is_refused_even_the_repo_itself(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), extra_args=("--project-root", str(repo)))
+    assert proc.returncode != 0 and "--project-root" in proc.stderr and not merged(calls)
+
+
+def test_a_check_that_is_not_an_object_is_a_clean_refusal(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head),
+                            checks=[run("lint", conclusion="SUCCESS"), "not a check"])
+    assert proc.returncode == 1 and "no readable checks" in proc.stderr and not merged(calls)
