@@ -111,6 +111,10 @@ ZSH_CODE = '"${(e)${:-${(#):-36}${(#):-40}touch PWNED${(#):-41}}}"'
     "echo ${(%)x}",
     'echo "${${(e)x}}"',
     'echo "${x@P}"',  # bash 4.4+: expands as a prompt, which can run code
+    'for a in x; do echo ${a[${b}]@P}; done',  # a } in the subscript
+    """echo ${~:-"*(e:touch p3:)"}""",  # zsh GLOB_SUBST runs the glob qualifier
+    """echo ${~${:-"*(e:touch p1:)"}}""",
+    'for a in "*(e:touch p2:)"; do echo $~a; done',
     "echo '${(e)x}'",  # over-asks: literal in single quotes, matched as text like '$('
 ])
 def test_parameter_flags_that_evaluate_ask(cmd):
@@ -121,6 +125,12 @@ def test_parameter_flags_that_evaluate_ask(cmd):
     "echo x > ~HOME/.zshrc",
     "echo x >> ~HOME/.zshrc",
     "echo x >~HOME/.zshrc",
+    "echo x >&~HOME/.zshrc",
+    "git status 2>&~HOME/x",
+    'cp ""~HOME/.ssh/id_rsa leak.txt',
+    'echo x >""~HOME/.zshrc',
+    "cp leak.txt ''~HOME/.zshrc",
+    'touch ""~HOME/.ssh/x',
     "echo x 2>~HOME/err",
     "echo x > ~TMPDIR/x",
     "cp notes.txt ~HOME/.zshrc",
@@ -179,3 +189,4 @@ def test_through_the_hook_process(project):
     assert hook(r"echo \>& osascript -e 1").returncode == 2
     allowed = hook("bun test 2>&1")
     assert (allowed.returncode, allowed.stdout) == (0, "")
+
