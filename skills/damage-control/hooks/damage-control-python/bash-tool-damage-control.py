@@ -339,7 +339,7 @@ CHAIN_OPS = {"|", "&&", "||", ";"}
 def _pipeline_heads(seps: List[str]) -> "List[bool] | None":
     """For each segment, whether it starts a pipeline; None when the command
     is not a plain chain (a trailing `;` is fine)."""
-    if seps[0] or seps[-1] not in ("", ";") or not set(seps[1:-1]) <= CHAIN_OPS:
+    if seps[-1] not in ("", ";") or not set(seps[1:-1]) <= CHAIN_OPS:  # a leading ( ends in a ) here
         return None
     return [k == 0 or seps[k] != "|" for k in range(len(seps) - 1)]
 
@@ -1773,12 +1773,12 @@ def _expand_for(command: str) -> str:
     if not m:
         return ""
     v, body = m.group("v"), m.group("body")
-    if not _loop_var_ok(v) or "${!" in body:
+    if not _loop_var_ok(v):
         return ""
     ref = re.compile(rf"\$(?:{v}\b|\{{{v}\}})")
     # Every reference must be one the shell expands: outside single quotes, unescaped.
     shown = _mask_quotes(body.replace('"', ""))  # double quotes still expand
-    if len(ref.findall(body)) != len(ref.findall(shown)) or re.search(rf"\$\{{{v}[^}}]", body):
+    if len(ref.findall(body)) != len(ref.findall(shown)):
         return ""
     return "; ".join(ref.sub(w, body) for w in m.group("words").split())
 
