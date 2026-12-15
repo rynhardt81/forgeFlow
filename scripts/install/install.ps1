@@ -609,9 +609,12 @@ def _is_framework_hook(entry):
 
     Same classification the dead-wiring prune below uses. `.claude/` is
     framework territory (CODE); a project's own hooks live outside it, which is
-    what makes this separable at all.
+    what makes this separable at all. T995: .claude/hooks/damage-control/ is the
+    exception -- /damage-control installs there and wires itself into
+    settings.json, so its entries are the project's and survive a refresh.
     """
-    return isinstance(entry, dict) and ".claude/hooks/" in str(entry.get("command", ""))
+    cmd = str(entry.get("command", "")) if isinstance(entry, dict) else ""
+    return ".claude/hooks/" in cmd and ".claude/hooks/damage-control/" not in cmd
 
 
 def _project_only_matchers(matchers):
