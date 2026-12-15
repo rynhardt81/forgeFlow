@@ -596,25 +596,147 @@ function Install-Settings {
         }
         Backup-File $pr
         $merge = @'
+# Mirror of install.sh's MERGE_EOF block, kept identical by
+# tests/wiring/test_install_ps1_merge_mirror.py (T984).
 import json, sys
 from pathlib import Path
-framework = json.loads(Path(sys.argv[1]).read_text())
-project = json.loads(Path(sys.argv[2]).read_text())
+framework = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+project = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
 fw_hooks = framework.get("hooks", {})
 pr_hooks = project.setdefault("hooks", {})
+def _is_framework_hook(entry):
+    """A hook the framework owns: its command runs something under .claude/hooks/.
+
+    Same classification the dead-wiring prune below uses. `.claude/` is
+    framework territory (CODE); a project's own hooks live outside it, which is
+    what makes this separable at all.
+    """
+    return isinstance(entry, dict) and ".claude/hooks/" in str(entry.get("command", ""))
+
+
+def _project_only_matchers(matchers):
+    """The consumer's matchers with framework hooks stripped out.
+
+    Framework copies are dropped here because the template re-adds them; what
+    survives is wiring the project added itself.
+    """
+    kept = []
+    for matcher in matchers or []:
+        if not isinstance(matcher, dict):
+            kept.append(matcher)
+            continue
+        hooks = matcher.get("hooks")
+        if not isinstance(hooks, list):
+            kept.append(matcher)
+            continue
+        mine = [h for h in hooks if not _is_framework_hook(h)]
+        if mine:
+            kept.append({**matcher, "hooks": mine})
+    return kept
+
+
 for event, entries in fw_hooks.items():
-    pr_hooks[event] = entries
-fw_perms = framework.get("permissions", {}).get("allow", [])
-pr_perms = project.setdefault("permissions", {}).setdefault("allow", [])
-for p in fw_perms:
-    if p not in pr_perms:
-        pr_perms.append(p)
-# Plugins: mirror of install.sh -- marketplace re-set, enabledPlugins only when absent.
+    # The framework's wiring wins over FRAMEWORK wiring -- a consumer cannot
+    # pin a stale copy of a framework hook -- but the whole-list replace this
+    # replaced also deleted the consumer's own entries in any event the
+    # framework happens to ship. One consumer's production guard (a PreToolUse
+    # hook) was silently disarmed by three consecutive refreshes that way, and
+    # install.sh reported success every time. Framework entries first, then the
+    # project's own; idempotent, because a second pass strips the framework
+    # half back out before re-adding it from the template.
+    pr_hooks[event] = list(entries) + _project_only_matchers(pr_hooks.get(event))
+
+# Prune wiring the framework dropped. Setting per-event never removes an event
+# the framework no longer ships, so a cut hook left its entry behind while the
+# cut-paths sweep deleted the script underneath it — wiring pointing at nothing,
+# firing every session.
+#
+# Scoped deliberately: only entries whose command references a path under
+# .claude/hooks/ that is now absent. A consumer's own hooks, and anything
+# outside framework territory, are never touched on this evidence.
+import re as _re
+_project_dir = Path(sys.argv[2]).resolve().parent.parent
+_pruned = []
+
+def _dead_framework_hook(cmd):
+    if not isinstance(cmd, str):
+        return False
+    m = _re.search(r'\$(?:CLAUDE_PROJECT_DIR|\{CLAUDE_PROJECT_DIR\})/(\.claude/hooks/[^\s"\']+)', cmd)
+    if not m:
+        return False
+    return not (_project_dir / m.group(1)).exists()
+
+for event in list(pr_hooks):
+    matchers = pr_hooks.get(event)
+    if not isinstance(matchers, list):
+        continue
+    kept_matchers = []
+    removed_here = False
+    for matcher in matchers:
+        if not isinstance(matcher, dict):
+            kept_matchers.append(matcher)
+            continue
+        hooks = matcher.get("hooks")
+        if not isinstance(hooks, list):
+            kept_matchers.append(matcher)
+            continue
+        kept = [h for h in hooks
+                if not (isinstance(h, dict) and _dead_framework_hook(h.get("command")))]
+        if len(kept) != len(hooks):
+            removed_here = True
+            _pruned += [h.get("command") for h in hooks if h not in kept]
+        if kept:
+            matcher["hooks"] = kept
+            kept_matchers.append(matcher)
+    if kept_matchers or not removed_here:
+        # An event that was already empty stays. PreCompact and Stop ship as []
+        # on purpose; deleting them would drop framework config, and the next
+        # merge re-adds them — churn in a tracked file on every refresh.
+        if kept_matchers:
+            pr_hooks[event] = kept_matchers
+    else:
+        del pr_hooks[event]
+        _pruned.append(f"(event {event}, now empty)")
+
+for _c in _pruned:
+    print(f"  pruned dead hook wiring: {_c}", file=sys.stderr)
+# Union every permission tier, not an enumerated pair. The earlier version
+# listed allow and deny by name and silently dropped "ask" when it was added
+# to the framework template — a rule applied at one site and missed at its
+# sibling. Iterating the framework's own tiers means a new tier ships by
+# existing, with no second site to remember.
+fw_perms = framework.get("permissions", {})
+pr_perms = project.setdefault("permissions", {})
+for tier, entries in fw_perms.items():
+    if not isinstance(entries, list):
+        continue          # non-list keys (notes, scalars) are not merged
+    target = pr_perms.setdefault(tier, [])
+    for p in entries:
+        if p not in target:
+            target.append(p)
+
+# Withdrawn rules. The union above can only ever ADD, so a rule the framework
+# drops survives in every consumer forever — that is how a blanket deny on
+# dist/ outlived its removal and kept blocking documentation. The framework
+# names what it retired; nothing else is removed, so consumer rules are safe.
+for tier, retired in (framework.get("_retired_permissions") or {}).items():
+    if not isinstance(retired, list):
+        continue
+    target = pr_perms.get(tier)
+    if not isinstance(target, list):
+        continue
+    for r in retired:
+        while r in target:
+            target.remove(r)
+            print(f"  retired permission rule: {r}", file=sys.stderr)
+
+# Plugins. The framework's marketplace entries are re-set every refresh; an
+# enabledPlugins key is written only when absent, so a consumer's false sticks.
 for name, entry in (framework.get("extraKnownMarketplaces") or {}).items():
     project.setdefault("extraKnownMarketplaces", {})[name] = entry
 for plugin, on in (framework.get("enabledPlugins") or {}).items():
     project.setdefault("enabledPlugins", {}).setdefault(plugin, on)
-Path(sys.argv[2]).write_text(json.dumps(project, indent=2) + "\n")
+Path(sys.argv[2]).write_text(json.dumps(project, indent=2) + "\n", encoding="utf-8")
 '@
         $merge | & $script:PYTHON.Source - $fw $pr
         Say-Ok "Merged hooks & permissions into .claude/settings.json"
