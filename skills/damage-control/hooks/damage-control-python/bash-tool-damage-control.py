@@ -1878,6 +1878,10 @@ _SHAPE_TOKEN = re.compile(r"\d*>>?&?\d*-?|&>>?|<<<?|\d*<|\|\||&&|\|&?|;|&|\(|\)|
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "source", ".", "exec"}
 _RUNS_INPUT = CODE_RUNNERS | _SHELLS | {"xargs", "env", "sudo", "su", "nohup", "nice", "parallel", "time"}
 _DELETERS = {"rm", "rmdir", "unlink", "shred", "mv", "trash"}
+# Commands whose path arguments are written: an outside one is as dangerous as
+# a write redirect there.
+_WRITERS = {"cp", "install", "ln", "rsync", "tee", "dd"}
+_OUTPUT_OPT = re.compile(r"(?:-o|--output(?:-file)?|--out|of)=?(.*)")
 
 
 def _placeholder(word: str) -> str:
@@ -2011,7 +2015,16 @@ def _danger(command: str, cwd: str, root: str) -> str:
             return "a gh api call's method and path decide what it does, which the shape cannot show"
         if name == "gh" and any(w in ("merge", "close", "delete") for w in words[1:4]):
             return "merging, closing or deleting on GitHub stays a person's step"
-        deletes = name in _DELETERS or (name == "git" and any(w in ("rm", "clean") for w in words[1:3])) \
+        # An output option's value (`-o x`, `--output=x`, dd's `of=x`) is a write too.
+        for k, w in enumerate(words[1:], 1):
+            m = _OUTPUT_OPT.fullmatch(w)
+            if not m:
+                continue
+            target = m.group(1) or (words[k + 1] if k + 1 < len(words) else "")
+            if target and (any(c in target for c in "$~*?[{")
+                           or _outside(os.path.realpath(os.path.join(cwd, target)), root)):
+                return "it writes a file outside the project (or one the hook cannot resolve)"
+        deletes = name in _DELETERS or name in _WRITERS or (name == "git" and any(w in ("rm", "clean") for w in words[1:3])) \
             or (name == "find" and "-delete" in words)
         if not deletes:
             continue
