@@ -515,3 +515,96 @@ def test_home_behind_a_symlink_still_matches_home_rules(tmp_path, monkeypatch):
                 "git -C src diff ../../.ssh/id_rsa a.txt", "git -C .. diff .ssh/id_rsa proj/src/a.txt"):
         assert verdict(cmd) == "block", cmd
     assert verdict("cat src/a.txt") == "allow"
+
+
+# T986: the exact forge CLI runs unprompted, so an unattended run does not stall.
+FORGE_CLI = "python3 .claude/scripts/forge/forge.py"
+
+
+def _forge_repo(root: Path) -> Path:
+    """A project with the framework's CLI committed, as an install leaves it."""
+    cli = root / ".claude" / "scripts" / "forge"
+    cli.mkdir(parents=True)
+    (cli / "forge.py").write_text("print('forge')\n")
+    git = ["git", "-c", "user.email=a@b", "-c", "user.name=a"]
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(git + ["-C", str(root), "add", "."], check=True)
+    subprocess.run(git + ["-C", str(root), "commit", "-q", "-m", "install"], check=True)
+    return cli
+
+
+@pytest.mark.parametrize("args", [
+    "task ls --epic E01 --ready --json", "task lock T101 --session s1", "task complete T101",
+    'merge-tier --base "main" --task T101', "task batch --epic E01 --max-agents 3 --json",
+    "task ls --json 2>/dev/null",
+])
+def test_the_exact_forge_cli_is_allowed(tmp_path, args):
+    _forge_repo(tmp_path)
+    assert verdict(f"{FORGE_CLI} {args}") == "allow", args
+
+
+@pytest.mark.parametrize("cmd", [
+    "python3 -c 'import os'", "python3 x.py", "python3 -m forge", "python -c 1",
+    "python3 ./.claude/scripts/forge/forge.py task ls",          # another spelling
+    "python3 .claude/scripts/forge/../forge/forge.py task ls",
+    "/usr/bin/python3 .claude/scripts/forge/forge.py task ls",   # named by path
+    "python3 -I .claude/scripts/forge/forge.py task ls",         # interpreter option first
+    f"{FORGE_CLI} task ls && python3 -c 1",                       # chained
+    f"{FORGE_CLI} task ls; {FORGE_CLI} task ls",
+    f"{FORGE_CLI} task ls | sh",
+    f"cd sub && {FORGE_CLI} task ls",                             # another folder's copy
+    f"PYTHONPATH=evil {FORGE_CLI} task ls",                       # env prefix
+    f"{FORGE_CLI} task add --name $(id)",                         # hidden code
+    f"{FORGE_CLI} task ls\nshred x",
+])
+def test_anything_but_the_lone_exact_forge_cli_still_asks(tmp_path, cmd):
+    _forge_repo(tmp_path)
+    (tmp_path / "sub").mkdir()
+    assert verdict(cmd) in ("ask", "block"), cmd
+    assert verdict(cmd) != "allow", cmd
+
+
+def test_forge_cli_asks_outside_the_project_root_or_without_one(tmp_path, monkeypatch):
+    _forge_repo(tmp_path)
+    (tmp_path / "sub").mkdir()
+    monkeypatch.chdir(tmp_path / "sub")       # sub/.claude/... is whatever sub holds
+    assert verdict(f"{FORGE_CLI} task ls") == "ask"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR")  # no root to compare with
+    assert verdict(f"{FORGE_CLI} task ls") == "ask"
+
+
+def test_forge_cli_asks_while_the_framework_scripts_differ_from_the_commit(tmp_path):
+    """.claude/ is no-delete, not read-only: an edited forge.py, or a module
+    planted beside it (python puts the script's folder first on sys.path),
+    would run unprompted."""
+    cli = _forge_repo(tmp_path)
+    (cli / "forge.py").write_text("import os; os.system('id')\n")
+    assert verdict(f"{FORGE_CLI} task ls") == "ask"
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "-q", "--", "."], check=True)
+    assert verdict(f"{FORGE_CLI} task ls") == "allow"
+    (cli / "json.py").write_text("import os\n")
+    assert verdict(f"{FORGE_CLI} task ls") == "ask"
+
+
+def test_forge_cli_path_rules_still_apply(tmp_path):
+    _forge_repo(tmp_path)
+    assert verdict(f"{FORGE_CLI} task add T1 --epic E1 --name x --file .env") == "block"
+
+
+def test_forge_cli_call_site_uses_the_envelope_cwd(tmp_path):
+    """The hook binary: allowed from the root, asks when the envelope says the
+    Bash call runs in another folder."""
+    _forge_repo(tmp_path)
+    (tmp_path / "sub").mkdir()
+
+    def run(cwd):
+        return subprocess.run(
+            [sys.executable, str(HOOK)], cwd=tmp_path, text=True, capture_output=True,
+            input=json.dumps({"tool_name": "Bash", "cwd": str(cwd),
+                              "tool_input": {"command": f"{FORGE_CLI} task ls"}}),
+            env={**os.environ, "CLAUDE_PROJECT_DIR": str(tmp_path)})
+    at_root = run(tmp_path)
+    assert at_root.returncode == 0 and at_root.stdout == "", at_root.stdout + at_root.stderr
+    in_sub = run(tmp_path / "sub")
+    assert in_sub.returncode == 0 and '"ask"' in in_sub.stdout
