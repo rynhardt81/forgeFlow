@@ -379,11 +379,16 @@ def _git_reason(args: List[str]) -> str:
 
 # T986: the framework's own CLI, which an unattended run calls on every task.
 FORGE_CLI = ["python3", ".claude/scripts/forge/forge.py"]
+# The subcommands the loop uses; each runs only read-only git. Others ask
+# (`preflight enable-git-hook` runs .forge/venv/bin/python, which is not protected).
+FORGE_SUBCOMMANDS = {"task", "epic", "merge-tier", "memory"}
 _INERT = re.compile(r"(^|/)(\.DS_Store|[^/]*\.sw[a-p]|[^/]*~)$")  # Finder and editor strays
 
 
-def _exact_forge_cli(argv: List[str], cwd: str) -> bool:
-    """`python3 .claude/scripts/forge/forge.py …` run from the project root
+def _exact_forge_cli(segment: str, cwd: str) -> bool:
+    """`python3 .claude/scripts/forge/forge.py <loop subcommand> …` — judged on
+    the segment's raw words, before redirects are dropped (`python3 '>x' …`
+    runs the file `>x`) — run from the project root
     (elsewhere the relative path is whatever that folder holds), with
     forge.py tracked and nothing under .claude/scripts/ differing from the
     commit: .claude/ is no-delete, not read-only, so an edited forge.py or a
@@ -393,7 +398,12 @@ def _exact_forge_cli(argv: List[str], cwd: str) -> bool:
     gets through, like any file it writes and runs through an allowed tool
     (ARCHITECTURE.md: the boundary against a determined agent is the sandbox)."""
     root = os.environ.get("CLAUDE_PROJECT_DIR", "")
-    if argv[:2] != FORGE_CLI or not root or os.path.realpath(cwd) != os.path.realpath(root):
+    try:
+        words = shlex.split(segment)
+    except ValueError:
+        return False
+    if words[:2] != FORGE_CLI or len(words) < 3 or words[2] not in FORGE_SUBCOMMANDS \
+            or not root or os.path.realpath(cwd) != os.path.realpath(root):
         return False
     try:
         def git(*a: str) -> subprocess.CompletedProcess:
@@ -416,7 +426,8 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
     "allow" only when every command is allowlisted and simple.
     """
     try:
-        parsed = [_argv(seg) for seg in _scan(command)]
+        segments = _scan(command)
+        parsed = [_argv(seg) for seg in segments]
     except ValueError as exc:
         return [], "block", f"Could not parse command for security validation ({exc})"
 
@@ -434,7 +445,7 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         runner_sub = RUNNER_SUBCOMMANDS.get(name, set()).intersection(args)
         if "/" in argv[0]:
             asks.append(f"{argv[0]} runs a file by path, not the allowlisted command")
-        elif name in CODE_RUNNERS and not (len(parsed) == 1 and _exact_forge_cli(argv, cwd or os.getcwd())):
+        elif name in CODE_RUNNERS and not (len(parsed) == 1 and _exact_forge_cli(segments[0], cwd or os.getcwd())):
             asks.append(f"{name} runs code the hook cannot check")
         elif runner_sub:
             asks.append(f"{name} {sorted(runner_sub)[0]} runs code the hook cannot check")

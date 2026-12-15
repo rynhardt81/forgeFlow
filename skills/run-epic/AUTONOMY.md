@@ -38,7 +38,7 @@ The block tells the model not to ask; the permission rules make sure the runner 
 - **Widen** with the exact commands in `git config forge.check.typecheck|lint|test` — a shipped file cannot know them. At Step 1 the run prints each configured check command; for one no allow rule covers, it prints the line to add (`"Bash(bun test *)"`) as part of the drain plan the user confirms.
 - **Narrow** with an `ask` rule for any step the project wants a person to see. A push of any branch other than `feature/…` or `fix/…` already asks, whatever the default branch is called.
 
-**With `/damage-control` installed**, its hook asks on `python3`, `uv run` and multi-line commands whatever these rules allow, except the exact forge CLI run from the project root while `.claude/scripts/` matches the commit. A project that installed damage-control before this change re-runs `/damage-control install` to get it.
+**With `/damage-control` installed**, its hook asks on `python3`, `uv run` and multi-line commands whatever these rules allow, except the exact forge CLI with the loop's subcommands (`task`, `epic`, `merge-tier`, `memory`) run from the project root while `.claude/scripts/` matches the commit. A project that installed damage-control before this change re-runs `/damage-control install` to get it.
 
 ## What it does not do
 
