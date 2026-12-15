@@ -579,45 +579,82 @@ def _routine_form(words: List[str], cwd: str, root: str) -> str:
     return f"{name} is not a routine step"
 
 
+def _expands(segment: str) -> bool:
+    """A `$` the shell expands: outside single quotes and not escaped. A value
+    the hook cannot see can be a sed script (`w file`) or an option (`-v`)."""
+    quote, i = "", 0
+    while i < len(segment):
+        ch = segment[i]
+        if quote == "'":
+            quote = "" if ch == "'" else quote
+        elif ch == "\\":
+            i += 1
+        elif ch == "$":
+            return True
+        elif ch in "'\"":
+            quote = "" if quote == ch else (quote or ch)
+        i += 1
+    return False
+
+
 def _pipe_filter(segment: str, argv: List[str]) -> bool:
-    """A text filter a routine step may feed: no `$`, redirect or glob, which
-    could hide an option (`rg x *` with a file named `--pre=sh`)."""
-    masked = _mask_quotes(segment)
-    return (bool(argv) and argv[0] in PIPE_FILTERS and not any(c in masked for c in "$<>")
-            and not _globbed_words(segment))
+    """A text filter a routine step may feed: no expanded `$`, glob or
+    redirect but `2>&1` / `>/dev/null`, any of which could hide an option
+    (`rg x *` with a file named `--pre=sh`)."""
+    masked = re.sub(r"\d*>&\d|\d*>>?\s*/dev/null", "", _mask_quotes(segment))
+    return (bool(argv) and argv[0] in PIPE_FILTERS and not _expands(segment)
+            and not any(c in masked for c in "<>") and not _globbed_words(segment))
 
 
 # T999: sed reads its files and prints; a script that writes (w, W, s///w),
 # reads another file (r, R) or runs one (e, s///e) asks, and -i is refused.
-# Addresses: a line number, $, or /regex/, optionally a range and `!`.
-_SED_ADDR = r"(?:\d+|\$|/(?:[^/\\]|\\.)*/I?)"
-_SED_SIMPLE = re.compile(rf"^(?:{_SED_ADDR}(?:,{_SED_ADDR})?)?\s*!?\s*")
+# Addresses: a line number, `first~step`, $, or /regex/, optionally a range
+# (`,addr`, `,+N`, `,~N`) and `!`.
+_SED_ADDR = r"(?:\d+~\d+|\d+|\$|/(?:[^/\\\n]|\\.)*/I?)"
+_SED_ADDRS = re.compile(rf"(?:{_SED_ADDR}(?:\s*,\s*(?:{_SED_ADDR}|[+~]\d+))?)?\s*!?\s*")
 _SED_PRINT = set("pdqQ=lnNPDhHgGx")  # print, delete, quit, pattern and hold space
 _SED_FLAGS = set("gpiImM0123456789")
 
 
-def _sed_command_ok(cmd: str) -> bool:
-    body = cmd[_SED_SIMPLE.match(cmd).end():]
-    if len(body) == 1 and body in _SED_PRINT:
-        return True
-    if body[:1] not in ("s", "y") or len(body) < 2 or body[1] in "\\\n ":
-        return False
-    delim, parts, cur, i = body[1], [], "", 2
-    while i < len(body) and len(parts) < 2:
-        if body[i] == "\\":
-            cur += body[i:i + 2]
-            i += 2
+def _sed_script_ok(script: str) -> bool:
+    """Every command in the script only prints, read left to right so a `;`
+    inside `s/;/,/` or a regex address is not a separator. `a`/`i`/`c` take
+    the rest as text (GNU one-liners), which is only printed."""
+    i, n = 0, len(script)
+    while i < n:
+        if script[i] in " \t;{}":
+            i += 1
             continue
-        if body[i] == delim:
-            parts.append(cur)
-            cur = ""
+        i = _SED_ADDRS.match(script, i).end()
+        if i >= n:
+            return False
+        c = script[i]
+        if c == "{":
+            i += 1
+            continue
+        if c in "aic":
+            return True
+        if c in _SED_PRINT:
+            i += 1
+        elif c in "sy" and i + 1 < n and script[i + 1] not in "\\\n ;{}":
+            delim, parts, i = script[i + 1], 0, i + 2
+            while i < n and parts < 2:
+                if script[i] == "\\":
+                    i += 2
+                    continue
+                parts += script[i] == delim
+                i += 1
+            if parts < 2:  # pattern and replacement, each closed by the delimiter
+                return False
+            while c == "s" and i < n and script[i] in _SED_FLAGS:
+                i += 1
         else:
-            cur += body[i]
-        i += 1
-    if len(parts) < 2:  # pattern and replacement, each closed by the delimiter
-        return False
-    flags = body[i:]
-    return set(flags) <= _SED_FLAGS
+            return False
+        while i < n and script[i] in " \t":
+            i += 1
+        if i < n and script[i] not in ";}":  # `pw file`, `s/a/b/w file`, `s/a/b/e`
+            return False
+    return True
 
 
 def _sed_parts(args: List[str]) -> Dict[str, Any]:
@@ -634,13 +671,13 @@ def _sed_parts(args: List[str]) -> Dict[str, Any]:
             break
         if a.startswith("--"):
             key, has_value = a.split("=", 1)[0], "=" in a
-            if key.startswith("--in-place") or (len(key) >= 5 and "--in-place".startswith(key)):
+            if key.startswith("--in-place") or (len(key) >= 3 and "--in-place".startswith(key)):
                 in_place = True
             elif key == "--expression":
                 scripts.append(a.split("=", 1)[1] if has_value else nxt)
                 i += 0 if has_value else 1
             elif key not in ("--quiet", "--silent", "--regexp-extended", "--null-data", "--unbuffered",
-                             "--separate", "--posix", "--sandbox"):
+                             "--separate", "--posix", "--sandbox", "--debug", "--version", "--help"):
                 why = why or f"sed {key} is not on the safe option list"
         elif a.startswith("-") and len(a) > 1:
             for j, c in enumerate(a[1:], start=1):
@@ -658,7 +695,7 @@ def _sed_parts(args: List[str]) -> Dict[str, Any]:
         i += 1
     if not scripts:
         scripts, positionals = positionals[:1], positionals[1:]
-    if not why and not all(_sed_command_ok(c.strip()) for s in scripts for c in s.split(";") if c.strip()):
+    if not why and not all(_sed_script_ok(script) for script in scripts):
         why = "this sed script writes, reads another file or runs a command (w, r, e)"
     return {"scripts": scripts, "files": positionals, "in_place": in_place, "why": why}
 
@@ -792,7 +829,7 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         asks.append("zsh ${~…} turns on glob substitution, which can run code")
     if _ZSH_RANGE.search(_mask_quotes(command)):
         asks.append("zsh reads <N-M> as a glob of numbered files, not as redirects")
-    for argv, env in parsed:
+    for seg, (argv, env) in zip(segments, parsed):
         asks += [f"setting {v} is not on the safe environment list" for v in env if not SAFE_ENV.match(v)]
         if not argv:
             continue
@@ -817,6 +854,8 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
             reason = _safe_sub_reason(name, args)
             if reason:
                 asks.append(reason)
+        if name in ("sed", "sort", "printf") and _expands(seg):
+            asks.append(f"a variable in {name}: its value can be a script or an option the hook cannot see")
         if name == "sort" and not _sort_ok(args):
             asks.append("a sort option not on the safe list (-o writes a file, --files0-from reads a list of them)")
         if name == "sed":
@@ -1549,8 +1588,9 @@ def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[
     for zero_path in zero_access_paths:
         if is_glob_pattern(zero_path):
             # Ending where a name ends (T998): `json.dumps` and `json.dump(`
-            # are not `*.dump` files; `cat db.dump` and `'x.dump'` are.
-            glob_regex = glob_to_regex(zero_path) + r"(?=$|[\s'\"/;|&<>)\\])"
+            # are not `*.dump` files; `cat db.dump`, `'x.dump'` and curl's
+            # `@id.pem,notes.txt` (a comma separates file names) are.
+            glob_regex = glob_to_regex(zero_path) + r"(?![\w.(-])"
             try:
                 if re.search(glob_regex, command, re.IGNORECASE):
                     return True, False, f"Blocked: zero-access pattern {zero_path}"
