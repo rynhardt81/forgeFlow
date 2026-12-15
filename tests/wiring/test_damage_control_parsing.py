@@ -207,6 +207,10 @@ def test_through_the_hook_process(project):
     "echo 'gh auth token' >! .git/hooks/pre-commit",
     "echo x >! .git/config",
     "echo x >! CLAUDE.md",
+    "echo x > ! .claude/settings.json",
+    "rm >! -rf src",
+    "rm > ! -rf src",
+    "echo x >'!'.git/config",
 ])
 def test_zsh_clobber_redirects_meet_the_write_rules(cmd):
     """zsh's `>!` writes even with noclobber; the hook read `!` as the target."""
