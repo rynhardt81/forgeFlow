@@ -1123,6 +1123,22 @@ def cmd_memory_reindex(args, project_root: Path) -> int:
     return 0
 
 
+def cmd_damage_control_review(args, project_root: Path) -> int:
+    """T1008: damage-control's logged asks, grouped by shape."""
+    import damage_control_rules
+
+    print(damage_control_rules.review(project_root))
+    return 0
+
+
+def cmd_damage_control_approve(args, project_root: Path) -> int:
+    """T1008: approve logged shapes, from a person's own terminal."""
+    import damage_control_rules
+
+    return damage_control_rules.approve(project_root, args.rows, args.all,
+                                        sys.stdin.isatty() and sys.stdout.isatty())
+
+
 def cmd_doctor(args, project_root: Path) -> int:
     """Read-only install health check — see scripts/forge/doctor.py."""
     import doctor
@@ -1571,6 +1587,21 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     mem_re.set_defaults(func=cmd_memory_reindex)
+
+    # damage-control — review logged asks and approve routine shapes (T1008)
+    dcg = sub.add_parser("damage-control", help="Review damage-control's logged asks; approve routine shapes")
+    dc_sub = dcg.add_subparsers(dest="action", required=True)
+    dc_sub.add_parser("review", help="Group the ask log by command shape, most frequent first"
+                      ).set_defaults(func=cmd_damage_control_review)
+    dca = dc_sub.add_parser(
+        "approve", help="Approve shapes from `review` (a person, in their own terminal)",
+        description=("Writes the chosen shapes to .claude/hooks/damage-control/approved.local.json "
+                     "after you type yes; each then runs without asking. A pipe into a shell or "
+                     "runner, a delete outside the project, ~/.ssh, a .env file and hidden code "
+                     "can never be approved."))
+    dca.add_argument("rows", nargs="*", type=int, help="row numbers from review")
+    dca.add_argument("--all", action="store_true", help="every row that can be approved")
+    dca.set_defaults(func=cmd_damage_control_approve)
 
     # doctor — read-only install health check
     doc = sub.add_parser(

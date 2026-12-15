@@ -349,6 +349,9 @@ zeroAccessPaths:
 # READ-ONLY PATHS - Can read, but not write/edit/delete
 # ---------------------------------------------------------------------------
 readOnlyPaths:
+  # T1008: rules a person approved; only `forge damage-control approve` writes them
+  - .claude/hooks/damage-control/approved.local.json
+  - .claude/damage-control/   # T1008: the ask log the approvals are made from
   # System Directories
   - /etc/
   - /usr/

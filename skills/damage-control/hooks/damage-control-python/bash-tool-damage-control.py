@@ -1855,6 +1855,250 @@ def _temp_heredoc(command: str) -> bool:
 
 
 # ============================================================================
+# ASK LOG AND APPROVED SHAPES (T1008)
+# ============================================================================
+
+# Every ask is appended to <project>/.claude/damage-control/asks.jsonl as the
+# command's shape (names, subcommands and option names; every value a
+# placeholder, so no secret and no file content) and the reason. A person
+# groups them with `forge damage-control review` and approves the routine ones
+# in one go (`approve`, from their own terminal); approved shapes live in
+# .claude/hooks/damage-control/approved.local.json, which a refresh keeps and
+# the agent's tools cannot write (readOnlyPaths). An approved shape turns that
+# ask into an allow. It never touches a block, and a command in a dangerous
+# class (_danger) always asks, whatever was approved.
+ASK_LOG = Path(".claude") / "damage-control" / "asks.jsonl"
+APPROVED = Path(".claude") / "hooks" / "damage-control" / "approved.local.json"
+ASK_LOG_MAX = 5_000_000  # bytes; past it the log rolls over to asks.jsonl.1
+# Tools whose first words name what runs (`gh pr view`, `bun run lint`).
+SUBCOMMAND_TOOLS = {"git", "gh", "bun", "npm", "pnpm", "yarn", "npx", "bunx", "supabase", "docker",
+                    "docker-compose", "uv", "poetry", "pip", "pip3", "cargo", "go", "kubectl", "terraform"}
+_SUBCOMMAND = re.compile(r"[a-z][a-z0-9:-]{0,29}")
+_SHAPE_TOKEN = re.compile(r"\d*>>?&?\d*-?|&>>?|<<<?|\d*<|\|\||&&|\|&?|;|&|\(|\)|[^\s|&;<>()]+")
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "source", ".", "exec"}
+_RUNS_INPUT = CODE_RUNNERS | _SHELLS | {"xargs", "env", "sudo", "su", "nohup", "nice", "parallel", "time"}
+_DELETERS = {"rm", "rmdir", "unlink", "shred", "mv", "trash"}
+
+
+def _placeholder(word: str) -> str:
+    if word.isdigit():
+        return "<n>"
+    if "$" in word:
+        return "<var>"
+    if "Q" in word and set(word) <= {"Q"}:
+        return "<str>"
+    if "/" in word or "." in word or word.startswith("~"):
+        return "<path>"
+    return "<arg>"
+
+
+def command_shape(command: str) -> str:
+    """`gh pr view 12 --json body | tail -8` → `gh pr view <n> --json <arg> | tail -<n>`.
+    Judged on the quote-masked text, so a quoted value is one `<str>`; a
+    multi-line command keeps only its first line's shape."""
+    first, _, rest = command.partition("\n")
+    masked = _mask_quotes(first)
+    out: List[str] = []
+    word_no, name, subs = 0, "", 0
+    for tok in _SHAPE_TOKEN.findall(masked):
+        if tok in ("|", "||", "&&", ";", "&", "|&", "(", ")"):
+            out.append(tok)
+            word_no, name, subs = 0, "", 0
+            continue
+        if re.fullmatch(r"\d*>>?&?\d*-?|&>>?|<<<?|\d*<", tok):
+            out.append(tok)
+            continue
+        if out and re.fullmatch(r"\d*>>?|&>>?|\d*<", out[-1]) and tok == "/dev/null":
+            out.append(tok)
+            continue
+        if word_no == 0 and _ASSIGN.match(tok):
+            out.append(tok.split("=", 1)[0] + "=<v>")
+            continue
+        if word_no == 0:
+            # A program named by path stays as written (`./bun` is not `bun`).
+            name = tok if re.fullmatch(r"[\w.+-]+", tok) and "Q" not in tok else "<cmd>"
+            out.append(name)
+            word_no = 1
+            continue
+        word_no += 1
+        if word_no == 2 and name in ("python3", "python") and tok == FORGE_CLI[1]:
+            out.append(tok)  # the framework's CLI: its subcommands name what runs
+            name = tok
+            continue
+        if tok == "--":
+            out.append(tok)
+            subs = 3
+            continue
+        if tok.startswith("--"):
+            key, eq, _ = tok.partition("=")
+            key = key if re.fullmatch(r"--[a-z][a-z0-9-]*", key) else "--<opt>"
+            out.append(key + ("=<v>" if eq else ""))
+            subs = 3
+        elif tok.startswith("-") and len(tok) > 1:
+            out.append(tok if re.fullmatch(r"-[A-Za-z]{1,3}", tok) else
+                       "-<n>" if tok[1:].isdigit() else "-<opt>")
+            subs = 3
+        elif name in SUBCOMMAND_TOOLS | {".claude/scripts/forge/forge.py"} and subs < 2 and _SUBCOMMAND.fullmatch(tok):
+            out.append(tok)
+            subs += 1
+        else:
+            out.append(_placeholder(tok))
+            subs = 3
+    shape = re.sub(r"(<\w+>)(?: \1)+", r"\1…", " ".join(out))
+    return shape + (" <more lines>" if rest else "")
+
+
+def _danger(command: str, cwd: str, root: str) -> str:
+    """Why an ask in this command can never be approved away, or "". The
+    owner's never-approvable classes: code the hook cannot see, a pipe into a
+    shell or other runner, a delete outside the project, ~/.ssh, a .env file."""
+    if any(h in command for h in HIDDEN_CODE) or "\n" in command or _GLOB_SUBST.search(command):
+        return "it runs code the hook cannot see"
+    if ".ssh" in command:
+        return "it names ~/.ssh"
+    if ".env" in command:
+        return "it names a .env file"
+    try:
+        segments = _scan(command)
+    except ValueError:
+        return "it cannot be parsed"
+    masked = _mask_quotes(command)
+    # Any pipe: every later part must be a text filter (a pipe into anything
+    # else can be a shell: `| 2>&1 bash`, `| (python3)`, `| uv run python -`).
+    if re.search(r"(?<!\|)\|(?!\|)", masked):
+        for seg in segments[1:]:
+            try:
+                argv, _env = _argv(seg)
+            except ValueError:
+                return "it cannot be parsed"
+            if argv and os.path.basename(argv[0]) not in PIPE_FILTERS:
+                return "it pipes into something other than a text filter (tail, head, wc, grep, rg)"
+    for seg in segments:
+        try:
+            words = shlex.split(seg)
+            _words, redirects = _tokens(seg)
+        except ValueError:
+            return "it cannot be parsed"
+        if words and _ASSIGN.match(words[0]):
+            return "it sets an environment variable (NODE_OPTIONS, PATH …), which the shape does not show"
+        for op, target in redirects:
+            if ">" in op and target != "/dev/null" and (
+                    any(c in target for c in "$~*?[{") or _outside(os.path.realpath(os.path.join(cwd, target)), root)):
+                return "it writes a file outside the project (or one the hook cannot resolve)"
+        while words and (_ASSIGN.match(words[0]) or words[0] in KEYWORDS_DROP):
+            words.pop(0)
+        if not words:
+            continue
+        name = os.path.basename(words[0])
+        if name in ("timeout", "gtimeout", "time", "env", "nice", "nohup", "command", "builtin", "exec", "sudo",
+                    "doas", "su", "xargs", "watch", "script", "stdbuf", "setsid", "flock", "caffeinate", "unbuffer"):
+            return "it wraps another command, which the shape cannot pin down"
+        if "/" in words[0]:
+            return "it runs a file by path, which the agent can rewrite"
+        if name in _SHELLS:
+            return "it runs a shell"
+        # A shape cannot tell these apart, so none is approvable: code runners
+        # (any script), a folder change (later paths resolve elsewhere), git
+        # with an option before its subcommand (-C dir, -c core.pager=…), a
+        # container's command, and merging, closing or deleting on GitHub.
+        if name in CODE_RUNNERS or name in ("docker", "docker-compose", "kubectl"):
+            return "it runs code or a program the shape cannot pin down"
+        if name in ("cd", "pushd", "popd"):
+            return "it changes folder, so its paths resolve where the shape cannot show"
+        if name == "git" and words[1:2] and words[1].startswith("-"):
+            return "a git option before the subcommand can run a program or work elsewhere"
+        if name == "gh" and words[1:2] == ["api"]:
+            return "a gh api call's method and path decide what it does, which the shape cannot show"
+        if name == "gh" and any(w in ("merge", "close", "delete") for w in words[1:4]):
+            return "merging, closing or deleting on GitHub stays a person's step"
+        deletes = name in _DELETERS or (name == "git" and any(w in ("rm", "clean") for w in words[1:3])) \
+            or (name == "find" and "-delete" in words)
+        if not deletes:
+            continue
+        for arg in words[1:]:
+            if arg.startswith("-") or arg in ("rm", "clean"):
+                continue
+            if any(c in arg for c in "$~*?[{") or _outside(os.path.realpath(os.path.join(cwd, arg)), root):
+                return "it deletes or moves a path outside the project (or one the hook cannot resolve)"
+    return ""
+
+
+def _redact(reason: str, command: str) -> str:
+    """The reason without any word taken from the command but plain names
+    and options (a reason can quote a path or argument)."""
+    line = command.partition("\n")[0]
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        words = []
+    # Also split on operators: `>/Users/x/y` and `2>/x` hold a path in one word.
+    words += [w for word in words + line.split() for w in re.split(r"[|&;<>()'\"]+", word)]
+    for w in sorted({w for w in words if len(w) >= 3}, key=len, reverse=True):
+        if not re.fullmatch(r"-{0,2}[a-z][a-z0-9-]*", w):
+            reason = reason.replace(w, "<arg>")
+    return reason
+
+
+def _log_ask(command: str, reason: str, cwd: str, root: str) -> None:
+    """Append the ask to the project's log; never fails the hook."""
+    try:
+        log = Path(root) / ASK_LOG
+        log.parent.mkdir(parents=True, exist_ok=True)
+        ignore = log.parent / ".gitignore"
+        if not ignore.exists():
+            ignore.write_text("# damage-control's ask log is local to this machine\n*\n")
+        if log.exists() and log.stat().st_size > ASK_LOG_MAX:
+            log.replace(log.with_name(log.name + ".1"))
+        import datetime
+        entry = {"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                 "shape": command_shape(command), "reason": _redact(reason, command),
+                 "danger": _danger(command, cwd, root)}
+        fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (json.dumps(entry) + "\n").encode())
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+
+
+def _liftable(command: str, config: Dict[str, Any]) -> bool:
+    """An approval lifts only the command checks' ask: not one from the path
+    rules (a protected or unresolvable path) or an `ask: true` pattern."""
+    if _path_verdict(command, config)[0]:
+        return False
+    # Nor a command that names any protected path (`sort -o <approvals file> x`
+    # shares a shape with `sort -o sorted.txt x`).
+    root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    protected = (config.get("zeroAccessPaths", []) + config.get("readOnlyPaths", [])
+                 + config.get("noDeletePaths", []))
+    try:
+        for seg in _scan(command):
+            words, redirects = _tokens(seg)
+            if _hit(words[1:] + [t for _, t in redirects], protected, os.getcwd(), root):
+                return False
+    except ValueError:
+        return False
+    for item in config.get("bashToolPatterns", []):
+        try:
+            if item.get("ask") and re.search(item.get("pattern", ""), command, re.IGNORECASE | re.DOTALL):
+                return False
+        except re.error:
+            return False
+    return True
+
+
+def _approved(command: str, cwd: str, root: str) -> bool:
+    """The command's shape is one a person approved, and it is in no dangerous class."""
+    try:
+        data = json.loads((Path(root) / APPROVED).read_text(encoding="utf-8"))
+        shapes = {r["shape"] for r in data.get("approved", []) if isinstance(r, dict) and isinstance(r.get("shape"), str)}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+    return command_shape(command) in shapes and not _danger(command, cwd, root)
+
+
+# ============================================================================
 # MAIN COMMAND CHECKER
 # ============================================================================
 
@@ -1878,6 +2122,13 @@ def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[
     # 1. ALLOWLIST CHECK (deny by default) — every command that would run,
     # including substitutions, `sh -c`, `find -exec`; unvalidatable inline
     # code asks (S1).
+    # T1008: approving rules is a person's step, in their own terminal; judged
+    # on the shell's words, so quoting (`"app"rove`) cannot hide it.
+    # Quotes and backslashes removed, so `"app"rove`, `appro\ve` and a nested
+    # `sh -c "…"` read as written; `approved.local.json` is not the step.
+    bare = re.sub(r"[\\'\"]", "", command)
+    if re.search(r"damage-control\W+approve(?!d)", bare):
+        return True, False, "Blocked: forge damage-control approve runs only in your own terminal"
     if _CLOBBER.search(_mask_quotes(command)):
         return True, False, "Blocked: a clobber redirect (>!, >|) — bash and zsh read it differently; use >"
     commands, verdict, launch_reason = analyze_command(command, allowed_commands, cwd)
@@ -1990,7 +2241,16 @@ def main() -> None:
         sys.exit(0)
 
     # The Bash call's own folder (the envelope's cwd), for the forge CLI check.
-    is_blocked, should_ask, reason = check_command(command, config, str(input_data.get("cwd") or ""))
+    cwd = str(input_data.get("cwd") or "")
+    is_blocked, should_ask, reason = check_command(command, config, cwd)
+    root = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    if should_ask and not is_blocked and root:
+        # The path rules resolve against the hook's own folder: lift only when
+        # the Bash call runs there too.
+        same = os.path.realpath(cwd or os.getcwd()) == os.path.realpath(os.getcwd())
+        if same and _approved(command, cwd or os.getcwd(), os.path.realpath(root)) and _liftable(command, config):
+            sys.exit(0)  # a shape a person approved (T1008)
+        _log_ask(command, reason, cwd or os.getcwd(), os.path.realpath(root))
 
     if is_blocked:
         print(f"SECURITY: {reason}", file=sys.stderr)
