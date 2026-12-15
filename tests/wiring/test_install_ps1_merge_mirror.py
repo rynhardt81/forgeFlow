@@ -1,12 +1,13 @@
 """T984: install.ps1 merges settings.json exactly as install.sh does.
 
 install.ps1 kept an older merge: it replaced each hook event with the
-framework's list (dropping a project's own hooks, damage-control's included),
+framework's list (dropping a project's own hooks outside .claude/hooks/),
 merged only the allow tier (ask and deny rules never reached Windows
 consumers) and never retired a withdrawn rule (`Edit(.claude/**)`, `awk`
 stayed). It now runs install.sh's merge block verbatim, so the merge tests
-(test_settings_merge_tiers.py, test_settings_merge_preserves_project_hooks.py,
-test_refresh_keeps_damage_control.py) cover Windows too. This pins the copy.
+(test_settings_merge_tiers.py, test_settings_merge_preserves_project_hooks.py)
+cover Windows too, and a later change to install.sh's block (T995 keeping
+damage-control's entries) must reach install.ps1 or this test fails.
 """
 
 from __future__ import annotations
@@ -42,8 +43,10 @@ def test_install_ps1_runs_install_shs_merge_block_verbatim():
 
 
 def test_the_block_survives_a_powershell_single_quoted_here_string():
-    """A line starting with '@ would end the here-string early."""
+    """A line starting with '@ would end the here-string early, and PowerShell
+    re-encodes the piped text with $OutputEncoding: only ASCII is safe."""
     assert not any(line.startswith("'@") for line in sh_block().split("\n"))
+    assert sh_block().isascii()
 
 
 def test_the_merge_reads_and_writes_utf8(tmp_path):

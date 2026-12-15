@@ -648,7 +648,7 @@ for event, entries in fw_hooks.items():
 
 # Prune wiring the framework dropped. Setting per-event never removes an event
 # the framework no longer ships, so a cut hook left its entry behind while the
-# cut-paths sweep deleted the script underneath it — wiring pointing at nothing,
+# cut-paths sweep deleted the script underneath it -- wiring pointing at nothing,
 # firing every session.
 #
 # Scoped deliberately: only entries whose command references a path under
@@ -691,7 +691,7 @@ for event in list(pr_hooks):
     if kept_matchers or not removed_here:
         # An event that was already empty stays. PreCompact and Stop ship as []
         # on purpose; deleting them would drop framework config, and the next
-        # merge re-adds them — churn in a tracked file on every refresh.
+        # merge re-adds them -- churn in a tracked file on every refresh.
         if kept_matchers:
             pr_hooks[event] = kept_matchers
     else:
@@ -702,7 +702,7 @@ for _c in _pruned:
     print(f"  pruned dead hook wiring: {_c}", file=sys.stderr)
 # Union every permission tier, not an enumerated pair. The earlier version
 # listed allow and deny by name and silently dropped "ask" when it was added
-# to the framework template — a rule applied at one site and missed at its
+# to the framework template -- a rule applied at one site and missed at its
 # sibling. Iterating the framework's own tiers means a new tier ships by
 # existing, with no second site to remember.
 fw_perms = framework.get("permissions", {})
@@ -716,7 +716,7 @@ for tier, entries in fw_perms.items():
             target.append(p)
 
 # Withdrawn rules. The union above can only ever ADD, so a rule the framework
-# drops survives in every consumer forever — that is how a blanket deny on
+# drops survives in every consumer forever -- that is how a blanket deny on
 # dist/ outlived its removal and kept blocking documentation. The framework
 # names what it retired; nothing else is removed, so consumer rules are safe.
 for tier, retired in (framework.get("_retired_permissions") or {}).items():
@@ -739,7 +739,11 @@ for plugin, on in (framework.get("enabledPlugins") or {}).items():
 Path(sys.argv[2]).write_text(json.dumps(project, indent=2) + "\n", encoding="utf-8")
 '@
         $merge | & $script:PYTHON.Source - $fw $pr
-        Say-Ok "Merged hooks & permissions into .claude/settings.json"
+        if ($LASTEXITCODE -ne 0) {
+            Say-Warn "settings.json merge failed (python exit $LASTEXITCODE) -- .claude/settings.json left as it was"
+        } else {
+            Say-Ok "Merged hooks & permissions into .claude/settings.json"
+        }
     } else {
         Copy-Item -Path $fw -Destination $pr -Force
         Say-Ok "Installed .claude/settings.json"
