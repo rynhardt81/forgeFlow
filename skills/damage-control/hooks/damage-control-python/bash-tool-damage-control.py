@@ -447,8 +447,6 @@ SUPABASE_SAFE = {
 SUPABASE_ANY = ({"--debug", "--yes"}, {"-o", "--output"})
 PACKAGE_RUNNERS = {"bunx", "npx"}  # and `bun x`
 ROUTINE = {"gh", "supabase", "playwright"} | PACKAGE_RUNNERS
-# A bare package name: no version, scope, path or URL (bunx/npx fetch those).
-_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 LOCKFILES = ("bun.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock")  # bun.lockb is binary: asks
 
 
@@ -511,10 +509,9 @@ def _routine_form(words: List[str], cwd: str, root: str, allowed: set) -> str:
         return "bun run: only a script named in this folder's package.json runs unprompted"
     if name in PACKAGE_RUNNERS or (name == "bun" and args[:1] == ["x"]):
         tool = args[1:] if name == "bun" else args
-        if not tool or not _PACKAGE.match(tool[0]):
-            return f"{name}: an option, version or path before the package can change what runs"
-        if not _in_lockfile(tool[0], root):
-            return f"{name} {tool[0]}: not a package in the project's lockfile"
+        # An option, a version, a path or a URL is never a lockfile entry's name.
+        if not tool or not _in_lockfile(tool[0], root):
+            return f"{name}: only a package named in the project's lockfile runs unprompted"
         # The tool is judged by its own rules: `bunx supabase db push` asks.
         _, inner, why = analyze_command(shlex.join(tool), allowed, cwd)
         return "" if inner == "allow" else f"{name} {tool[0]}: {why or 'not allowlisted'}"
