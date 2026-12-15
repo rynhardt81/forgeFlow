@@ -602,7 +602,7 @@ def cmd_merge_tier(args, project_root: Path) -> int:
 _REVIEWED = re.compile(r"^(?:[-*] )?Review: clean at ([0-9a-f]{7,40})\b", re.MULTILINE)
 _SECOND_REVIEWED = re.compile(r"^(?:[-*] )?Second review: clean at ([0-9a-f]{7,40})\b", re.MULTILINE)
 # A ticket ID in a branch name or title (T42, T1005), not a digit-run inside another.
-_TASK_ID = re.compile(r"(?<![A-Za-z0-9])T[0-9]+(?![0-9])")
+_TASK_ID = re.compile(r"(?<![A-Za-z0-9])T[0-9]+")  # greedy: T1011 is never T101
 
 
 @_cli_errors()
