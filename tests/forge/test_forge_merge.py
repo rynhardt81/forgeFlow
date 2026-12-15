@@ -311,3 +311,9 @@ def test_every_ticket_the_pr_names_counts(tmp_path, repo):
     head = change(repo, "docs/guide.md")
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), title="T101 + T102: guide and token")
     assert proc.returncode != 0 and "tier 3" in proc.stderr and not merged(calls)
+
+
+def test_a_short_head_id_is_refused_even_when_the_body_cites_it(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head[:7], pr_body=body(head))
+    assert proc.returncode != 0 and not merged(calls)
