@@ -115,6 +115,10 @@ ZSH_CODE = '"${(e)${:-${(#):-36}${(#):-40}touch PWNED${(#):-41}}}"'
     """echo ${~:-"*(e:touch p3:)"}""",  # zsh GLOB_SUBST runs the glob qualifier
     """echo ${~${:-"*(e:touch p1:)"}}""",
     'for a in "*(e:touch p2:)"; do echo $~a; done',
+    'a="*(e:touch p2:)"; echo ${^~a}',
+    'a="*(e:touch p4:)"; echo $^~a',
+    'echo ${=~a}',
+    'echo $=~a',
     "echo '${(e)x}'",  # over-asks: literal in single quotes, matched as text like '$('
 ])
 def test_parameter_flags_that_evaluate_ask(cmd):
