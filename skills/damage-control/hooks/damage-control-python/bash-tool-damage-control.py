@@ -721,7 +721,8 @@ def _sed_brackets_ok(script: str) -> bool:
 
 def _sed_script_ok(script: str) -> bool:
     """Every command in the script only prints, read left to right so a `;`
-    inside `s/;/,/` or a regex address is not a separator; a newline is one.
+    inside `s/;/,/` or a regex address is not a separator; a newline is one
+    (the address reader skips it as white space).
     `a`/`i`/`c` take the rest of their line as text, which is only printed,
     and a line ending in an odd number of backslashes carries the text on
     (`1a\\` then the text on the next line, BSD's form): reading resumes on
@@ -730,7 +731,7 @@ def _sed_script_ok(script: str) -> bool:
         return False
     i, n = 0, len(script)
     while i < n:
-        if script[i] in " \t\n;{}":
+        if script[i] in " \t;{}":
             i += 1
             continue
         i = _SED_ADDRS.match(script, i).end()
