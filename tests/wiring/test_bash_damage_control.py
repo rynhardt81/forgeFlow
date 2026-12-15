@@ -678,3 +678,26 @@ def test_forge_cli_new_files_fail_closed(tmp_path, make):
     else:
         (cli / "json").write_text("x")
     assert verdict(f"{FORGE_CLI} task ls") == "ask", make
+
+
+@pytest.mark.parametrize("cmd", [
+    # adversarial review of T986: a QUOTED redirect-looking word is python's
+    # script to bash, but the scanner dropped it as a redirect
+    "python3 '>x' .claude/scripts/forge/forge.py task ls",
+    "python3 '2>x' .claude/scripts/forge/forge.py task ls",
+    'python3 ">x" .claude/scripts/forge/forge.py task ls',
+    # only the subcommands the loop uses: preflight runs .forge/venv/bin/python
+    f"{FORGE_CLI} preflight enable-git-hook", f"{FORGE_CLI} dashboard", f"{FORGE_CLI} doctor",
+    f"{FORGE_CLI} agent heartbeat main", f"{FORGE_CLI}", f"{FORGE_CLI} --help",
+])
+def test_forge_cli_exemption_reads_the_raw_words_and_known_subcommands(tmp_path, cmd):
+    _forge_repo(tmp_path)
+    (tmp_path / ">x").write_text("import os\n")
+    assert verdict(cmd) != "allow", cmd
+
+
+@pytest.mark.parametrize("args", ["task ls > out.txt", "epic status E01 in_progress", "memory reindex",
+                                  "merge-tier --base main"])
+def test_forge_cli_loop_subcommands_and_real_redirects_stay_allowed(tmp_path, args):
+    _forge_repo(tmp_path)
+    assert verdict(f"{FORGE_CLI} {args}") == "allow", args
