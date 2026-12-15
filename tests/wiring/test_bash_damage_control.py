@@ -551,7 +551,7 @@ def test_the_exact_forge_cli_is_allowed(tmp_path, args):
     "/usr/bin/python3 .claude/scripts/forge/forge.py task ls",   # named by path
     "python3 -I .claude/scripts/forge/forge.py task ls",         # interpreter option first
     f"{FORGE_CLI} task ls && python3 -c 1",                       # chained
-    f"{FORGE_CLI} task ls; {FORGE_CLI} task ls",
+    f"{FORGE_CLI} task ls; python3 x.py",                         # one part asks
     f"{FORGE_CLI} task ls | sh",
     f"cd sub && {FORGE_CLI} task ls",                             # another folder's copy
     f"PYTHONPATH=evil {FORGE_CLI} task ls",                       # env prefix
@@ -563,6 +563,18 @@ def test_anything_but_the_lone_exact_forge_cli_still_asks(tmp_path, cmd):
     (tmp_path / "sub").mkdir()
     assert verdict(cmd) in ("ask", "block"), cmd
     assert verdict(cmd) != "allow", cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    f"{FORGE_CLI} task ls; {FORGE_CLI} task ls",
+    f"git add notes.txt && {FORGE_CLI} task complete T1",
+    f"{FORGE_CLI} task ls --json | tail -3",
+])
+def test_the_forge_cli_in_a_chain_of_passing_parts_is_allowed(tmp_path, cmd):
+    """T1007: a chain passes when every part would pass alone."""
+    _forge_repo(tmp_path)
+    (tmp_path / "notes.txt").write_text("x")
+    assert verdict(cmd) == "allow", cmd
 
 
 def test_forge_cli_asks_outside_the_project_root_or_without_one(tmp_path, monkeypatch):

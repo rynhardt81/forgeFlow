@@ -24,9 +24,12 @@ Every blind fix-and-retry burns a full Actions run. This reads the failed logs, 
 `/diagnose-ci [<run-id>]`. Without an id:
 
 ```bash
-gh run list --branch "$(git rev-parse --abbrev-ref HEAD)" --status failure --limit 1 --json databaseId,name,headSha
+git branch --show-current
+gh run list --branch <branch> --status failure --limit 1 --json databaseId,name,headSha
 gh run view <run-id> --log-failed
 ```
+
+Read the branch name from the first call and put it in the second: a `$(…)` inside the command makes `/damage-control` ask.
 
 No failed run → print `No failed runs to diagnose on <branch>` and stop. Over ~500 lines (matrix builds): read head, tail and a grep for the failure marker.
 
