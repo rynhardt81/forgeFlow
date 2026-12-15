@@ -236,6 +236,8 @@ NOT_ROUTINE = [
     "(cd /tmp && bun run lint)",
     "GH_TOKEN=x gh pr view 12",
     "gh pr view 12\nrm notes.txt",
+    "! supabase db push",
+    "time supabase db push",
 ]
 
 
@@ -335,3 +337,17 @@ def test_the_hook_process_uses_the_envelope_folder(project, body):
 def test_no_project_folder_asks(monkeypatch):
     monkeypatch.delenv("CLAUDE_PROJECT_DIR")
     assert verdict("gh pr view 12") == "ask"
+
+
+def test_pr_body_must_be_a_temp_md_file(project):
+    """The push gate's rule: a .md outside the temp folder (this repo's README;
+    the test project itself sits in the temp folder) or a temp file of another
+    type asks."""
+    readme = Path(__file__).resolve().parents[2] / "README.md"
+    fd, txt = tempfile.mkstemp(suffix=".txt")
+    os.close(fd)
+    try:
+        for cmd in (f"gh pr create --title x -F {readme}", f"gh pr create --title x --body-file={txt}"):
+            assert verdict(cmd) == "ask", cmd
+    finally:
+        os.unlink(txt)
