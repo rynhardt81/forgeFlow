@@ -479,6 +479,10 @@ def _routine_reason(segment: str, cwd: str) -> str:
     # asks: the lexer below cannot tell it from an operator.
     if sum(map(segment.count, "<>&")) != sum(map(masked.count, "<>&")):
         return "a quoted <, > or & in a routine step"
+    # No routine step reads input, and zsh reads `<->` / `<0-9>` as a glob of
+    # all-digit file names, not as two redirects: the word after it is an argument.
+    if "<" in masked:
+        return "input redirection or a zsh <N-M> glob in a routine step"
     root, cwd = os.path.realpath(root), os.path.realpath(cwd)
     if _outside(cwd, root):
         return "a routine step run from outside the project"

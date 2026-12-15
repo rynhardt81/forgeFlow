@@ -281,6 +281,14 @@ NOT_ROUTINE = [
     'gh pr create --title x --body "$GH_TOKEN"',
     'gh pr view "${(e)${:-${(#):-36}${(#):-40}touch PWNED${(#):-41}}}"',
     'bun run lint "${HOME}"',
+    # zsh: <-> and <N-M> are globs of all-digit names, not redirects
+    "supabase db reset --yes <-> --linked",
+    "supabase db reset --yes --version <-> --db-url postgresql://u:p@db.example.com/x",
+    "bunx playwright test <-> --output ~",
+    "supabase start -x <-> --workdir ../other",
+    "gh pr create --title <-> --repo o/r",
+    "bun run lint <0-9> x",
+    "gh pr view 12 < notes.txt",
     # globs and braces expand into words the check never sees
     "bunx playwright test *",
     "bunx playwright test e2e/*.spec.ts",
