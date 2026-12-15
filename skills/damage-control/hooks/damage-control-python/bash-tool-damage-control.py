@@ -26,6 +26,7 @@ import re
 import os
 import shlex
 import subprocess
+import tempfile
 import fnmatch
 import glob
 import itertools
@@ -420,6 +421,178 @@ def _exact_forge_cli(segment: str, cwd: str) -> bool:
     return tracked.returncode == 0 and status.returncode == 0 and not changed
 
 
+# T997: the routine steps of an unattended build on a bun + Supabase project
+# (reading PRs and CI, opening the PR, the local stack, package scripts, a
+# locked package's tool). Each runs unprompted only alone (no chain or pipe;
+# HIDDEN_CODE asks for substitutions), from inside the project, redirecting
+# only to /dev/null or inside it, and in a form listed here; anything else
+# asks. Owner's rationale: bun test already runs project code unprompted, so
+# `bun run <script>` adds no new risk; the sandbox stays the boundary against
+# a determined agent (ARCHITECTURE.md).
+GH_READS = {"pr": {"view", "checks", "diff", "list"}, "run": {"list", "view", "watch"}, "repo": {"view"}}
+# gh pr create: the push gate's flags (hooks/forge/ticket-branch-guard.py).
+GH_CREATE_BOOL = {"--fill", "-f", "--fill-first", "--fill-verbose", "--draft", "-d",
+                  "--no-maintainer-edit", "--dry-run"}
+GH_CREATE_VALUED = {"--title", "-t", "--body", "-b", "--body-file", "-F", "--base", "-B", "--label", "-l",
+                    "--assignee", "-a", "--reviewer", "-r", "--milestone", "-m", "--project", "-p"}
+# supabase: this project's local stack only, so options are listed per
+# subcommand (bool, valued); --linked, --db-url, --workdir, --project-id,
+# --all and the rest ask: they reach a cloud database or another project's.
+SUPABASE_SAFE = {
+    ("start",): ({"--ignore-health-check"}, {"-x", "--exclude"}),
+    ("status",): (set(), {"--override-name"}),
+    ("stop",): ({"--no-backup"}, set()),
+    ("db", "reset"): ({"--local", "--no-seed"}, {"--version"}),
+}
+SUPABASE_ANY = ({"--debug", "--yes"}, {"-o", "--output"})
+PACKAGE_RUNNERS = {"bunx", "npx"}  # and `bun x`
+ROUTINE = {"gh", "supabase", "playwright"} | PACKAGE_RUNNERS
+# A bare package name: no version, scope, path or URL (bunx/npx fetch those).
+_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+LOCKFILES = ("bun.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock")  # bun.lockb is binary: asks
+
+
+def _routine_reason(segment: str, cwd: str, allowed: set) -> str:
+    """"" when `segment` is a routine build step that runs unprompted, else why it asks."""
+    root = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    masked = _mask_quotes(segment)
+    # Judged on the words bash passes, not _argv's: that drops a quoted `'>'`
+    # as a redirect, hiding the word after it. A quoted or escaped < or > asks.
+    if not root or sum(map(segment.count, "<>")) != sum(map(masked.count, "<>")):
+        return "a quoted < or > in a routine step"
+    root, cwd = os.path.realpath(root), os.path.realpath(cwd)
+    if _outside(cwd, root):
+        return "a routine step run from outside the project"
+    try:
+        lex = shlex.shlex(segment, posix=True, punctuation_chars="<>&")
+        lex.whitespace_split = True
+        lex.commenters = ""
+        toks = list(lex)
+    except ValueError:
+        return "could not parse the command"
+    words: List[str] = []
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        if set(tok) <= set("<>&"):  # every < > is unquoted (checked above): a real redirect
+            if words and words[-1].isdigit() and re.search(rf"(^|\s){words[-1]}{re.escape(tok)}", masked):
+                words.pop()  # the fd of `2>`, not an argument
+            target = toks[i + 1] if i + 1 < len(toks) else ""
+            # `>&1` names a file `1` in the folder: inside the project, so it passes.
+            if target != "/dev/null" and (
+                    "$" in target or _is_glob(target)
+                    or _outside(os.path.realpath(_resolve(target, cwd)[0]), root)):
+                return f"a redirect to {target or 'nothing'} outside the project"
+            i += 2
+            continue
+        words.append(tok)
+        i += 1
+    while words and _ASSIGN.match(words[0]):
+        words.pop(0)  # SAFE_ENV is checked by the caller
+    return _routine_form(words, cwd, root, allowed) if words else "no command"
+
+
+def _routine_form(words: List[str], cwd: str, root: str, allowed: set) -> str:
+    name, args = words[0], words[1:]
+    if name == "gh":
+        if len(args) >= 2 and args[1] in GH_READS.get(args[0], ()):
+            return ""
+        if args[:2] == ["pr", "create"] and _gh_create_ok(args[2:], cwd):
+            return ""
+        return "gh: only reading PRs, runs and the repo, or a plain gh pr create, runs unprompted"
+    if name == "supabase":
+        return _supabase_reason(args)
+    if name == "playwright":
+        return "" if args[:1] == ["test"] else "playwright: only `playwright test` runs unprompted"
+    if name == "bun" and args[:1] == ["run"]:
+        script = args[1] if len(args) > 1 else ""
+        if script in _scripts(cwd):
+            return ""
+        return "bun run: only a script named in this folder's package.json runs unprompted"
+    if name in PACKAGE_RUNNERS or (name == "bun" and args[:1] == ["x"]):
+        tool = args[1:] if name == "bun" else args
+        if not tool or not _PACKAGE.match(tool[0]):
+            return f"{name}: an option, version or path before the package can change what runs"
+        if not _in_lockfile(tool[0], root):
+            return f"{name} {tool[0]}: not a package in the project's lockfile"
+        # The tool is judged by its own rules: `bunx supabase db push` asks.
+        _, inner, why = analyze_command(shlex.join(tool), allowed, cwd)
+        return "" if inner == "allow" else f"{name} {tool[0]}: {why or 'not allowlisted'}"
+    return f"{name} is not a routine step"
+
+
+def _gh_create_ok(rest: List[str], cwd: str) -> bool:
+    """The push gate's `gh pr create` form: known flags, body file a temp .md."""
+    i = 0
+    while i < len(rest):
+        t = rest[i]
+        if t in GH_CREATE_BOOL:
+            i += 1
+            continue
+        if t.startswith("--") and "=" in t:
+            (key, value), step = t.split("=", 1), 1
+        elif i + 1 < len(rest):
+            key, value, step = t, rest[i + 1], 2
+        else:
+            return False
+        if key not in GH_CREATE_VALUED or (key in ("-F", "--body-file")
+                                           and not _temp_md(os.path.join(cwd, value))):
+            return False
+        i += step
+    return True
+
+
+def _temp_md(path: str) -> bool:
+    """An existing .md file in the temp folder, resolved through symlinks
+    (`-F .env`, `-F -` or a link in /tmp to a secret asks)."""
+    real = os.path.realpath(path)
+    temps = {os.path.realpath(d) + "/" for d in ("/tmp", tempfile.gettempdir())}
+    return real.endswith(".md") and os.path.isfile(real) and real.startswith(tuple(temps))
+
+
+def _supabase_reason(args: List[str]) -> str:
+    for sub, (flags, valued) in SUPABASE_SAFE.items():
+        if tuple(args[:len(sub)]) == sub:
+            break
+    else:
+        return "supabase: only start, status, stop and db reset of the local stack run unprompted"
+    flags, valued = flags | SUPABASE_ANY[0], valued | SUPABASE_ANY[1]
+    rest, i = args[len(sub):], 0
+    while i < len(rest):
+        key, has_value = rest[i].split("=", 1)[0], "=" in rest[i]
+        if key in flags:
+            i += 1
+        elif key in valued and (has_value or (i + 1 < len(rest) and not rest[i + 1].startswith("-"))):
+            i += 1 if has_value else 2
+        else:
+            return f"supabase {' '.join(sub)} {rest[i]}: not on the local-stack option list"
+    return ""
+
+
+def _scripts(cwd: str) -> dict:
+    """The scripts of the package.json in `cwd` (bun run's own lookup)."""
+    try:
+        data = json.loads(Path(cwd, "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    scripts = data.get("scripts") if isinstance(data, dict) else None
+    return scripts if isinstance(scripts, dict) else {}
+
+
+def _in_lockfile(name: str, root: str) -> bool:
+    """A package entry of exactly `name` in the project's lockfile (bun.lock,
+    package-lock.json, pnpm or yarn), transitive ones included."""
+    n = re.escape(name)
+    entry = re.compile(rf'^\s*"{n}": \["{n}@|"node_modules/{n}":|^\s*[\'"]?/?{n}@', re.M)
+    for lockfile in LOCKFILES:
+        try:
+            if entry.search(Path(root, lockfile).read_text(encoding="utf-8")):
+                return True
+        except (OSError, UnicodeDecodeError):
+            continue
+    return False
+
+
 def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str], str, str]:
     """Returns (names, verdict, reason); verdict is "allow", "ask" or "block".
 
@@ -445,6 +618,11 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         runner_sub = RUNNER_SUBCOMMANDS.get(name, set()).intersection(args)
         if "/" in argv[0]:
             asks.append(f"{argv[0]} runs a file by path, not the allowlisted command")
+        elif name in ROUTINE or (name == "bun" and args[:1] in (["run"], ["x"])):
+            why = (_routine_reason(segments[0], cwd or os.getcwd(), allowed) if len(parsed) == 1
+                   else f"{name} runs unprompted only alone, not chained or piped")
+            if why:
+                asks.append(why)
         elif name in CODE_RUNNERS and not (len(parsed) == 1 and _exact_forge_cli(segments[0], cwd or os.getcwd())):
             asks.append(f"{name} runs code the hook cannot check")
         elif runner_sub:
@@ -939,6 +1117,11 @@ def _unquoted_brace(segment: str) -> bool:
     or `..` anywhere between them (bash brace expansion: `.e{n,x}v` is `.env`).
     Quoted text is masked, not removed, so nesting and `{a,'b'}` still count;
     over-asks on unquoted `{x}, {y}`, never under-asks."""
+    return re.search(r"\{.*(,|\.\.).*\}", _mask_quotes(segment), re.S) is not None
+
+
+def _mask_quotes(segment: str) -> str:
+    """The segment with every quoted or escaped character replaced by `Q`."""
     out, quote, i = [], None, 0
     while i < len(segment):
         ch = segment[i]
@@ -955,7 +1138,7 @@ def _unquoted_brace(segment: str) -> bool:
         else:
             out.append(ch)
         i += 1
-    return re.search(r"\{.*(,|\.\.).*\}", "".join(out), re.S) is not None
+    return "".join(out)
 
 
 def _short_has(words: List[str], letters: str) -> bool:
