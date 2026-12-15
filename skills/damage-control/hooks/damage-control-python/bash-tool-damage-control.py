@@ -25,6 +25,7 @@ import sys
 import re
 import os
 import shlex
+import subprocess
 import fnmatch
 import glob
 import itertools
@@ -787,12 +788,13 @@ def _globbed_words(segment: str) -> set:
     return out
 
 
-def _git_path_args(args: List[str]) -> Tuple[List[str], List[str]]:
-    """(paths, diffed): git's arguments that name a directory or file it reads
+def _git_path_args(args: List[str]) -> Tuple[List[str], List[str], str]:
+    """(paths, diffed, chdir): git's arguments that name a directory or file it reads
     — the values of -C/--git-dir/--work-tree, and every operand of `git diff`
     (a path outside the work tree makes it an implied --no-index, which prints
     the file). Operands after `-C` are relative to that folder, as git chdirs
-    first (`git -C src diff ../../.ssh/id_rsa`); `diffed` are those operands."""
+    first (`git -C src diff ../../.ssh/id_rsa`); `diffed` are those operands
+    and `chdir` the folder git runs in, relative to the current one."""
     out: List[str] = []
     chdir = ""  # the -C folders so far, joined: git applies each relative to the last
     i = 0
@@ -815,7 +817,18 @@ def _git_path_args(args: List[str]) -> Tuple[List[str], List[str]]:
         # `~/x` is expanded by the shell before git sees it, so it is absolute.
         diffed = [a if a.startswith("~") else os.path.join(chdir, a)
                   for a in rest if not a.startswith("-")]
-    return out + diffed, diffed
+    return out + diffed, diffed, chdir
+
+
+def _work_tree(folder: str) -> str:
+    """The git work tree `folder` is in, or "" when it is in none (then git
+    diffs any two paths file by file) or git cannot say."""
+    try:
+        top = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return os.path.realpath(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else ""
 
 
 def _outside(path: str, root: str) -> bool:
@@ -964,12 +977,15 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             globbed = _globbed_words(seg)
             operands += [a for a in args if a not in operands and a in globbed]
         elif name == "git":
-            operands, diffed = _git_path_args(args)
-            # A folder outside the repo is diffed file by file (~, .., ~/.ssh's parent),
-            # and so is any folder under --no-index (`.` holds .env).
-            for a in diffed:
-                path = _resolve(a, cwd)[0]
-                if os.path.isdir(path) and ("--no-index" in args or _outside(path, root)):
+            operands, diffed, chdir = _git_path_args(args)
+            # A folder outside git's work tree (not CLAUDE_PROJECT_DIR: `-C` can
+            # leave it) is diffed file by file (~, ..), and so is any folder
+            # under --no-index or outside every repo (`.` holds .env).
+            folders = [a for a in diffed if os.path.isdir(_resolve(a, cwd)[0])]
+            top = _work_tree(_resolve(chdir or ".", cwd)[0]) if folders else ""
+            for a in folders:
+                path = os.path.realpath(_resolve(a, cwd)[0])
+                if "--no-index" in args or not top or _outside(path, top):
                     asked = asked or f"git diff {a}: diffing a folder prints every file in it"
         else:
             operands = []
