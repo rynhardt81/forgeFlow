@@ -28,7 +28,7 @@ spec = json.load(open(os.environ["FAKE_GH_SPEC"]))
 with open(os.environ["FAKE_GH_LOG"], "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\n")
 args = sys.argv[1:]
-key = " ".join(args[:2])
+key = " ".join(args[:2]) + (" state" if args[-2:] == ["--json", "state"] else "")
 reply = spec.get(key)
 if reply is None:
     print(f"fake gh: no reply for {key}", file=sys.stderr)
@@ -76,17 +76,22 @@ def body(head: str, second: bool = False, extra: str = "") -> str:
     return "\n".join(lines + [extra]) + "\n"
 
 
-def run_merge(tmp_path, repo, *, head, pr_body, checks=None, checks_code=0, state="OPEN", draft=False,
+def run_merge(tmp_path, repo, *, head, pr_body, checks=None, state="OPEN", draft=False,
               base="main", merge_code=0, view_code=0, extra_args=(), pr="12", branch="feature/T101-x",
-              title="T101: write the guide", files=(), changed=None):
-    checks = [{"name": "test", "state": "SUCCESS", "bucket": "pass"}] if checks is None else checks
-    view = {"number": 12, "state": state, "isDraft": draft, "baseRefName": base, "headRefOid": head,
-          "headRefName": branch, "title": title, "body": pr_body, "files": [{"path": f} for f in files],
-            "changedFiles": len(files) if changed is None else changed}
+              title="T101: write the guide", files=None, changed=None, base_oid=None, after_state="OPEN"):
+    checks = [{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}] \
+        if checks is None else checks
+    if files is None:  # what GitHub would list: the PR's own diff
+        files = git(repo, "diff", "--name-only", "--no-renames", "main...HEAD").split() if head != "HEAD" else []
+    view = {"number": 12, "state": state, "isDraft": draft, "baseRefName": base,
+            "baseRefOid": base_oid or git(repo, "rev-parse", "main"), "headRefOid": head,
+            "headRefName": branch, "title": title, "body": pr_body, "files": [{"path": f} for f in files],
+            "changedFiles": len(files) if changed is None else changed, "statusCheckRollup": checks}
     spec = {
         "pr view": {"stdout": json.dumps(view), "code": view_code},
-        "pr checks": {"stdout": json.dumps(checks), "code": checks_code},
-        "pr merge": {"stdout": "merged\n", "code": merge_code},
+        "pr view state": {"stdout": json.dumps({"state": after_state})},
+        "pr merge": {"stdout": "merged\n", "stderr": "" if not merge_code else "merge failed\n",
+                     "code": merge_code},
     }
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -140,25 +145,31 @@ def test_a_tier_claimed_in_the_pr_body_is_not_used(tmp_path, repo):
     assert proc.returncode != 0 and "tier 3" in proc.stderr and not merged(calls)
 
 
-@pytest.mark.parametrize("checks,code", [
-    ([{"name": "test", "state": "FAILURE", "bucket": "fail"}], 1),
-    ([{"name": "test", "state": "PENDING", "bucket": "pending"}], 8),
-    ([{"name": "lint", "state": "SUCCESS", "bucket": "pass"}, {"name": "test", "state": "IN_PROGRESS",
-                                                               "bucket": "pending"}], 8),
-    ([{"name": "test", "state": "CANCELLED", "bucket": "cancel"}], 1),
-    ([], 0),
-    ([{"name": "x", "state": "SKIPPED", "bucket": "skipping"}], 0),
+def run(name, status="COMPLETED", conclusion=""):
+    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion}
+
+
+@pytest.mark.parametrize("checks", [
+    [run("test", conclusion="FAILURE")],
+    [run("test", "IN_PROGRESS")],
+    [run("lint", conclusion="SUCCESS"), run("test", "QUEUED")],
+    [run("test", conclusion="CANCELLED")],
+    [run("lint", conclusion="SUCCESS"), {"__typename": "StatusContext", "context": "ci/x", "state": "PENDING"}],
+    [run("lint", conclusion="SUCCESS"), {"__typename": "StatusContext", "context": "ci/x", "state": "ERROR"}],
+    [],
+    [run("x", conclusion="SKIPPED")],
+    [run("lint", conclusion="SUCCESS"), "not a check"],
 ])
-def test_a_red_pending_or_missing_check_is_refused(tmp_path, repo, checks, code):
+def test_a_red_pending_or_missing_check_is_refused(tmp_path, repo, checks):
     head = change(repo, "docs/guide.md")
-    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), checks=checks, checks_code=code)
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), checks=checks)
     assert proc.returncode != 0 and not merged(calls), proc.stderr
 
 
 def test_a_skipped_check_beside_a_green_one_is_fine(tmp_path, repo):
     head = change(repo, "docs/guide.md")
-    checks = [{"name": "test", "state": "SUCCESS", "bucket": "pass"}, {"name": "x", "state": "SKIPPED",
-                                                                       "bucket": "skipping"}]
+    checks = [run("test", conclusion="SUCCESS"), run("x", conclusion="SKIPPED"),
+              {"__typename": "StatusContext", "context": "ci/y", "state": "SUCCESS"}]
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), checks=checks)
     assert proc.returncode == 0 and merged(calls), proc.stderr
 
@@ -317,3 +328,64 @@ def test_a_short_head_id_is_refused_even_when_the_body_cites_it(tmp_path, repo):
     head = change(repo, "docs/guide.md")
     proc, calls = run_merge(tmp_path, repo, head=head[:7], pr_body=body(head))
     assert proc.returncode != 0 and not merged(calls)
+
+
+def test_a_moved_local_base_does_not_lower_the_tier(tmp_path, repo):
+    """`git branch -f main HEAD` empties a local diff; the base GitHub reports does not move."""
+    base = git(repo, "rev-parse", "main")
+    head = change(repo, "db/migrations/002.sql")
+    git(repo, "branch", "-f", "main", "HEAD")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), base_oid=base, files=["docs/x.md"])
+    assert proc.returncode != 0 and "tier 3" in proc.stderr and not merged(calls)
+
+
+@pytest.mark.parametrize("call", ["**Door:** one-way", "**Merge tier:** 3 — waits for the owner"])
+def test_a_body_that_raises_the_tier_is_obeyed(tmp_path, repo, call):
+    head = change(repo, "src/routes.py")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True, extra=call))
+    assert proc.returncode != 0 and "a person merges" in proc.stderr and not merged(calls)
+
+
+def test_another_project_root_is_refused(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head),
+                            extra_args=("--project-root", str(decoy)))
+    assert proc.returncode != 0 and not merged(calls)
+
+
+def test_a_lowercase_ticket_in_the_branch_still_counts(tmp_path, repo):
+    reg = repo / "docs" / "tasks" / "registry.json"
+    data = json.loads(reg.read_text())
+    data["tasks"].append({"id": "T102", "epic": "E01", "name": "Rotate the auth token", "status": "pr_pending",
+                          "category": "security"})
+    reg.write_text(json.dumps(data))
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), branch="feature/t102-tokens")
+    assert proc.returncode != 0 and not merged(calls)
+
+
+def test_a_merge_gh_reports_failed_but_github_did_is_reported_merged(tmp_path, repo):
+    """gh merges on GitHub, then its local checkout can fail on a dirty registry."""
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), merge_code=1, after_state="MERGED")
+    assert proc.returncode == 0 and "Merged PR 12" in proc.stdout and "local cleanup failed" in proc.stdout
+
+
+def test_a_merge_that_failed_on_github_is_reported_unmerged(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), merge_code=1)
+    assert proc.returncode == 1 and "was not merged" in proc.stderr
+
+
+def test_the_body_create_pr_writes_is_accepted(tmp_path, repo):
+    """TEMPLATES.md's Pre-flight evidence lines, as the loop fills them, pass the command."""
+    tmpl = (Path(__file__).resolve().parents[2] / "skills" / "create-pr" / "TEMPLATES.md").read_text()
+    lines = [ln for ln in tmpl.splitlines() if ln.startswith(("Review: clean at", "Second review: clean at"))]
+    assert lines, "TEMPLATES.md lost its evidence lines"
+    head = change(repo, "docs/guide.md")
+    pr_body = "## Pre-flight notes\n" + "\n".join(ln.replace("<sha7>", head[:7]) for ln in lines) + "\n"
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=pr_body, title="docs: write the guide (T101)",
+                            branch="feature/write-guide")
+    assert proc.returncode == 0 and merged(calls), proc.stderr

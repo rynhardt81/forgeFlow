@@ -541,29 +541,28 @@ def cmd_batch(args, project_root: Path) -> int:
     return 0
 
 
-def _tier_of(project_root: Path, base_name: str, head: str, task_id: "str | None",
+def _base_ref(project_root: Path, base_name: str) -> str:
+    """The base branch as its full ref. An option (`--output=x`) or a commit
+    (`HEAD~1`) would diff something other than the PR, so it raises ValueError."""
+    for ref in (f"refs/heads/{base_name}", f"refs/remotes/origin/{base_name}", f"refs/remotes/{base_name}"):
+        if subprocess.run(["git", "show-ref", "--verify", "--quiet", ref], cwd=project_root).returncode == 0:
+            return ref
+    raise ValueError(f"base {base_name!r} is not a branch")
+
+
+def _tier_of(project_root: Path, base: str, head: str, task_id: "str | None",
              extra_paths: "list[str] | None" = None) -> "tuple[int, str, int]":
-    """(tier, reason, changed files) of `head` against the base branch, from
-    the changed paths and the ticket (scripts/forge/merge_tier.py). Raises
-    ValueError when the base is not a branch or git cannot diff."""
+    """(tier, reason, changed files) of `head` against `base` (a full ref or a
+    commit id), from the changed paths and the ticket (merge_tier.py). Raises
+    ValueError when git cannot diff."""
     from merge_tier import merge_tier
 
-    # The base must be a branch, passed as its full ref: an option
-    # (`--output=x`, `--relative=docs/`) or a commit (`HEAD`, `HEAD~1`) diffs
-    # something other than the PR.
-    base = next((ref for ref in (f"refs/heads/{base_name}", f"refs/remotes/origin/{base_name}",
-                                 f"refs/remotes/{base_name}")
-                 if subprocess.run(
-                     ["git", "show-ref", "--verify", "--quiet", ref], cwd=project_root).returncode == 0),
-                None)
-    if base is None:
-        raise ValueError(f"base {base_name!r} is not a branch")
     # --no-renames: a rename shows as delete + add, so a migration moved out of
     # its folder still counts; -z: paths exactly as stored, no quoting.
     diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}", "--"],
                           cwd=project_root, capture_output=True, text=True)
     if diff.returncode != 0:
-        raise ValueError(f"git diff against {base_name!r} failed: {diff.stderr.strip()}")
+        raise ValueError(f"git diff against {base!r} failed: {diff.stderr.strip()}")
     paths = sorted({p for p in diff.stdout.split("\0") if p} | set(extra_paths or []))
     category = name = ""
     if task_id:
@@ -584,7 +583,7 @@ def cmd_merge_tier(args, project_root: Path) -> int:
         return 1
 
     try:
-        tier, reason, files = _tier_of(project_root, args.base, "HEAD", args.task)
+        tier, reason, files = _tier_of(project_root, _base_ref(project_root, args.base), "HEAD", args.task)
     except ValueError as exc:
         return fail(str(exc))
     out = {"tier": tier, "reason": reason, "merge": MERGE[tier], "files": files}
@@ -601,37 +600,48 @@ def cmd_merge_tier(args, project_root: Path) -> int:
 # indented code line does not count.
 _REVIEWED = re.compile(r"^(?:[-*] )?Review: clean at ([0-9a-f]{7,40})\b", re.MULTILINE)
 _SECOND_REVIEWED = re.compile(r"^(?:[-*] )?Second review: clean at ([0-9a-f]{7,40})\b", re.MULTILINE)
-# A ticket ID in a branch name or title (T42, T1005), not a digit-run inside another.
-_TASK_ID = re.compile(r"(?<![A-Za-z0-9])T[0-9]+")  # greedy: T1011 is never T101
+# A ticket ID in a branch name or title (T42, t42, T1005), not inside a word.
+_TASK_ID = re.compile(r"(?<![A-Za-z0-9])[Tt][0-9]+")  # greedy: T1011 is never T101
+# The review set's own call (create-pr/GATES.md → Merge tier): a body that says
+# one-way or tier 3 only ever raises the tier; a lower claim is never read.
+_RAISED = re.compile(r"\*\*Door:\*\*\s*one-way|\*\*Merge tier:\*\*\s*3", re.IGNORECASE)
 
 
 @_cli_errors()
 def cmd_merge(args, project_root: Path) -> int:
     """Merge a tier 1 or 2 PR, or refuse with the reason. Trusts nothing it
-    is told: the tier comes from the PR head's own diff, the checks and the
-    review evidence must be about that head, and the merge is pinned to it."""
+    is told: the tier comes from the diff between the base and head commits
+    GitHub reports, the checks and the review evidence must be about that
+    head, and the merge is pinned to it."""
     pr_id = str(args.pr)
 
     def refuse(why: str) -> int:
         print(f"forge merge: not merging PR {pr_id}: {why}", file=sys.stderr)
         return 1
 
-    if not re.fullmatch(r"[1-9][0-9]*", pr_id):  # a number, never an option or a URL
-        return refuse("the PR must be given by its number")
-
-    def gh(*a: str, ok: tuple = (0,)) -> str:
+    def gh(*a: str) -> str:
         try:
             proc = subprocess.run(["gh", *a], cwd=project_root, capture_output=True, text=True, timeout=300)
         except (OSError, subprocess.SubprocessError) as exc:
             raise ValueError(f"gh {' '.join(a[:2])} failed: {exc}") from exc
-        if proc.returncode not in ok:
+        if proc.returncode:
             raise ValueError(f"gh {' '.join(a[:2])} failed: {proc.stderr.strip() or proc.returncode}")
         return proc.stdout
 
+    def git(*a: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", *a], cwd=project_root, capture_output=True, text=True)
+
+    if not re.fullmatch(r"[1-9][0-9]*", pr_id):  # a number, never an option or a URL
+        return refuse("the PR must be given by its number")
+    # The registry and the git objects come from this repo only: no other root.
+    top = git("rev-parse", "--show-toplevel")
+    if args.project_root is not None or top.returncode or \
+            Path(top.stdout.strip()).resolve() != Path(project_root).resolve():
+        return refuse("run it from the project's own repo, without --project-root")
     try:
         pr = json.loads(gh("pr", "view", pr_id, "--json",
-                           "number,state,isDraft,baseRefName,headRefName,headRefOid,title,body,files,"
-                           "changedFiles"))
+                           "number,state,isDraft,baseRefName,baseRefOid,headRefName,headRefOid,title,body,"
+                           "files,changedFiles,statusCheckRollup"))
     except ValueError as exc:  # also a reply that is not JSON
         return refuse(str(exc))
     if not isinstance(pr, dict) or pr.get("state") != "OPEN" or pr.get("isDraft"):
@@ -641,47 +651,70 @@ def cmd_merge(args, project_root: Path) -> int:
     # A ticket's words can only raise the tier, so a caller naming a harmless
     # ticket must not lower it: --task must be one the PR names, and every
     # ticket the branch or title names counts (the riskiest wins).
-    tasks = sorted(set(_TASK_ID.findall(f"{pr.get('headRefName') or ''} {pr.get('title') or ''}")))
-    if args.task not in tasks:
-        return refuse(f"{args.task} is not in the PR's branch name or title")
+    named = f"{pr.get('headRefName') or ''} {pr.get('title') or ''}"
+    tasks = sorted({t.upper() for t in _TASK_ID.findall(named)})
+    if args.task.upper() not in tasks:
+        return refuse(f"{args.task} is not in the PR's title or branch name (create-pr puts it in the title)")
+    # Both ends are the commits GitHub reports, never a local ref the caller
+    # can move (`git branch -f main HEAD` would empty the diff).
     head = str(pr.get("headRefOid") or "").lower()
-    if not re.fullmatch(r"[0-9a-f]{40}", head):
-        return refuse(f"its head {head[:7] or '?'} is not a commit id")
-    # GitHub's own file list joins the local diff, so a local base that is
-    # ahead of the remote one cannot hide a path; a list GitHub cut short asks.
+    base = str(pr.get("baseRefOid") or "").lower()
+    if not (re.fullmatch(r"[0-9a-f]{40}", head) and re.fullmatch(r"[0-9a-f]{40}", base)):
+        return refuse("GitHub did not report full commit ids for the PR's base and head")
+    if git("cat-file", "-e", f"{base}^{{commit}}").returncode:
+        git("fetch", "--quiet", "origin", f"refs/heads/{args.base}")
+    # GitHub's own file list joins the local diff; a list GitHub cut short asks.
     files = [str(f.get("path")) for f in (pr.get("files") or []) if isinstance(f, dict) and f.get("path")]
-    if not isinstance(pr.get("changedFiles"), int) or len(files) < pr["changedFiles"]:
-        return refuse("GitHub's list of the PR's files is incomplete; that counts as tier 3: a person merges")
-    try:  # a head missing from this clone fails the diff, so it refuses here too
-        tier, reason, _ = max(_tier_of(project_root, args.base, head, t, files) for t in tasks)
+    if not isinstance(pr.get("changedFiles"), int) or not files or len(files) < pr["changedFiles"]:
+        return refuse("GitHub's list of the PR's files is empty or incomplete; that counts as tier 3: a person merges")
+    try:  # a base or head missing from this clone fails the diff, so it refuses here
+        tier, reason, _ = max(_tier_of(project_root, base, head, t, files) for t in tasks)
     except ValueError as exc:
+        return refuse(f"{exc}; that counts as tier 3: a person merges")
+    except ops.RegistryOpError as exc:
         return refuse(f"{exc}; that counts as tier 3: a person merges")
     if tier == 3:
         return refuse(f"tier 3 ({reason}): a person merges")
     body = str(pr.get("body") or "")
     if "**Override:**" in body:
         return refuse("a --proceed-anyway override is recorded: a person merges")
-    # Evidence counts only as written text: not inside an HTML comment or a
-    # code block (the template's own example line sits in one).
+    # Evidence and calls count only as written text: not inside an HTML comment
+    # or a code block (the template's own example sits in one); unclosed ones
+    # run to the end.
     body = re.sub(r"(```|~~~).*?(\1|\Z)", "", re.sub(r"<!--.*?(-->|\Z)", "", body, flags=re.S), flags=re.S)
+    if _RAISED.search(body):
+        return refuse("the PR body records a one-way door or tier 3: a person merges")
     if not any(head.startswith(sha.lower()) for sha in _REVIEWED.findall(body)):
         return refuse(f"the PR body records no 'Review: clean at <sha>' for its head {head[:7]}"
                       " (a commit after the review needs a new review)")
     if tier == 2 and not any(head.startswith(sha.lower()) for sha in _SECOND_REVIEWED.findall(body)):
         return refuse(f"tier 2 needs 'Second review: clean at {head[:7]}' in the PR body")
-    try:  # gh exits 1 on a failed check and 8 on a pending one; the JSON says which
-        checks = json.loads(gh("pr", "checks", pr_id, "--json", "name,state,bucket", ok=(0, 1, 8)))
-    except ValueError as exc:
-        return refuse(str(exc))
-    if not isinstance(checks, list) or not any(c.get("bucket") == "pass" for c in checks):
-        return refuse("no check has passed on its head")
-    waiting = [str(c.get("name")) for c in checks if c.get("bucket") not in ("pass", "skipping")]
+    # The checks GitHub rolled up for this same head (one read, so a push in
+    # between cannot swap them): each passed or was skipped, one at least passed.
+    checks = pr.get("statusCheckRollup")
+    if not isinstance(checks, list) or not all(isinstance(c, dict) for c in checks):
+        return refuse("GitHub returned no readable checks for its head")
+    outcome = [str(c.get("conclusion") or c.get("state") or "").upper() for c in checks]
+    waiting = [str(c.get("name") or c.get("context")) for c, o in zip(checks, outcome)
+               if o not in ("SUCCESS", "NEUTRAL", "SKIPPED")]
     if waiting:
         return refuse(f"checks not green on its head: {', '.join(waiting)}")
+    if "SUCCESS" not in outcome:
+        return refuse("no check has passed on its head")
     try:
         gh("pr", "merge", pr_id, "--squash", "--delete-branch", "--match-head-commit", head,
            "--subject", str(pr.get("title") or ""))
     except ValueError as exc:
+        # gh merges on GitHub first, then cleans up locally (checkout, pull,
+        # branch -D); a cleanup failure must not report a merged PR as unmerged.
+        try:
+            after = json.loads(gh("pr", "view", pr_id, "--json", "state")).get("state")
+        except (ValueError, AttributeError):
+            after = None
+        if after == "MERGED":
+            print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}); squashed, remote branch deleted. "
+                  f"gh's local cleanup failed: {exc}")
+            return 0
         print(f"forge merge: PR {pr_id} was not merged: {exc}", file=sys.stderr)
         return 1
     print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}); squashed, branch deleted.")
