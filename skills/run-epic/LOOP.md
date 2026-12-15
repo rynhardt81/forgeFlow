@@ -4,7 +4,7 @@ One iteration of the loop = one task taken from `ready` to `complete` (or `pr_pe
 
 ## One command per call
 
-Anything that writes, commits, pushes, merges or opens a PR runs as its own Bash call; files change through the Edit and Write tools, never `sed -i`, a heredoc that writes a file or a script run from a heredoc. Chain only read-only looks (`git status`, `git diff`, `forge task ls … | jq`). **Why:** the harness judges a chained command as a whole, so one writing step makes the whole line ask, and an unattended run has nobody to answer: in the Dec 2026 trial, 11 approval stalls (about 5.75 h) came from command shape alone. Each line of a multi-line block below is its own call. Pinned by `tests/wiring/test_loop_one_command_per_call.py`.
+Anything that writes, commits, pushes, merges or opens a PR runs as its own Bash call; files change through the Edit and Write tools, never `sed -i`, a heredoc that writes a file or a script run from a heredoc. Chain only read-only looks (`git status`, `git diff`). **Why:** the harness judges a chained command as a whole, so one writing step makes the whole line ask, and an unattended run has nobody to answer: in the Dec 2026 trial, 11 approval stalls (about 5.75 h) came from command shape alone. Each line of a multi-line block below is its own call. Pinned by `tests/wiring/test_loop_one_command_per_call.py`.
 
 ## Pick
 
@@ -33,7 +33,7 @@ Lock conflict (another session holds overlapping `scope-dirs`) → skip and pick
 
 ## Classify
 
-Read the task body (`forge task show <T###> --json | jq -r '.file'`). If its Notes carry a legacy `Intent: intent/<slug>.md` line, read that file too — its **Proposed outcome** is the done-criterion this task inherits and its **Constraints** bind the implementation; a task ISA that contradicts the intent is a finding, not a tie-break. Classify as **bug**, **feature**, or **refactor** from the task name and first paragraph — this is native judgment, not keyword matching. If genuinely ambiguous, surface a single ask ("T### classifies ambiguously — treat as bug | feature | refactor?") and cache the answer for similar cases this run.
+Read the task body (run `forge task show <T###> --json` on its own and read its `file` field: a `jq` pipe would stall an unattended run). If its Notes carry a legacy `Intent: intent/<slug>.md` line, read that file too — its **Proposed outcome** is the done-criterion this task inherits and its **Constraints** bind the implementation; a task ISA that contradicts the intent is a finding, not a tie-break. Classify as **bug**, **feature**, or **refactor** from the task name and first paragraph — this is native judgment, not keyword matching. If genuinely ambiguous, surface a single ask ("T### classifies ambiguously — treat as bug | feature | refactor?") and cache the answer for similar cases this run.
 
 ## Execute
 

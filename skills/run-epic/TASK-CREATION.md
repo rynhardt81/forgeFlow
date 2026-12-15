@@ -29,12 +29,10 @@ Do not auto-file when:
 ## What shape the new task takes
 
 ```bash
-python3 .claude/scripts/forge/forge.py task add T### \
-    --epic <current-epic> \
-    --name "<concise actionable name>" \
-    --deps <T### of triggering task, when relevant> \
-    --scope-dirs <paths>
+python3 .claude/scripts/forge/forge.py task add T### --epic <current-epic> --name "<concise actionable name>" --deps <T### of triggering task, when relevant> --scope-dirs <paths>
 ```
+
+One line, and no backticks or `$(` in the name: a continued line or a command substitution makes `/damage-control` ask, which stalls an unattended run.
 
 **Before filing, apply `skills/_shared/task-triage.md`** — answer "what breaks if this ships later?" Deferred is the default (`--epic E99` parks it out of the ready queue); hard floors (schema/auth/money/security) are never deferred. A mid-epic discovery that is not a blocker for the current task is almost always Deferred — that is the whole point of not derailing the epic.
 
