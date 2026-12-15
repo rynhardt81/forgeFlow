@@ -935,7 +935,24 @@ def _newline_reason(command: str) -> str:
 # environment already uses (PATH, IFS, BASH_ENV, http_proxy, anything set)
 # changes what the body's tools do, so only a short lowercase name that is
 # not set and not a proxy setting passes.
-_LOOP_HEAD = re.compile(r"\s*(?:for|select)\s+(\S+)")
+def _loop_vars(segment: str) -> List[str]:
+    """The names a `for`/`select` header sets, after leading keywords
+    (`do for x in …`): every word up to `in` or a `(` (zsh takes several,
+    `for a b in …`, and a short form, `for x (a b)`)."""
+    try:
+        words = shlex.split(segment)
+    except ValueError:
+        return []
+    while words and words[0] in KEYWORDS_DROP:
+        words.pop(0)
+    if words[:1] not in (["for"], ["select"]):
+        return []
+    names = []
+    for w in words[1:]:
+        if w == "in" or w.startswith("("):
+            break
+        names.append(w)
+    return names
 
 
 def _loop_var_ok(v: str) -> bool:
@@ -988,9 +1005,9 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         asks.append("zsh reads <N-M> as a glob of numbered files, not as redirects")
     for k, (seg, (argv, env)) in enumerate(zip(segments, parsed)):
         asks += [f"setting {v} is not on the safe environment list" for v in env if not SAFE_ENV.match(v)]
-        loop = _LOOP_HEAD.match(seg)
-        if loop and not _loop_var_ok(loop.group(1)):
-            asks.append(f"a loop that sets {loop.group(1)}: only a short lowercase name not already set")
+        for v in _loop_vars(seg):
+            if not _loop_var_ok(v):
+                asks.append(f"a loop that sets {v}: only a short lowercase name not already set")
         if not argv:
             continue
         name = os.path.basename(argv[0])

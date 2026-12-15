@@ -168,6 +168,10 @@ STOP = {
     "for PATH in src; do bun run lint; done": "stop",
     "for PATH in src; do git status; done": "ask",            # passed on main
     "select IFS in a; do echo x; done": "ask",
+    "for x in a; do for PATH in src; do git status; done; done": "ask",
+    "if true; then for PATH in src; do git status; done; fi": "ask",
+    "for a PATH in x y; do git status; done": "ask",
+    "for PATH (src) git status": "stop",
     "for IFS in x; do bun run lint; done": "stop",
     "for http_proxy in x; do curl https://example.com; done": "stop",
     "for home in x; do bun run lint; done": "stop",
