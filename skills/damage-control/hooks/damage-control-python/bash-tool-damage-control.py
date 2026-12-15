@@ -597,12 +597,30 @@ def _expands(segment: str) -> bool:
     return False
 
 
+_COUNT_ARG = re.compile(r"-[ncqv]*\d*|\+?\d+|--(lines|bytes)=\+?\d+|--(quiet|silent|verbose)")
+
+
+def _filter_reads_the_pipe(argv: List[str]) -> bool:
+    """The filter takes no file operand, so it reads what the routine step
+    pipes in: `| grep -r BEGIN ~` searches the home folder instead, and
+    `| tail -f notes.txt` hangs the run."""
+    name, args = argv[0], argv[1:]
+    if name in ("tail", "head"):
+        return all(_COUNT_ARG.fullmatch(a) for a in args)
+    if name == "wc":
+        return all(re.fullmatch(r"-[lwcmL]+", a) for a in args)
+    recursive = name == "grep" and (_short_has(args, "rRd") or _long_is(args, "--recursive")
+                                    or _long_is(args, "--dereference-recursive")
+                                    or _long_is(args, "--directories"))
+    return not recursive and not _read_operands(name, args)
+
+
 def _pipe_filter(segment: str, argv: List[str]) -> bool:
     """A text filter a routine step may feed: no expanded `$`, glob or
     redirect but `2>&1` / `>/dev/null`, any of which could hide an option
     (`rg x *` with a file named `--pre=sh`)."""
     masked = re.sub(r"\d*>&\d|\d*>>?\s*/dev/null", "", _mask_quotes(segment))
-    return (bool(argv) and argv[0] in PIPE_FILTERS and not _expands(segment)
+    return (bool(argv) and argv[0] in PIPE_FILTERS and _filter_reads_the_pipe(argv) and not _expands(segment)
             and not any(c in masked for c in "<>") and not _globbed_words(segment))
 
 
@@ -620,6 +638,13 @@ def _sed_script_ok(script: str) -> bool:
     """Every command in the script only prints, read left to right so a `;`
     inside `s/;/,/` or a regex address is not a separator. `a`/`i`/`c` take
     the rest as text (GNU one-liners), which is only printed."""
+    # BSD sed reads a delimiter or `;` inside `[...]` as a literal and GNU
+    # does not, so `s/[/]/;s/w /tmp/p` is one command with a w flag on macOS.
+    # A bracket expression may hold only letters, digits, spaces, `-`, `^`
+    # and `[:class:]` syntax, and a delimiter is never a letter or digit.
+    if any(re.search(r"[^\w\s\-^:\[\]]", m.group()[1:-1])
+           for m in re.finditer(r"\[\^?\]?[^\]]*\]", script)):
+        return False
     i, n = 0, len(script)
     while i < n:
         if script[i] in " \t;{}":
@@ -636,7 +661,7 @@ def _sed_script_ok(script: str) -> bool:
             return True
         if c in _SED_PRINT:
             i += 1
-        elif c in "sy" and i + 1 < n and script[i + 1] not in "\\\n ;{}":
+        elif c in "sy" and i + 1 < n and not script[i + 1].isalnum() and script[i + 1] not in "\\\n ;{}":
             delim, parts, i = script[i + 1], 0, i + 2
             while i < n and parts < 2:
                 if script[i] == "\\":
@@ -649,11 +674,7 @@ def _sed_script_ok(script: str) -> bool:
             while c == "s" and i < n and script[i] in _SED_FLAGS:
                 i += 1
         else:
-            return False
-        while i < n and script[i] in " \t":
-            i += 1
-        if i < n and script[i] not in ";}":  # `pw file`, `s/a/b/w file`, `s/a/b/e`
-            return False
+            return False  # also what follows a command: `pw file`, `s/a/b/w file`, `s/a/b/e`
     return True
 
 
@@ -671,7 +692,7 @@ def _sed_parts(args: List[str]) -> Dict[str, Any]:
             break
         if a.startswith("--"):
             key, has_value = a.split("=", 1)[0], "=" in a
-            if key.startswith("--in-place") or (len(key) >= 3 and "--in-place".startswith(key)):
+            if len(key) >= 3 and "--in-place".startswith(key):
                 in_place = True
             elif key == "--expression":
                 scripts.append(a.split("=", 1)[1] if has_value else nxt)
