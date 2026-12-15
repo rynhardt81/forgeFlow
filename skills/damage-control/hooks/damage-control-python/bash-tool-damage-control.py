@@ -377,7 +377,32 @@ def _git_reason(args: List[str]) -> str:
     return ""
 
 
-def analyze_command(command: str, allowed: set) -> Tuple[List[str], str, str]:
+# T986: the framework's own CLI, which an unattended run calls on every task.
+FORGE_CLI = ["python3", ".claude/scripts/forge/forge.py"]
+
+
+def _exact_forge_cli(argv: List[str], cwd: str) -> bool:
+    """`python3 .claude/scripts/forge/forge.py …` run from the project root
+    (elsewhere the relative path is whatever that folder holds), with
+    forge.py tracked and nothing under .claude/scripts/ differing from the
+    commit: .claude/ is no-delete, not read-only, so an edited forge.py or a
+    module planted beside it (python puts the script's folder first on
+    sys.path) must not run unprompted. Compiled caches are not checked."""
+    root = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    if argv[:2] != FORGE_CLI or not root or os.path.realpath(cwd) != os.path.realpath(root):
+        return False
+    try:
+        def git(*a: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", "-C", root, *a], capture_output=True, text=True, timeout=3)
+        tracked = git("ls-files", "--error-unmatch", "--", FORGE_CLI[1])
+        status = git("status", "--porcelain", "--untracked-files=all", "--", ".claude/scripts/")
+    except (OSError, subprocess.SubprocessError):
+        return False
+    changed = [line for line in status.stdout.splitlines() if "__pycache__/" not in line]
+    return tracked.returncode == 0 and status.returncode == 0 and not changed
+
+
+def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str], str, str]:
     """Returns (names, verdict, reason); verdict is "allow", "ask" or "block".
 
     "allow" only when every command is allowlisted and simple.
@@ -401,7 +426,8 @@ def analyze_command(command: str, allowed: set) -> Tuple[List[str], str, str]:
         runner_sub = RUNNER_SUBCOMMANDS.get(name, set()).intersection(args)
         if "/" in argv[0]:
             asks.append(f"{argv[0]} runs a file by path, not the allowlisted command")
-        elif name in CODE_RUNNERS:
+        elif name in CODE_RUNNERS and not (len(parsed) == 1 and not env
+                                            and _exact_forge_cli(argv, cwd or os.getcwd())):
             asks.append(f"{name} runs code the hook cannot check")
         elif runner_sub:
             asks.append(f"{name} {sorted(runner_sub)[0]} runs code the hook cannot check")
@@ -1054,7 +1080,7 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
 # MAIN COMMAND CHECKER
 # ============================================================================
 
-def check_command(command: str, config: Dict[str, Any]) -> Tuple[bool, bool, str]:
+def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[bool, bool, str]:
     """
     Check if command should be blocked or requires confirmation.
 
@@ -1072,7 +1098,7 @@ def check_command(command: str, config: Dict[str, Any]) -> Tuple[bool, bool, str
     # 1. ALLOWLIST CHECK (deny by default) — every command that would run,
     # including substitutions, `sh -c`, `find -exec`; unvalidatable inline
     # code asks (S1).
-    commands, verdict, launch_reason = analyze_command(command, allowed_commands)
+    commands, verdict, launch_reason = analyze_command(command, allowed_commands, cwd)
     if verdict == "block":
         return True, False, launch_reason
     path_verdict, path_reason = _path_verdict(command, config)
@@ -1176,7 +1202,8 @@ def main() -> None:
     if not command:
         sys.exit(0)
 
-    is_blocked, should_ask, reason = check_command(command, config)
+    # The Bash call's own folder (the envelope's cwd), for the forge CLI check.
+    is_blocked, should_ask, reason = check_command(command, config, str(input_data.get("cwd") or ""))
 
     if is_blocked:
         print(f"SECURITY: {reason}", file=sys.stderr)
