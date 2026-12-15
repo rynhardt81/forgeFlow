@@ -39,6 +39,9 @@ allowedCommands:
 
   # Output
   - echo
+  - printf   # Validated (T999): -v and a write outside the project ask
+  - sort     # Validated (T999): -o, --compress-program and a write outside the project ask
+  - sed      # Validated (T999): read-only scripts only; -i is refused
 
   # Node.js Development
   - npm

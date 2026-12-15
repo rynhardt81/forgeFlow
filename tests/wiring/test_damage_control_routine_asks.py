@@ -1,0 +1,179 @@
+"""T1002 + T999 + T998: routine steps damage-control wrongly asked or refused.
+
+T1002: a routine step piped into a text filter (`bun run lint 2>&1 | tail -20`)
+asked, because T997's routine steps ran unprompted only alone. Piping into
+tail, head, wc, grep or rg now passes; `| sh`, `| bash`, `| xargs`,
+`| python3` and anything else still ask.
+T999: sed, sort and printf were refused outright (not on the allowlist).
+Read-only sed passes and `sed -i` stays refused; sort and printf pass unless
+they write a file (`sort -o`, a redirect outside the project).
+T998: any command holding the text `json.dumps` was refused, because the
+zero-access glob `*.dump` matched inside the word.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+
+import pytest
+import yaml
+
+DC = Path(__file__).resolve().parents[2] / "skills" / "damage-control"
+HOOK = DC / "hooks" / "damage-control-python" / "bash-tool-damage-control.py"
+CONFIG = yaml.safe_load((DC / "patterns.yaml").read_text(encoding="utf-8"))
+
+_spec = importlib.util.spec_from_file_location("bash_dc_t1002", HOOK)
+bash_dc = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bash_dc)
+
+BUN_LOCK = """{
+  "packages": {
+    "playwright": ["playwright@1.65.2", "", {}, "sha512-x"],
+    "supabase": ["supabase@2.67.1", "", {}, "sha512-x"],
+  }
+}
+"""
+
+
+@pytest.fixture(autouse=True)
+def project(tmp_path, monkeypatch):
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "package.json").write_text(json.dumps({"scripts": {"lint": "eslint .", "typecheck": "tsc --noEmit"}}))
+    (root / "bun.lock").write_text(BUN_LOCK)
+    (root / "notes.txt").write_text("b\na\n")
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
+    return root
+
+
+def verdict(cmd: str) -> str:
+    blocked, ask, _ = bash_dc.check_command(cmd, CONFIG, os.getcwd())
+    return "block" if blocked else "ask" if ask else "allow"
+
+
+PASS = [
+    # T1002: a routine step piped into text filters
+    "bun run lint 2>&1 | tail -20",
+    "bun run typecheck 2>&1 | head -50",
+    "bun run lint | wc -l",
+    "bun run lint 2>&1 | grep -v warning | head -20",
+    "gh pr view 12 --json body --jq .body | tail -8",
+    "gh pr checks 12 | grep -c fail",
+    "gh run view 123 --log-failed | rg -n error",
+    "gh run view 123 --log-failed | rg -n 'Error|error' | head -40",
+    "bunx playwright test 2>&1 | tail -40",
+    "supabase status | grep API",
+    "gh pr view 12 --json body --jq .body | grep -qF '@review-bot please review'",
+    # T999: read-only sed, sort and printf
+    "sed -n '1,20p' notes.txt",
+    "sed -n '/error/p' notes.txt",
+    "sed 's/foo/bar/g' notes.txt",
+    "sed -E 's/(a)+/b/' notes.txt",
+    "sed -e 's/a/b/' -e '3d' notes.txt",
+    "sed 's|a|b|' notes.txt",
+    "sed '5q' notes.txt",
+    "sed -n '$p' notes.txt",
+    "sed -n '10,$p' notes.txt",
+    "git log --oneline | sed -n '1,5p'",
+    "sed 's/error/warning/2' notes.txt",
+    "sed '1!G;h;$!d' notes.txt",
+    "sed 'y/abc/xyz/' notes.txt",
+    "sed 's/a\\/b/c/' notes.txt",
+    "sort notes.txt",
+    "sort -u -k2,2 notes.txt",
+    "sort -t, -k1 notes.txt > sorted.txt",
+    "ls | sort -r",
+    "printf '%s\\n' a b",
+    "printf 'x' > out.txt",
+    "printf '%-10s|\\n' name",
+    # T998: json.dumps is not a .dump file
+    "rg -n 'json.dumps' src",
+    "echo json.dumps",
+    "rg -n 'json.dump(' src",
+]
+
+
+@pytest.mark.parametrize("cmd", PASS)
+def test_routine_text_steps_pass(cmd):
+    assert verdict(cmd) == "allow", cmd
+
+
+STOP = [
+    # pipes into anything but a text filter, or not a plain pipeline
+    "bun run lint | sh",
+    "bun run lint | bash",
+    "bun run lint | xargs rm",
+    "bun run lint | python3",
+    "bun run lint | tee /tmp/x",
+    "bun run lint | node",
+    "bun run lint | tail -20 > /tmp/x",
+    "bun run lint | grep x > ../out.txt",
+    "bun run lint | rg --pre cat x",
+    "bun run lint || tail -20",
+    "bun run lint |& tail -20",
+    "bun run lint | tail -20; rm notes.txt",
+    "bun run lint | tail -20 && gh pr merge 12",
+    "tail notes.txt | bun run lint",
+    "cat notes.txt | gh pr create -F -",
+    "bun run lint | tail -n $(id -u)",
+    "supabase db push | tail",
+    "bun run lint | sed 'w /tmp/x'",
+    # sed that edits, writes, runs or reads beyond its operands
+    "sed 'w /tmp/x' notes.txt",
+    "sed -n 's/a/b/w out.txt' notes.txt",
+    "sed 's/a/id/e' notes.txt",
+    "sed 'e id' notes.txt",
+    "sed 'r /etc/passwd' notes.txt",
+    "sed '1R /tmp/x' notes.txt",
+    "sed 'W /tmp/x' notes.txt",
+    "sed -f script.sed notes.txt",
+    "sed --file=script.sed notes.txt",
+    "sed -n '1,5p' .env",
+    "sed -n p ~/.ssh/id_rsa",
+    "sed s/a/b/ notes.txt > /tmp/x",
+    # sort and printf that write a file or run a program
+    "sort -o /tmp/x notes.txt",
+    "sort -o sorted.txt notes.txt",
+    "sort --output=sorted.txt notes.txt",
+    "sort -ro x notes.txt",
+    "sort --compress-program=sh notes.txt",
+    "sort notes.txt > /tmp/x",
+    "sort .env",
+    "printf x > /tmp/x",
+    "printf x >> ../x",
+    "printf -v PATH %s /tmp",
+    # still zero-access
+    "cat db.dump",
+    "cat backup.dump)",
+    "python3 -c \"open('x.dump')\"",
+]
+
+
+@pytest.mark.parametrize("cmd", STOP)
+def test_non_routine_still_asks_or_blocks(cmd):
+    assert verdict(cmd) != "allow", cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "sed -i 's/a/b/' notes.txt",
+    "sed -i '' 's/a/b/' notes.txt",
+    "sed -ni p notes.txt",
+    "sed -Ei 's/a/b/' notes.txt",
+    "sed -i.bak 's/a/b/' notes.txt",
+    "sed --in-place 's/a/b/' notes.txt",
+    "sed --in-place=.bak 's/a/b/' notes.txt",
+    "sed -I '' 's/a/b/' notes.txt",
+    "git log | sed -i 's/a/b/' notes.txt",
+])
+def test_sed_in_place_stays_refused(cmd):
+    assert verdict(cmd) == "block", cmd
+
+
+def test_json_dumps_in_a_python_one_liner_asks_not_refused():
+    """python3 always asks; the text json.dumps alone no longer refuses it."""
+    assert verdict('python3 -c "import json; print(json.dumps({}))"') == "ask"
+    assert verdict('python3 -c "import json; json.dump({}, open(\'o.json\', \'w\'))"') == "ask"
