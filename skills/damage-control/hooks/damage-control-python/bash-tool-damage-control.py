@@ -875,14 +875,16 @@ def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
         tok = toks[i]
         if tok and set(tok) <= set("<>&"):
             target = toks[i + 1] if i + 1 < len(toks) else ""
-            # zsh's clobber forms (`>!`, `>>!`, `&>!`, `>&!`): the `!` is part of
-            # the operator, and the target is what follows it (T1001).
+            # zsh's clobber forms (`>!`, `>>!`, `&>!`, `>&!`) write to what
+            # follows the `!`; bash writes to `!x` (or to `!`, with the next word
+            # an argument), and so does zsh for `> ! x`. Quotes and spacing are
+            # gone here, so every reading is checked: `!x` and `x` are targets,
+            # and after a lone `!` the next word is a target and stays a word.
             if ">" in tok and target.startswith("!"):
-                if target == "!":
-                    i += 1
-                    target = toks[i + 1] if i + 1 < len(toks) else ""
-                else:
-                    target = target[1:]
+                nxt = toks[i + 2] if target == "!" and i + 2 < len(toks) else ""
+                extra = target[1:] or (nxt if nxt and not set(nxt) <= set("<>&") else "")
+                if extra:
+                    redirects.append((tok, extra))
             if "<<" not in tok and not target.isdigit() and target != "-":
                 redirects.append((tok, target))
             i += 2
