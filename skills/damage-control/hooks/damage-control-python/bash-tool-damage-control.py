@@ -787,28 +787,35 @@ def _globbed_words(segment: str) -> set:
     return out
 
 
-def _git_path_args(args: List[str]) -> List[str]:
-    """git's arguments that name a directory or file it reads: the values of
-    -C/--git-dir/--work-tree, and every operand of `git diff` — a path outside
-    the work tree makes it an implied --no-index, which prints the file."""
-    out = []
+def _git_path_args(args: List[str]) -> Tuple[List[str], List[str]]:
+    """(paths, diffed): git's arguments that name a directory or file it reads
+    — the values of -C/--git-dir/--work-tree, and every operand of `git diff`
+    (a path outside the work tree makes it an implied --no-index, which prints
+    the file). Operands after `-C` are relative to that folder, as git chdirs
+    first (`git -C src diff ../../.ssh/id_rsa`); `diffed` are those operands."""
+    out: List[str] = []
+    chdir = ""  # the -C folders so far, joined: git applies each relative to the last
     i = 0
     while i < len(args) and args[i].startswith("-"):  # global options, as _path_verdict skips them
         a = args[i]
         if a in GIT_VALUED_GLOBALS and i + 1 < len(args):
-            if a in ("-C", "--git-dir", "--work-tree"):
-                out.append(args[i + 1])
+            if a == "-C":
+                chdir = os.path.join(chdir, args[i + 1])
+                out.append(chdir)
+            elif a in ("--git-dir", "--work-tree"):
+                out.append(os.path.join(chdir, args[i + 1]))
             i += 2
             continue
         if a.startswith(("--git-dir=", "--work-tree=")):
-            out.append(a.split("=", 1)[1])
+            out.append(os.path.join(chdir, a.split("=", 1)[1]))
         i += 1
     sub, rest = (args[i], args[i + 1:]) if i < len(args) else (None, [])
-    if sub == "diff":
-        out += [a for a in rest if not a.startswith("-")]
-    if "--no-index" in args:
-        out += [a for a in rest if not a.startswith("-") and a not in out]
-    return out
+    diffed: List[str] = []
+    if sub == "diff" or "--no-index" in args:
+        # `~/x` is expanded by the shell before git sees it, so it is absolute.
+        diffed = [a if a.startswith("~") else os.path.join(chdir, a)
+                  for a in rest if not a.startswith("-")]
+    return out + diffed, diffed
 
 
 def _outside(path: str, root: str) -> bool:
@@ -957,7 +964,13 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             globbed = _globbed_words(seg)
             operands += [a for a in args if a not in operands and a in globbed]
         elif name == "git":
-            operands = _git_path_args(args)
+            operands, diffed = _git_path_args(args)
+            # A folder outside the repo is diffed file by file (~, .., ~/.ssh's parent),
+            # and so is any folder under --no-index (`.` holds .env).
+            for a in diffed:
+                path = _resolve(a, cwd)[0]
+                if os.path.isdir(path) and ("--no-index" in args or _outside(path, root)):
+                    asked = asked or f"git diff {a}: diffing a folder prints every file in it"
         else:
             operands = []
         for a in operands:
