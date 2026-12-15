@@ -320,3 +320,16 @@ def test_a_glob_in_a_filters_pattern_slot_asks(project, cmd):
     and grep reads those instead of the pipe."""
     (project / "ab").write_text("")
     assert verdict(cmd) == "ask", cmd
+
+
+@pytest.mark.parametrize("cmd,want", [
+    ("sort notes.txt >! ~/.zshrc", "block"),
+    ("sed -n p notes.txt >! .claude/hooks/x.py", "block"),
+    ("printf x >!/tmp/x", "ask"),
+    ("sed -n p notes.txt >!/tmp/x", "ask"),
+    ("sort notes.txt >| /tmp/x", "ask"),
+])
+def test_zsh_clobber_writes_meet_the_sed_sort_printf_rule(cmd, want):
+    """PR 14 reads `>!` / `>|` as redirects; the outside-the-project and
+    protected-path write rules then apply to sed, sort and printf too."""
+    assert verdict(cmd) == want, cmd
