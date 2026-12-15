@@ -380,9 +380,11 @@ def _git_reason(args: List[str]) -> str:
 
 # T986: the framework's own CLI, which an unattended run calls on every task.
 FORGE_CLI = ["python3", ".claude/scripts/forge/forge.py"]
-# The subcommands the loop uses; each runs only read-only git. Others ask
-# (`preflight enable-git-hook` runs .forge/venv/bin/python, which is not protected).
-FORGE_SUBCOMMANDS = {"task", "epic", "merge-tier", "memory"}
+# The subcommands the loop uses; each runs only read-only git, except `merge`
+# (T1005), which merges a tier 1 or 2 PR only after its own checks (scripts/
+# forge/forge.py cmd_merge). Others ask (`preflight enable-git-hook` runs
+# .forge/venv/bin/python, which is not protected).
+FORGE_SUBCOMMANDS = {"task", "epic", "merge-tier", "merge", "memory"}
 _INERT = re.compile(r"(^|/)(\.DS_Store|[^/]*\.sw[a-p]|[^/]*~)$")  # Finder and editor strays
 
 

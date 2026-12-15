@@ -541,9 +541,40 @@ def cmd_batch(args, project_root: Path) -> int:
     return 0
 
 
+def _tier_of(project_root: Path, base_name: str, head: str, task_id: "str | None") -> "tuple[int, str, int]":
+    """(tier, reason, changed files) of `head` against the base branch, from
+    the changed paths and the ticket (scripts/forge/merge_tier.py). Raises
+    ValueError when the base is not a branch or git cannot diff."""
+    from merge_tier import merge_tier
+
+    # The base must be a branch, passed as its full ref: an option
+    # (`--output=x`, `--relative=docs/`) or a commit (`HEAD`, `HEAD~1`) diffs
+    # something other than the PR.
+    base = next((ref for ref in (f"refs/heads/{base_name}", f"refs/remotes/origin/{base_name}",
+                                 f"refs/remotes/{base_name}")
+                 if subprocess.run(
+                     ["git", "show-ref", "--verify", "--quiet", ref], cwd=project_root).returncode == 0),
+                None)
+    if base is None:
+        raise ValueError(f"base {base_name!r} is not a branch")
+    # --no-renames: a rename shows as delete + add, so a migration moved out of
+    # its folder still counts; -z: paths exactly as stored, no quoting.
+    diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}", "--"],
+                          cwd=project_root, capture_output=True, text=True)
+    if diff.returncode != 0:
+        raise ValueError(f"git diff against {base_name!r} failed: {diff.stderr.strip()}")
+    paths = [p for p in diff.stdout.split("\0") if p]
+    category = name = ""
+    if task_id:
+        task = ops.find_task(ops.load_registry(_registry_path(project_root)), task_id)
+        category, name = str(task.get("category") or ""), str(task.get("name") or "")
+    tier, reason = merge_tier(paths, category=category, name=name)
+    return tier, reason, len(paths)
+
+
 @_cli_errors()
 def cmd_merge_tier(args, project_root: Path) -> int:
-    from merge_tier import MERGE, merge_tier
+    from merge_tier import MERGE
 
     def fail(why: str) -> int:  # fail closed: say tier 3 on stdout too, never a lower tier
         print(f"error: {why} — treat the PR as tier 3", file=sys.stderr)
@@ -551,33 +582,88 @@ def cmd_merge_tier(args, project_root: Path) -> int:
         print(json.dumps(out, indent=2) if args.json else f"Merge tier 3 — {why}\n{MERGE[3]}")
         return 1
 
-    # The base must be a branch, passed as its full ref: an option
-    # (`--output=x`, `--relative=docs/`) or a commit (`HEAD`, `HEAD~1`) diffs
-    # something other than the PR.
-    base = next((ref for ref in (f"refs/heads/{args.base}", f"refs/remotes/origin/{args.base}",
-                                 f"refs/remotes/{args.base}")
-                 if subprocess.run(
-                     ["git", "show-ref", "--verify", "--quiet", ref], cwd=project_root).returncode == 0),
-                None)
-    if base is None:
-        return fail(f"base {args.base!r} is not a branch")
-    # --no-renames: a rename shows as delete + add, so a migration moved out of
-    # its folder still counts; -z: paths exactly as stored, no quoting.
-    diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD", "--"],
-                          cwd=project_root, capture_output=True, text=True)
-    if diff.returncode != 0:
-        return fail(f"git diff against {args.base!r} failed: {diff.stderr.strip()}")
-    paths = [p for p in diff.stdout.split("\0") if p]
-    category = name = ""
-    if args.task:
-        task = ops.find_task(ops.load_registry(_registry_path(project_root)), args.task)
-        category, name = str(task.get("category") or ""), str(task.get("name") or "")
-    tier, reason = merge_tier(paths, category=category, name=name)
-    out = {"tier": tier, "reason": reason, "merge": MERGE[tier], "files": len(paths)}
+    try:
+        tier, reason, files = _tier_of(project_root, args.base, "HEAD", args.task)
+    except ValueError as exc:
+        return fail(str(exc))
+    out = {"tier": tier, "reason": reason, "merge": MERGE[tier], "files": files}
     if args.json:
         print(json.dumps(out, indent=2))
     else:
         print(f"Merge tier {tier} — {reason}\n{MERGE[tier]}")
+    return 0
+
+
+# T1005: the review evidence /create-pr writes in the PR body's Pre-flight
+# notes (create-pr/GATES.md → Merge tier). Line-start anchored, so
+# `Second review:` is not read as `Review:`.
+_REVIEWED = re.compile(r"^\W*review:\s*clean at\s+([0-9a-f]{7,40})\b", re.IGNORECASE | re.MULTILINE)
+_SECOND_REVIEWED = re.compile(r"^\W*second review:\s*clean at\s+([0-9a-f]{7,40})\b",
+                              re.IGNORECASE | re.MULTILINE)
+
+
+@_cli_errors()
+def cmd_merge(args, project_root: Path) -> int:
+    """Merge a tier 1 or 2 PR, or refuse with the reason. Trusts nothing it
+    is told: the tier comes from the PR head's own diff, the checks and the
+    review evidence must be about that head, and the merge is pinned to it."""
+    pr_id = str(args.pr)
+
+    def refuse(why: str) -> int:
+        print(f"forge merge: not merging PR {pr_id}: {why}", file=sys.stderr)
+        return 1
+
+    def gh(*a: str, ok: tuple = (0,)) -> str:
+        try:
+            proc = subprocess.run(["gh", *a], cwd=project_root, capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"gh {' '.join(a[:2])} failed: {exc}") from exc
+        if proc.returncode not in ok:
+            raise ValueError(f"gh {' '.join(a[:2])} failed: {proc.stderr.strip() or proc.returncode}")
+        return proc.stdout
+
+    try:
+        pr = json.loads(gh("pr", "view", pr_id, "--json", "number,state,isDraft,baseRefName,headRefOid,title,body"))
+    except ValueError as exc:  # also a reply that is not JSON
+        return refuse(str(exc))
+    if not isinstance(pr, dict) or pr.get("state") != "OPEN" or pr.get("isDraft"):
+        return refuse("it is not an open, ready PR")
+    if pr.get("baseRefName") != args.base:
+        return refuse(f"it targets {pr.get('baseRefName')!r}, not {args.base!r}")
+    head = str(pr.get("headRefOid") or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{40}", head) or subprocess.run(
+            ["git", "cat-file", "-e", f"{head}^{{commit}}"], cwd=project_root, capture_output=True).returncode:
+        return refuse(f"its head {head[:7] or '?'} is not in this clone (fetch it first)")
+    try:
+        tier, reason, _ = _tier_of(project_root, args.base, head, args.task)
+    except ValueError as exc:
+        return refuse(f"{exc}; that counts as tier 3: a person merges")
+    if tier == 3:
+        return refuse(f"tier 3 ({reason}): a person merges")
+    body = str(pr.get("body") or "")
+    if "**Override:**" in body:
+        return refuse("a --proceed-anyway override is recorded: a person merges")
+    if not any(head.startswith(sha.lower()) for sha in _REVIEWED.findall(body)):
+        return refuse(f"the PR body records no 'Review: clean at <sha>' for its head {head[:7]}"
+                      " (a commit after the review needs a new review)")
+    if tier == 2 and not any(head.startswith(sha.lower()) for sha in _SECOND_REVIEWED.findall(body)):
+        return refuse(f"tier 2 needs 'Second review: clean at {head[:7]}' in the PR body")
+    try:  # gh exits 1 on a failed check and 8 on a pending one; the JSON says which
+        checks = json.loads(gh("pr", "checks", pr_id, "--json", "name,state,bucket", ok=(0, 1, 8)))
+    except ValueError as exc:
+        return refuse(str(exc))
+    if not isinstance(checks, list) or not any(c.get("bucket") == "pass" for c in checks):
+        return refuse("no check has passed on its head")
+    waiting = [str(c.get("name")) for c in checks if c.get("bucket") not in ("pass", "skipping")]
+    if waiting:
+        return refuse(f"checks not green on its head: {', '.join(waiting)}")
+    try:
+        gh("pr", "merge", pr_id, "--squash", "--delete-branch", "--match-head-commit", head,
+           "--subject", str(pr.get("title") or ""))
+    except ValueError as exc:
+        print(f"forge merge: PR {pr_id} was not merged: {exc}", file=sys.stderr)
+        return 1
+    print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}); squashed, branch deleted.")
     return 0
 
 
@@ -1405,6 +1491,18 @@ def build_parser() -> argparse.ArgumentParser:
     mt.add_argument("--task", help="Task ID whose category and name also count, e.g. T042")
     mt.add_argument("--json", action="store_true")
     mt.set_defaults(func=cmd_merge_tier)
+
+    # merge — merge a tier 1 or 2 PR in an unattended run (create-pr/GATES.md)
+    mg = sub.add_parser(
+        "merge",
+        help=("Merge a PR the merge tier allows: recomputes the tier from the PR head's diff, needs every "
+              "check on the head green and the head reviewed ('Review: clean at <sha>', tier 2 also "
+              "'Second review: clean at <sha>' in the PR body); tier 3 is refused"),
+    )
+    mg.add_argument("pr", help="PR number")
+    mg.add_argument("--task", required=True, help="Task ID whose category and name also count, e.g. T042")
+    mg.add_argument("--base", required=True, help="Target branch the PR merges into, e.g. main")
+    mg.set_defaults(func=cmd_merge)
 
     # memory — deterministic project-memory maintenance
     mem = sub.add_parser("memory", help="Project-memory maintenance (reindex)")
