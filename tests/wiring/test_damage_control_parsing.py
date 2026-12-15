@@ -220,3 +220,35 @@ def test_zsh_clobber_redirects_meet_the_write_rules(cmd):
 def test_clobber_redirect_inside_the_project_still_runs():
     assert verdict("echo x >! notes.txt") == "allow"
     assert verdict("echo x >>! notes.txt") == "allow"
+
+
+@pytest.mark.parametrize("cmd", [
+    "rm >| ls -rf src",
+    "rm >|ls -rf src",
+    "rm 2>| ls -rf src",
+    "rm >>| ls -rf src",
+    "rm &>| ls -rf src",
+    "rm >&| ls -rf src",
+    "git >| ls reset --hard",
+    "echo x >| .git/config",
+    "echo x >| ~/.zshrc",
+])
+def test_the_clobber_pipe_redirect_is_not_a_pipe(cmd):
+    """`>|` writes past noclobber in bash and zsh; read as a pipe, it split
+    `rm >| ls -rf src` into two harmless-looking commands."""
+    assert verdict(cmd) == "block", cmd
+
+
+@pytest.mark.parametrize("cmd", ["echo x >| notes.txt", "bun test 2>| err.txt", "git log | head -3"])
+def test_clobber_pipe_inside_the_project_and_real_pipes_still_run(cmd):
+    assert verdict(cmd) == "allow", cmd
+
+
+@pytest.mark.parametrize("cmd,segments", [
+    ("rm >| ls -rf src", ["rm >| ls -rf src"]),
+    ("ls >&| out.txt", ["ls >&| out.txt"]),
+    ("git log | head -3", ["git log", "head -3"]),
+    ("ls > x |head", ["ls > x", "head"]),
+])
+def test_scan_keeps_clobber_pipes_in_the_command(cmd, segments):
+    assert bash_dc._scan(cmd) == segments
