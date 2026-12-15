@@ -818,8 +818,8 @@ install_settings() {
         python3 - "$fw" "$pr" <<'MERGE_EOF'
 import json, sys
 from pathlib import Path
-framework = json.loads(Path(sys.argv[1]).read_text())
-project = json.loads(Path(sys.argv[2]).read_text())
+framework = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+project = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
 fw_hooks = framework.get("hooks", {})
 pr_hooks = project.setdefault("hooks", {})
 def _is_framework_hook(entry):
@@ -957,7 +957,7 @@ for name, entry in (framework.get("extraKnownMarketplaces") or {}).items():
     project.setdefault("extraKnownMarketplaces", {})[name] = entry
 for plugin, on in (framework.get("enabledPlugins") or {}).items():
     project.setdefault("enabledPlugins", {}).setdefault(plugin, on)
-Path(sys.argv[2]).write_text(json.dumps(project, indent=2) + "\n")
+Path(sys.argv[2]).write_text(json.dumps(project, indent=2) + "\n", encoding="utf-8")
 MERGE_EOF
         ok "Merged hooks & permissions into .claude/settings.json"
     else
