@@ -545,14 +545,27 @@ def cmd_batch(args, project_root: Path) -> int:
 def cmd_merge_tier(args, project_root: Path) -> int:
     from merge_tier import MERGE, merge_tier
 
+    def fail(why: str) -> int:  # fail closed: say tier 3 on stdout too, never a lower tier
+        print(f"error: {why} — treat the PR as tier 3", file=sys.stderr)
+        out = {"tier": 3, "reason": why, "merge": MERGE[3], "files": 0}
+        print(json.dumps(out, indent=2) if args.json else f"Merge tier 3 — {why}\n{MERGE[3]}")
+        return 1
+
+    # The base must be a branch: an option (`--output=x`, `--relative=docs/`)
+    # or a commit (`HEAD`, `HEAD~1`) diffs something other than the PR.
+    base = next((ref for ref in (f"refs/heads/{args.base}", f"refs/remotes/origin/{args.base}",
+                                 f"refs/remotes/{args.base}")
+                 if not args.base.startswith("-") and subprocess.run(
+                     ["git", "show-ref", "--verify", "--quiet", ref], cwd=project_root).returncode == 0),
+                None)
+    if base is None:
+        return fail(f"base {args.base!r} is not a branch")
     # --no-renames: a rename shows as delete + add, so a migration moved out of
     # its folder still counts; -z: paths exactly as stored, no quoting.
-    diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", f"{args.base}...HEAD"],
+    diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD", "--"],
                           cwd=project_root, capture_output=True, text=True)
     if diff.returncode != 0:
-        print(f"error: git diff against {args.base!r} failed: {diff.stderr.strip()} "
-              "— treat the PR as tier 3", file=sys.stderr)
-        return 1
+        return fail(f"git diff against {args.base!r} failed: {diff.stderr.strip()}")
     paths = [p for p in diff.stdout.split("\0") if p]
     category = name = ""
     if args.task:
