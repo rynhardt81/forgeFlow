@@ -225,8 +225,10 @@ KEYWORDS_DROP = {"if", "then", "else", "elif", "fi", "while", "until", "do",
                  "done", "!", "{", "}", "time", "esac"}
 KEYWORDS_NO_COMMAND = {"for", "case", "select", "in"}
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
-_REDIRECT_OP = re.compile(r"^\d*(>>?|<<?-?|<<<|&>>?|>&|<&|>\|)$")
-_REDIRECT_ATTACHED = re.compile(r"^\d*(>>?|<<?|&>>?|>&|<&)\S")
+# The clobber forms (`>|`, `>>|`, `&>|`, `>&|`, and zsh's `!` versions) are
+# operators too: `>>| ls python3 -c x` runs python3, not ls.
+_REDIRECT_OP = re.compile(r"^\d*(>>?[|!]?|<<?-?|<<<|&>>?[|!]?|>&[|!]?|<&)$")
+_REDIRECT_ATTACHED = re.compile(r"^\d*(>>?[|!]?|<<?|&>>?[|!]?|>&[|!]?|<&)\S")
 
 
 class ParseError(ValueError):
@@ -871,7 +873,7 @@ def _is_glob(path: str) -> bool:
 
 def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
     """(words, [(redirect operator, target)]). Quotes are removed, as bash does."""
-    lex = shlex.shlex(segment, posix=True, punctuation_chars="<>&")
+    lex = shlex.shlex(segment, posix=True, punctuation_chars="<>&|")
     lex.whitespace_split = True
     lex.commenters = ""  # bash starts a comment only at a word start; `x#y` is a word
     words: List[str] = []
@@ -880,19 +882,15 @@ def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
     i = 0
     while i < len(toks):
         tok = toks[i]
-        if tok and set(tok) <= set("<>&"):
+        # `|` is in the punctuation: a real `>|` is one operator token, a quoted
+        # `'|'` stays a word (_scan already split every pipe).
+        if tok and set(tok) <= set("<>&|"):
             target = toks[i + 1] if i + 1 < len(toks) else ""
             # zsh's clobber forms (`>!`, `>>!`, `&>!`, `>&!`) write to what
             # follows the `!`; bash writes to `!x` (or to `!`, with the next word
             # an argument), and so does zsh for `> ! x`. Quotes and spacing are
             # gone here, so every reading is checked: `!x` and `x` are targets,
             # and after a lone `!` the next word is a target and stays a word.
-            if ">" in tok and target.startswith("|"):  # `>|`: the target follows the `|`
-                if target == "|":
-                    i += 1
-                    target = toks[i + 1] if i + 1 < len(toks) else ""
-                else:
-                    target = target[1:]
             if ">" in tok and target.startswith("!"):
                 nxt = toks[i + 2] if target == "!" and i + 2 < len(toks) else ""
                 extra = target[1:] or (nxt if nxt and not set(nxt) <= set("<>&") else "")
