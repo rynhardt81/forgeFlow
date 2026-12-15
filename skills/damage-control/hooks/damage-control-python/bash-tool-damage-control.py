@@ -1841,7 +1841,7 @@ def _temp_heredoc(command: str) -> bool:
     t = _TEMP_TARGET.fullmatch(target)
     if not t:
         return False
-    folder = os.environ.get("TMPDIR", "") if "TMPDIR" in target else "/tmp"
+    folder = "/tmp" if target.lstrip('"').startswith("/tmp") else os.environ.get("TMPDIR", "")
     if not folder:
         return False  # $TMPDIR unset: the shell would write to /<name>
     real_dir = os.path.realpath(folder) + "/"
