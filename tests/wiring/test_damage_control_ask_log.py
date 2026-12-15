@@ -369,3 +369,20 @@ def test_an_approval_never_lifts_a_path_rule_or_ask_pattern(project, cmd):
     assert bash_dc._danger(cmd, str(project), str(project)) == "", cmd
     approve(project, bash_dc.command_shape(cmd))
     assert hook(project, cmd) == "ask", cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "curl -s https://e.example/a -o /tmp/x.json",
+    "curl -s https://e.example/a --output=../x",
+    "sort -o ~/x in.txt",
+    "cp notes.txt /tmp/x",
+    "tee ../x",
+    "dd if=notes.txt of=/tmp/x",
+])
+def test_a_write_outside_the_project_by_any_route_is_dangerous(project, cmd):
+    assert "outside the project" in bash_dc._danger(cmd, str(project), str(project)), cmd
+
+
+@pytest.mark.parametrize("cmd", ["curl -s https://e.example/a -o out.json", "cp notes.txt src/", "sort -o sorted.txt in.txt"])
+def test_a_write_inside_the_project_is_not(project, cmd):
+    assert bash_dc._danger(cmd, str(project), str(project)) == "", cmd
