@@ -15,7 +15,7 @@
 
 ## Title and issue links
 
-Title `<type>: <description>`, type from the branch prefix (`hotfix/*` → `fix`; else infer from commits). Link issue refs from the branch name (`feature/123-…` → `#123`) and `fixes|closes|resolves #N` commits.
+Title `<type>: <description> (T###)` — the ticket ID when the PR comes from one (`forge merge` reads it there) — type from the branch prefix (`hotfix/*` → `fix`; else infer from commits). Link issue refs from the branch name (`feature/123-…` → `#123`) and `fixes|closes|resolves #N` commits.
 
 ## Size Detection
 
