@@ -476,10 +476,9 @@ def _routine_reason(segment: str, cwd: str, allowed: set) -> str:
             if words and words[-1].isdigit() and re.search(rf"(^|\s){words[-1]}{re.escape(tok)}", masked):
                 words.pop()  # the fd of `2>`, not an argument
             target = toks[i + 1] if i + 1 < len(toks) else ""
-            # `>&1` names a file `1` in the folder: inside the project, so it passes.
-            if target != "/dev/null" and (
-                    "$" in target or _is_glob(target)
-                    or _outside(os.path.realpath(_resolve(target, cwd)[0]), root)):
+            # `>&1` names a file `1` in the folder: inside the project, so it
+            # passes. A `$` or glob target asks in the path rules (_path_verdict).
+            if target != "/dev/null" and _outside(os.path.realpath(_resolve(target, cwd)[0]), root):
                 return f"a redirect to {target or 'nothing'} outside the project"
             i += 2
             continue
