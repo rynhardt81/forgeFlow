@@ -656,7 +656,7 @@ def _sed_brackets_ok(script: str) -> bool:
         while i < n and script[i] != "]":
             if script[i] == "[" and script[i + 1:i + 2] in (":", ".", "="):
                 end = script.find(script[i + 1] + "]", i + 2)
-                if end < 0:
+                if end < 0 or not script[i + 2:end].isalnum():  # [./.] is a valid `/`
                     return False
                 i = end + 2
             elif script[i].isalnum() or script[i] in " _-^":

@@ -226,6 +226,8 @@ STOP = [
     "sed 's/[]/]/x/' notes.txt",
     "sed -n 's/[]/]/;s/w /tmp/p' notes.txt",
     "sed -n 's_[_]_;s_w /tmp/p' notes.txt",
+    "sed -n 's/[[./.]]/;s/w /tmp/p' notes.txt",
+    "sed -n 's/[[=/=]]/;s/w /tmp/p' notes.txt",
     "sed -n 's-[-]-;s-w /tmp/p' notes.txt",
     "sed -n 's^[^^]^;s^w /tmp/p' notes.txt",
     "sed 's/[^]/]/x/' notes.txt",
