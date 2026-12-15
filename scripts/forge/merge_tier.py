@@ -64,14 +64,15 @@ _CONTROL = re.compile(
 # `.mdx` renders as app code, `README.py` runs, `skills/x/SKILL.md` steers an
 # agent. Tests: a test-named file (`test_x.py`, `x.test.ts`, `x_test.go`)
 # inside a tests/, __tests__/ or e2e/ folder, and not under pages/ (the pages
-# router serves every file). Either alone ships or runs: `ab-test.ts`,
+# router serves every file). Java/Kotlin/PHP/C# test classes are tier 2: under
+# public/ or src/main/ they are served or built. Either alone ships or runs: `ab-test.ts`,
 # `test_mode.py`, `app/tests/page.tsx`, `tests/foo.go`, `tests/vitest.setup.ts`.
 _DOC = re.compile(r"((^|/)docs/(?!project-memory/)[^\n]*|(^|/)(README|CHANGELOG|CONTRIBUTING)[^/]*)"
                   r"\.(md|rst|adoc)$", re.IGNORECASE)
 _TEST = re.compile(
     r"^(?!(.*/)?pages/)(.*/)?(tests|__tests__|e2e)/(.*/)?"
-    r"(test_[^/]*\.py|[^/]*_test\.(py|go|rb)|[^/]*_spec\.rb|[^/]*\.(test|spec)\.[cm]?[jt]sx?"
-    r"|[^/]*Tests?\.(java|kt|php|cs))$", re.IGNORECASE)
+    r"(test_[^/]*\.py|[^/]*_test\.(py|go|rb)|[^/]*_spec\.rb|[^/]*\.(test|spec)\.[cm]?[jt]sx?)$",
+    re.IGNORECASE)
 
 
 def _tokens(text: str) -> set[str]:

@@ -268,6 +268,7 @@ def test_plain_docs_and_tests_stay_tier1(paths):
     "src/lib/tests/util.ts", "src/pkg/tests/__init__.py", "tests/foo.go",
     "tests/vitest.setup.ts", "tests/fixtures/users.ts", "e2e/helpers.ts",   # setup and fixtures run
     "pages/__tests__/a.test.tsx",                    # the pages router serves every file
+    "public/tests/FooTest.php", "src/main/java/x/tests/FooTest.java",   # served / built
 ])
 def test_test_folder_code_that_ships_or_runs_is_not_tier1(path):
     assert merge_tier([path])[0] != 1, (path, merge_tier([path]))
