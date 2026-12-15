@@ -1117,12 +1117,13 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
             asks.append(f"{name} takes only a loop count here (zsh evaluates its argument as arithmetic)")
         if name in ("cd", "pushd", "popd"):
             # Only a plain `cd <project root>` keeps the checks' folder known.
-            # Not a plain name (CDPATH can redirect it), and the same place read
-            # literally and through links (the shell resolves `..` logically).
+            # An absolute or ./ ../ path (a name, even `.claude`, can follow
+            # CDPATH), read literally as the shell does (`..` is logical) and
+            # equal to the resolved root, so no link lies on the way.
             arg = args[0] if len(args) == 1 and name == "cd" else ""
             root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or "/nonexistent")
             literal = os.path.normpath(os.path.join(here, arg))
-            if re.fullmatch(r"[/.][\w./+@%,-]*", arg) and literal == os.path.realpath(literal) == root:
+            if re.fullmatch(r"(/|\./|\.\./)[\w./+@%,-]*|\.\.?", arg) and literal == root:
                 here = root
             else:
                 moved = True
@@ -1840,7 +1841,7 @@ def _temp_heredoc(command: str) -> bool:
     t = _TEMP_TARGET.fullmatch(target)
     if not t:
         return False
-    folder = "/tmp" if "/tmp/" in target else os.environ.get("TMPDIR", "")
+    folder = os.environ.get("TMPDIR", "") if "TMPDIR" in target else "/tmp"
     if not folder:
         return False  # $TMPDIR unset: the shell would write to /<name>
     real_dir = os.path.realpath(folder) + "/"
