@@ -541,7 +541,8 @@ def cmd_batch(args, project_root: Path) -> int:
     return 0
 
 
-def _tier_of(project_root: Path, base_name: str, head: str, task_id: "str | None") -> "tuple[int, str, int]":
+def _tier_of(project_root: Path, base_name: str, head: str, task_id: "str | None",
+             extra_paths: "list[str] | None" = None) -> "tuple[int, str, int]":
     """(tier, reason, changed files) of `head` against the base branch, from
     the changed paths and the ticket (scripts/forge/merge_tier.py). Raises
     ValueError when the base is not a branch or git cannot diff."""
@@ -563,7 +564,7 @@ def _tier_of(project_root: Path, base_name: str, head: str, task_id: "str | None
                           cwd=project_root, capture_output=True, text=True)
     if diff.returncode != 0:
         raise ValueError(f"git diff against {base_name!r} failed: {diff.stderr.strip()}")
-    paths = [p for p in diff.stdout.split("\0") if p]
+    paths = sorted({p for p in diff.stdout.split("\0") if p} | set(extra_paths or []))
     category = name = ""
     if task_id:
         task = ops.find_task(ops.load_registry(_registry_path(project_root)), task_id)
@@ -613,6 +614,9 @@ def cmd_merge(args, project_root: Path) -> int:
         print(f"forge merge: not merging PR {pr_id}: {why}", file=sys.stderr)
         return 1
 
+    if not re.fullmatch(r"[1-9][0-9]*", pr_id):  # a number, never an option or a URL
+        return refuse("the PR must be given by its number")
+
     def gh(*a: str, ok: tuple = (0,)) -> str:
         try:
             proc = subprocess.run(["gh", *a], cwd=project_root, capture_output=True, text=True, timeout=300)
@@ -623,19 +627,28 @@ def cmd_merge(args, project_root: Path) -> int:
         return proc.stdout
 
     try:
-        pr = json.loads(gh("pr", "view", pr_id, "--json", "number,state,isDraft,baseRefName,headRefOid,title,body"))
+        pr = json.loads(gh("pr", "view", pr_id, "--json",
+                           "number,state,isDraft,baseRefName,headRefName,headRefOid,title,body,files"))
     except ValueError as exc:  # also a reply that is not JSON
         return refuse(str(exc))
     if not isinstance(pr, dict) or pr.get("state") != "OPEN" or pr.get("isDraft"):
         return refuse("it is not an open, ready PR")
     if pr.get("baseRefName") != args.base:
         return refuse(f"it targets {pr.get('baseRefName')!r}, not {args.base!r}")
+    # The ticket's words can only raise the tier, so a caller naming a harmless
+    # ticket must not lower it: the ticket has to be the PR's own.
+    if not re.search(rf"(?<![A-Za-z0-9]){re.escape(args.task)}(?![0-9])",
+                     f"{pr.get('headRefName') or ''} {pr.get('title') or ''}"):
+        return refuse(f"{args.task} is not in the PR's branch name or title")
     head = str(pr.get("headRefOid") or "").lower()
     if not re.fullmatch(r"[0-9a-f]{40}", head) or subprocess.run(
             ["git", "cat-file", "-e", f"{head}^{{commit}}"], cwd=project_root, capture_output=True).returncode:
         return refuse(f"its head {head[:7] or '?'} is not in this clone (fetch it first)")
     try:
-        tier, reason, _ = _tier_of(project_root, args.base, head, args.task)
+        # GitHub's own file list joins the local diff, so a local base that is
+        # ahead of the remote one cannot hide a path.
+        github_paths = [str(f.get("path")) for f in (pr.get("files") or []) if isinstance(f, dict) and f.get("path")]
+        tier, reason, _ = _tier_of(project_root, args.base, head, args.task, github_paths)
     except ValueError as exc:
         return refuse(f"{exc}; that counts as tier 3: a person merges")
     if tier == 3:
@@ -643,6 +656,9 @@ def cmd_merge(args, project_root: Path) -> int:
     body = str(pr.get("body") or "")
     if "**Override:**" in body:
         return refuse("a --proceed-anyway override is recorded: a person merges")
+    # Evidence counts only as written text: not inside an HTML comment or a
+    # code block (the template's own example line sits in one).
+    body = re.sub(r"```.*?```", "", re.sub(r"<!--.*?-->", "", body, flags=re.S), flags=re.S)
     if not any(head.startswith(sha.lower()) for sha in _REVIEWED.findall(body)):
         return refuse(f"the PR body records no 'Review: clean at <sha>' for its head {head[:7]}"
                       " (a commit after the review needs a new review)")

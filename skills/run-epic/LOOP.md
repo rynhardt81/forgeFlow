@@ -70,15 +70,14 @@ Unless `--no-pr`: invoke `Skill("create-pr")`. It runs its own pre-flight gates;
 The user opted in at Step 1 to merge PRs the merge tier allows, so the next task builds on them. The tier rules are in `create-pr/GATES.md` → Merge tier; this step only applies them:
 
 ```bash
-python3 .claude/scripts/forge/forge.py merge-tier --base "<target>" --task <T###>
 gh pr checks "<N>" --watch --fail-fast          # wait for CI; red → the iteration fails
-gh pr merge "<N>" --squash --delete-branch      # tier 1, or tier 2 after its second review pass
+python3 .claude/scripts/forge/forge.py merge "<N>" --task <T###> --base "<target>"
 git checkout "<target>"
 git pull --ff-only
 python3 .claude/scripts/forge/forge.py task complete <T###>
 ```
 
-**Tier 3 is never merged by the loop**, nor a tier-2 PR whose Pre-flight notes do not record its second full review pass, nor any PR with an unresolved MUST-FIX or a `--proceed-anyway` override. A non-zero exit from `merge-tier` counts as tier 3. Leave it `pr_pending` — its body already states the tier and asks the owner to merge — and name it in the halt summary. Those tasks keep the close pending until they merge.
+**Tier 3 is never merged by the loop.** `forge merge` decides, not the loop: it recomputes the tier from the PR head's own diff, refuses tier 3, and merges a tier 1 or 2 PR only when every check on the head is green, the PR body's Pre-flight notes record `Review: clean at <head>` (tier 2 also `Second review: clean at <head>`) and no `--proceed-anyway` override (`create-pr/GATES.md` → Merge tier). **A refusal is not a failure to work around:** leave the task `pr_pending` — its body already states the tier and asks the owner to merge — and name it, with the reason `forge merge` printed, in the halt summary. Never fall back to `gh pr merge`. Those tasks keep the close pending until they merge.
 
 ## Complete (only on `--no-pr`)
 

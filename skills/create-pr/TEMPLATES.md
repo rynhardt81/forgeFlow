@@ -193,10 +193,13 @@ Prepend to any template when creating a draft PR:
 
 ## Pre-flight notes
 
-When `/create-pr` Step 3.7 surfaces NICE-TO-HAVE findings (or a `--proceed-anyway` override on MUST-FIX), capture them in the PR description as a `## Pre-flight notes` section, inserted immediately above the review-bot line (or above the attribution when no bot is configured).
+Every PR has a `## Pre-flight notes` section, inserted immediately above the review-bot line (or above the attribution when no bot is configured). It records the review (`forge merge` reads these lines) and any NICE-TO-HAVE findings or `--proceed-anyway` override from Step 3.7.
 
 ```markdown
 ## Pre-flight notes
+
+Review: clean at <sha7>
+Second review: clean at <sha7>   <!-- tier 2–3 only: the second full pass -->
 
 The two axes (and security when run):
 - [standards] `src/pricing.ts:88` — possible Feature Envy (judgement call), deferred
@@ -206,7 +209,7 @@ The two axes (and security when run):
 **Override:** MUST-FIX bypassed via `--proceed-anyway`. Reason: <user-supplied reason>.
 ```
 
-If Step 3.7 found nothing actionable (all `NO-ACTION`), omit the section entirely. The review-bot line (when configured) still goes at the very end of the PR body, before the attribution.
+If Step 3.7 found nothing actionable (all `NO-ACTION`), the section holds only the review lines. The review-bot line (when configured) still goes at the very end of the PR body, before the attribution.
 
 ---
 

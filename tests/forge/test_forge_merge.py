@@ -77,12 +77,13 @@ def body(head: str, second: bool = False, extra: str = "") -> str:
 
 
 def run_merge(tmp_path, repo, *, head, pr_body, checks=None, checks_code=0, state="OPEN", draft=False,
-              base="main", merge_code=0, view_code=0, extra_args=()):
+              base="main", merge_code=0, view_code=0, extra_args=(), pr="12", branch="feature/T101-x",
+              title="T101: write the guide", files=()):
     checks = [{"name": "test", "state": "SUCCESS", "bucket": "pass"}] if checks is None else checks
-    pr = {"number": 12, "state": state, "isDraft": draft, "baseRefName": base, "headRefOid": head,
-          "title": "T101: write the guide", "body": pr_body}
+    view = {"number": 12, "state": state, "isDraft": draft, "baseRefName": base, "headRefOid": head,
+          "headRefName": branch, "title": title, "body": pr_body, "files": [{"path": f} for f in files]}
     spec = {
-        "pr view": {"stdout": json.dumps(pr), "code": view_code},
+        "pr view": {"stdout": json.dumps(view), "code": view_code},
         "pr checks": {"stdout": json.dumps(checks), "code": checks_code},
         "pr merge": {"stdout": "merged\n", "code": merge_code},
     }
@@ -96,7 +97,7 @@ def run_merge(tmp_path, repo, *, head, pr_body, checks=None, checks_code=0, stat
     log.write_text("")
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CLAUDE_PROJECT_DIR": str(repo),
            "FAKE_GH_SPEC": str(tmp_path / "spec.json"), "FAKE_GH_LOG": str(log)}
-    proc = subprocess.run([sys.executable, str(FORGE), "merge", "12", "--task", "T101", "--base", "main",
+    proc = subprocess.run([sys.executable, str(FORGE), "merge", pr, "--task", "T101", "--base", "main",
                            *extra_args], cwd=repo, capture_output=True, text=True, env=env)
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     return proc, calls
@@ -229,3 +230,39 @@ def test_an_unknown_task_is_a_clean_refusal(tmp_path, repo):
     reg.write_text(reg.read_text().replace('"T101"', '"T102"'))
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head))
     assert proc.returncode != 0 and not merged(calls) and "Traceback" not in proc.stderr
+
+
+@pytest.mark.parametrize("pr", ["12abc", "-1", "0", "https://github.com/o/r/pull/12", "--repo=o/r"])
+def test_the_pr_must_be_a_number(tmp_path, repo, pr):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), pr=pr)
+    assert proc.returncode != 0 and not calls
+
+
+@pytest.mark.parametrize("branch,title", [("feature/T102-x", "T102: other"), ("feature/T1011-x", "T1011: other")])
+def test_the_task_must_be_the_prs_own(tmp_path, repo, branch, title):
+    """A harmless ticket named by the caller must not lower a risky PR's tier."""
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), branch=branch, title=title)
+    assert proc.returncode != 0 and "T101" in proc.stderr and not merged(calls)
+
+
+def test_the_task_in_the_title_alone_is_enough(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), branch="docs-guide")
+    assert proc.returncode == 0 and merged(calls), proc.stderr
+
+
+def test_githubs_file_list_counts_too(tmp_path, repo):
+    """A path GitHub reports for the PR raises the tier even if the local diff lacks it."""
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), files=["db/migrations/002.sql"])
+    assert proc.returncode != 0 and "tier 3" in proc.stderr and not merged(calls)
+
+
+@pytest.mark.parametrize("wrap", ["<!-- {} -->", "```\n{}\n```"])
+def test_review_lines_in_comments_or_code_do_not_count(tmp_path, repo, wrap):
+    head = change(repo, "docs/guide.md")
+    pr_body = "## Pre-flight notes\n" + wrap.format(f"Review: clean at {head[:7]}") + "\n"
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=pr_body)
+    assert proc.returncode != 0 and not merged(calls)
