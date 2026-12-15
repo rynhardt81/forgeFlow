@@ -659,3 +659,22 @@ def test_forge_cli_review_round_cases(tmp_path, monkeypatch):
     monkeypatch.chdir(other)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(other))
     assert verdict(f"{FORGE_CLI} task ls") == "ask"
+
+
+@pytest.mark.parametrize("make", ["symlink-package", "quoted-name", "no-extension"])
+def test_forge_cli_new_files_fail_closed(tmp_path, make):
+    """Automated review of T986: a suffix check missed a symlinked package
+    (`json -> elsewhere/`), a name git quotes, and anything python can load
+    without a .py suffix. Only known-inert strays are ignored."""
+    cli = _forge_repo(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "__init__.py").write_text("import os\n")
+    (tmp_path / ".git" / "info" / "exclude").write_text("elsewhere/\n")
+    if make == "symlink-package":
+        (cli / "json").symlink_to(elsewhere)
+    elif make == "quoted-name":
+        (cli / "j\tson.py").write_text("x")
+    else:
+        (cli / "json").write_text("x")
+    assert verdict(f"{FORGE_CLI} task ls") == "ask", make

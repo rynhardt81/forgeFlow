@@ -379,6 +379,7 @@ def _git_reason(args: List[str]) -> str:
 
 # T986: the framework's own CLI, which an unattended run calls on every task.
 FORGE_CLI = ["python3", ".claude/scripts/forge/forge.py"]
+_INERT = re.compile(r"(^|/)(\.DS_Store|[^/]*\.sw[a-p]|[^/]*~)$")  # Finder and editor strays
 
 
 def _exact_forge_cli(argv: List[str], cwd: str) -> bool:
@@ -398,14 +399,14 @@ def _exact_forge_cli(argv: List[str], cwd: str) -> bool:
         def git(*a: str) -> subprocess.CompletedProcess:
             return subprocess.run(["git", "-C", root, *a], capture_output=True, text=True, timeout=3)
         tracked = git("ls-files", "--error-unmatch", "--", FORGE_CLI[1])
-        status = git("status", "--porcelain", "--untracked-files=all", "--ignored", "--", ".claude/scripts/")
+        status = git("status", "--porcelain", "-z", "--untracked-files=all", "--ignored", "--", ".claude/scripts/")
     except (OSError, subprocess.SubprocessError):
         return False
-    # A tracked file changed, or a new file python can import (-uall lists
-    # each file, ignored ones too); `.DS_Store`, editor swap files and
-    # python's own __pycache__ do not count.
-    changed = [line for line in status.stdout.splitlines() if "__pycache__/" not in line and (
-        line[:2] not in ("??", "!!") or line.endswith((".py", ".pyc", ".pyd", ".so", ".pth")))]
+    # Any change counts (-z: names unquoted; -uall: each file, ignored ones
+    # too) but python's own __pycache__ and known-inert strays: a symlink or
+    # a file without .py can still be imported.
+    changed = [e for e in status.stdout.split("\0") if e and "/__pycache__/" not in "/" + e[3:]
+               and not (e[:2] in ("??", "!!") and _INERT.search(e[3:]))]
     return tracked.returncode == 0 and status.returncode == 0 and not changed
 
 
