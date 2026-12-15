@@ -224,6 +224,7 @@ STOP = [
     "sed -n 's/[[:alpha:]/]/;s/w /tmp/p' notes.txt",
     "sed 's/[a/]/x/' notes.txt",
     "sed 's/[]/]/x/' notes.txt",
+    "sed -n 's/[]/]/;s/w /tmp/p' notes.txt",
     "sed 's/[^]/]/x/' notes.txt",
     "sed 's/[[:al/pha:]]/x/' notes.txt",
     "sed 's/[a/x/' notes.txt",
