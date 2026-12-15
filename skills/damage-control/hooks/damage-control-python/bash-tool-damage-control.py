@@ -406,7 +406,7 @@ def _exact_forge_cli(argv: List[str], cwd: str) -> bool:
     # too) but python's own __pycache__ and known-inert strays: a symlink or
     # a file without .py can still be imported.
     changed = [e for e in status.stdout.split("\0") if e and "/__pycache__/" not in "/" + e[3:]
-               and not (e[:2] in ("??", "!!") and _INERT.search(e[3:]))]
+               and not _INERT.search(e[3:])]
     return tracked.returncode == 0 and status.returncode == 0 and not changed
 
 
