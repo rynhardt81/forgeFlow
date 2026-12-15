@@ -15,7 +15,6 @@ files and settings (Claude Code's sandbox is the boundary).
 
 from __future__ import annotations
 
-import collections
 import datetime
 import json
 import re
@@ -80,23 +79,27 @@ def why_never(shape: str, dangers: list[str]) -> str:
 
 
 def group(entries: list[dict]) -> list[dict]:
-    """One row per shape, most frequent first: count, last seen, the commonest
-    reason, and why it can never be approved ("" when it can)."""
-    rows: dict[str, dict] = {}
+    """One row per shape and reason, most frequent first: count, last seen,
+    and why it can never be approved ("" when it can). The hook lifts an ask
+    only when both match, so one shape asking for two reasons is two rows."""
+    rows: dict[tuple, dict] = {}
     for e in entries:
-        r = rows.setdefault(e["shape"], {"shape": e["shape"], "count": 0, "last": "",
-                                         "reasons": collections.Counter(), "dangers": []})
+        reason = str(e.get("reason", ""))
+        r = rows.setdefault((e["shape"], reason), {"shape": e["shape"], "reason": reason, "count": 0,
+                                                   "last": "", "dangers": []})
         r["count"] += 1
         r["last"] = max(r["last"], str(e.get("ts", "")))
-        r["reasons"][str(e.get("reason", ""))] += 1
         if e.get("danger") and e["danger"] not in r["dangers"]:
             r["dangers"].append(str(e["danger"]))
     out = []
     for r in rows.values():
-        out.append({"shape": r["shape"], "count": r["count"], "last": r["last"],
-                    "reason": r["reasons"].most_common(1)[0][0],
+        out.append({"shape": r["shape"], "count": r["count"], "last": r["last"], "reason": r["reason"],
                     "never": why_never(r["shape"], r["dangers"])})
-    return sorted(out, key=lambda r: (-r["count"], r["shape"]))
+    return sorted(out, key=lambda r: (-r["count"], r["shape"], r["reason"]))
+
+
+def _key(rule: dict) -> tuple:
+    return rule["shape"], rule.get("reason")
 
 
 def load_approved(root: Path) -> list[dict]:
@@ -110,14 +113,14 @@ def load_approved(root: Path) -> list[dict]:
 
 def review(root: Path) -> str:
     rows = group(load_log(root))
-    done = {r["shape"] for r in load_approved(root)}
+    done = {_key(r) for r in load_approved(root)}
     if not rows:
         return f"No asks logged in {ASK_LOG}."
     lines = ["Each shape stands for every command like it: <n> any number, <path> any path (outside the",
              "project too), <str> any quoted text, <arg> any word, <var> any variable, <v> any option value.", "",
              f"{'#':>3}  {'asks':>5}  shape  —  reason", ""]
     for n, r in enumerate(rows, 1):
-        status = "approved" if r["shape"] in done else (f"never: {r['never']}" if r["never"] else "can approve")
+        status = "approved" if _key(r) in done else (f"never: {r['never']}" if r["never"] else "can approve")
         lines.append(printable(f"{n:>3}  {r['count']:>5}  {r['shape']}  —  {r['reason']}  [{status}]"))
     lines += ["", "Approve with: python3 .claude/scripts/forge/forge.py damage-control approve <#> [<#> …] "
                   "from your own terminal; --all takes only rows with no placeholder but <n>."]
@@ -133,11 +136,11 @@ def approve(root: Path, picks: list[int], take_all: bool, interactive: bool,
               "an agent cannot approve rules for itself.", file=sys.stderr)
         return 1
     rows = group(load_log(root))
-    done = {r["shape"] for r in load_approved(root)}
+    done = {_key(r) for r in load_approved(root)}
     if take_all:
         # Only exact shapes: a placeholder other than a number stands for any
         # value (`gh api -X <arg>` is GET and DELETE), so name those rows.
-        chosen = [r for r in rows if not r["never"] and r["shape"] not in done
+        chosen = [r for r in rows if not r["never"] and _key(r) not in done
                   and not re.search(r"<(?!n>)\w+>", r["shape"])]
     else:
         bad = [n for n in picks if not 1 <= n <= len(rows)]
@@ -153,7 +156,7 @@ def approve(root: Path, picks: list[int], take_all: bool, interactive: bool,
             print(printable(f"forge damage-control approve: {refused[0]['shape']} can never be approved: "
                             f"{refused[0]['never']}"), file=sys.stderr)
             return 1
-        chosen = [r for r in chosen if r["shape"] not in done]
+        chosen = [r for r in chosen if _key(r) not in done]
     if not chosen:
         print("Nothing new to approve.")
         return 0
@@ -169,7 +172,8 @@ def approve(root: Path, picks: list[int], take_all: bool, interactive: bool,
     path = root / APPROVED
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"_note": "Approved by a person with `forge damage-control approve`. "
-                                         "Each shape turns a damage-control ask into an allow; delete a "
+                                         "Each shape turns a damage-control ask with that same reason "
+                                         "into an allow; delete a "
                                          "line to withdraw it.", "approved": rules}, indent=2) + "\n",
                     encoding="utf-8")
     print(f"Wrote {len(chosen)} rule(s) to {APPROVED}.")

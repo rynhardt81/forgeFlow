@@ -721,13 +721,16 @@ def _sed_brackets_ok(script: str) -> bool:
 
 def _sed_script_ok(script: str) -> bool:
     """Every command in the script only prints, read left to right so a `;`
-    inside `s/;/,/` or a regex address is not a separator. `a`/`i`/`c` take
-    the rest as text (GNU one-liners), which is only printed."""
+    inside `s/;/,/` or a regex address is not a separator; a newline is one.
+    `a`/`i`/`c` take the rest of their line as text, which is only printed,
+    and a line ending in an odd number of backslashes carries the text on
+    (`1a\\` then the text on the next line, BSD's form): reading resumes on
+    the line after the text."""
     if not _sed_brackets_ok(script):
         return False
     i, n = 0, len(script)
     while i < n:
-        if script[i] in " \t;{}":
+        if script[i] in " \t\n;{}":
             i += 1
             continue
         i = _SED_ADDRS.match(script, i).end()
@@ -738,7 +741,17 @@ def _sed_script_ok(script: str) -> bool:
             i += 1
             continue
         if c in "aic":
-            return True
+            # Skip the text: to the end of the line, and on while a line ends
+            # in an odd number of backslashes (an even number is escaped ones).
+            while True:
+                end = script.find("\n", i)
+                if end < 0:
+                    return True
+                line = script[i:end]
+                i = end + 1
+                if (len(line) - len(line.rstrip("\\"))) % 2 == 0:
+                    break
+            continue
         if c in _SED_PRINT:
             i += 1
         elif c in "sy" and i + 1 < n and script[i + 1] in _SED_DELIMS:
@@ -2018,6 +2031,19 @@ def _danger(command: str, cwd: str, root: str) -> str:
             return "a git option before the subcommand can run a program or work elsewhere"
         if name == "gh" and words[1:2] == ["api"]:
             return "a gh api call's method and path decide what it does, which the shape cannot show"
+        # A sed script is <str> in the shape: `/[.]/p` and `s/x/y/e` look alike.
+        # A script that asks and holds any of e, w, r, W, R (sed's run, write
+        # and read commands and flags) is never approvable, nor an option the
+        # hook does not know (-f reads a script file).
+        # ponytail: letter test, so an asking `s/error/warn/` is unapprovable too.
+        if name == "sed":
+            parts = _sed_parts(words[1:])
+            if parts["why"] and not parts["why"].startswith("this sed script"):
+                return "a sed option the hook does not know can read a script file or write"
+            if any(not _sed_script_ok(sc) and set(sc) & set("ewrWR") for sc in parts["scripts"]):
+                return "a sed script that can run, write or read a file (e, w, r)"
+        if name == "find" and (FIND_RUNS - {"-delete"}).intersection(words[1:]):
+            return "find runs a command or writes a file (-exec, -ok, -fprint, -fls)"
         if name == "gh" and any(w in ("merge", "close", "delete") for w in words[1:4]):
             return "merging, closing or deleting on GitHub stays a person's step"
         # An output option's value (`-o x`, `--output=x`, dd's `of=x`) is a write too.
@@ -2106,14 +2132,18 @@ def _liftable(command: str, config: Dict[str, Any]) -> bool:
     return True
 
 
-def _approved(command: str, cwd: str, root: str) -> bool:
-    """The command's shape is one a person approved, and it is in no dangerous class."""
+def _approved(command: str, reason: str, cwd: str, root: str) -> bool:
+    """A person approved this shape for this very ask reason, and the command
+    is in no dangerous class. A shape holds placeholders, so the reason is
+    what pins down why it asked: one approval never lifts another kind of ask
+    of the same shape. An approval without a reason lifts nothing."""
     try:
         data = json.loads((Path(root) / APPROVED).read_text(encoding="utf-8"))
-        shapes = {r["shape"] for r in data.get("approved", []) if isinstance(r, dict) and isinstance(r.get("shape"), str)}
+        pairs = {(r["shape"], r["reason"]) for r in data.get("approved", [])
+                 if isinstance(r, dict) and isinstance(r.get("shape"), str) and isinstance(r.get("reason"), str)}
     except (OSError, ValueError, AttributeError, TypeError):
         return False
-    return command_shape(command) in shapes and not _danger(command, cwd, root)
+    return (command_shape(command), _redact(reason, command)) in pairs and not _danger(command, cwd, root)
 
 
 # ============================================================================
@@ -2266,7 +2296,8 @@ def main() -> None:
         # The path rules resolve against the hook's own folder: lift only when
         # the Bash call runs there too.
         same = os.path.realpath(cwd or os.getcwd()) == os.path.realpath(os.getcwd())
-        if same and _approved(command, cwd or os.getcwd(), os.path.realpath(root)) and _liftable(command, config):
+        if same and _approved(command, reason, cwd or os.getcwd(), os.path.realpath(root)) \
+                and _liftable(command, config):
             sys.exit(0)  # a shape a person approved (T1008)
         _log_ask(command, reason, cwd or os.getcwd(), os.path.realpath(root))
 

@@ -359,3 +359,28 @@ def test_any_glob_in_sed_sort_printf_asks(project, cmd):
                                  "cat deploy-credentials.json.bak"])
 def test_backup_copies_of_protected_files_stay_refused(cmd):
     assert verdict(cmd) == "block", cmd
+
+
+# a/i/c take the rest of their line as text; the next line is a command again
+# (and a text line ending in a backslash carries the text on, BSD's `1a\` form).
+@pytest.mark.parametrize("cmd", [
+    "sed -n '1a x\nw ~/.zshrc' notes.txt",          # GNU one-liner text, then a write
+    "sed '1a x\ns/a/b/e' notes.txt",                # then a command run
+    "sed '1i x\nr /etc/hosts' notes.txt",           # then a read
+    "sed '$c x\nw /tmp/o' notes.txt",
+    "sed '1a\\\nx\nw ~/.zshrc' notes.txt",          # BSD: `1a\`, one text line, then a write
+    "sed '1a\\\nx\\\ny\nw ~/.zshrc' notes.txt",     # two text lines, then a write
+    "sed '1a x\\\\\nw ~/.zshrc' notes.txt",         # an escaped backslash ends the text
+])
+def test_a_command_after_a_sed_text_line_is_checked(cmd):
+    assert verdict(cmd) != "allow", cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "sed '1a hello' notes.txt",
+    "sed '1a x\np' notes.txt",
+    "sed '1a\\\nx\np' notes.txt",
+    "sed '1a\\\nx\\\nw ~/.zshrc' notes.txt",        # the w line is text here: carried on by `x\`
+])
+def test_sed_text_lines_followed_by_printing_pass(cmd):
+    assert verdict(cmd) == "allow", cmd
