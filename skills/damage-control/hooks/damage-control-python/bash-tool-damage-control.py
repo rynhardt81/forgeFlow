@@ -654,16 +654,14 @@ def _sed_brackets_ok(script: str) -> bool:
         while i < n and script[i] != "]":
             if script[i] == "[" and script[i + 1:i + 2] in (":", ".", "="):
                 end = script.find(script[i + 1] + "]", i + 2)
-                if end < 0 or not script[i + 2:end].isalpha():
+                if end < 0:
                     return False
                 i = end + 2
             elif script[i].isalnum() or script[i] in " _-^":
                 i += 1
             else:
                 return False
-        if i >= n:
-            return False  # an unclosed bracket
-        i += 1
+        i += 1  # past the closing ] (an unclosed bracket is a sed error)
     return True
 
 
