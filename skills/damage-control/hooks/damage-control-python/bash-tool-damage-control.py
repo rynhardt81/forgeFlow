@@ -181,10 +181,12 @@ SAFE_OPTIONS = {"npm": NPM_OPTIONS, "pnpm": NPM_OPTIONS, "pip": PIP_OPTIONS, "pi
 # where a line ends, and the scanner does not try to model either.
 # T1001: `${(` starts zsh parameter flags: `(e)` evaluates the value and `(#)`
 # turns numbers into characters, so `${(e)…}` runs code with no `$(` in the
-# text. `${~…}` / `$~x` turn on GLOB_SUBST, so a `*(e:cmd:)` glob qualifier
-# in the value runs. bash 4.4+ `${…@P}` expands a value as a prompt, which can
-# run code (matched by its end, `@P}`: a subscript can hold a `}`).
-HIDDEN_CODE = ("$(", "`", "$'", "<(", ">(", "\n", "${(", "${~", "$~", "@P}")
+# text. bash 4.4+ `${…@P}` expands a value as a prompt, which can run code
+# (matched by its end, `@P}`: a subscript can hold a `}`).
+HIDDEN_CODE = ("$(", "`", "$'", "<(", ">(", "\n", "${(", "@P}")
+# zsh `${~x}` / `$~x`, also combined (`${^~x}`, `$=~x`): GLOB_SUBST, so a
+# `*(e:cmd:)` glob qualifier in the value runs.
+_GLOB_SUBST = re.compile(r"\$\{?[\^=]*~")
 # zsh reads `<->` / `<N-M>` as a glob of all-digit file names, not redirects.
 _ZSH_RANGE = re.compile(r"<\d*-\d*>")
 SAFE_ENV = re.compile(r"^(NODE_ENV|CI|FORCE_COLOR|NO_COLOR|TZ|LANG|LC_\w+)$")
@@ -646,6 +648,8 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
 
     names: List[str] = []
     asks: List[str] = [f"{h!r} can run code the hook cannot check" for h in HIDDEN_CODE if h in command]
+    if _GLOB_SUBST.search(command):
+        asks.append("zsh ${~…} turns on glob substitution, which can run code")
     if _ZSH_RANGE.search(_mask_quotes(command)):
         asks.append("zsh reads <N-M> as a glob of numbered files, not as redirects")
     for argv, env in parsed:
@@ -1232,7 +1236,7 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         # `~NAME` is another user's home or, in zsh, a named directory
         # (`~HOME/.zshrc` is the home folder's); `~+`/`~-` are $PWD/$OLDPWD.
         # The path rules resolve none of them, so any unquoted one asks (T1001).
-        if re.search(r"(^|[\s<>&!])~[^/\s]", _mask_quotes(re.sub(r"''|\"\"", "", seg))):
+        if re.search(r"(^|[\s<>&!])Q*~[^/\s]", _mask_quotes(seg)):  # Q*: zsh's ""~HOME
             asked = asked or "~NAME, ~user, ~+ or ~- expansion: the hook cannot see the path"
         if any("$" in w or _is_glob(w) for w in writes):
             asked = asked or "a redirect target uses a variable or glob the hook cannot resolve"
