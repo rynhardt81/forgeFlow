@@ -463,3 +463,28 @@ def test_call_site_exit_codes():
     # HOME is not in this env, so $HOME stays unresolved: the reader asks.
     unresolved = run("cat $HOME/.ssh/id_rsa")
     assert unresolved.returncode == 0 and '"ask"' in unresolved.stdout
+
+
+def test_git_diff_operands_resolve_from_the_c_folder_and_folders_outside_ask(tmp_path, monkeypatch):
+    """Second independent review of PR #11 (69ef193): `git -C <dir>` operands
+    were resolved from the current folder, and diffing a folder outside the
+    repo (implied --no-index) prints every file in it, ~/.ssh/id_rsa included."""
+    home = tmp_path / "h"
+    proj = home / "proj"
+    (proj / "src").mkdir(parents=True)
+    (home / ".ssh").mkdir()
+    (home / ".ssh" / "id_rsa").write_text("KEY")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(proj)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(proj))
+    for cmd in ("git -C src diff ../../.ssh/id_rsa a.txt",
+                "git -C .. diff .ssh/id_rsa proj/src/a.txt",
+                "git -C ~ diff .ssh/id_rsa proj/src/a.txt",
+                f"git -C {home} -C proj diff ../.ssh/id_rsa src/a.txt"):   # -C chains
+        assert verdict(cmd) == "block", cmd
+    for cmd in ("git diff ~ src", "git diff .. src", "git diff --no-index .. src",
+                "git diff --no-index src .", "git -C .. diff . proj/src"):
+        assert verdict(cmd) == "ask", cmd
+    for cmd in ("git diff --stat -- src", "git -C src diff a.txt", "git diff main...HEAD -- src",
+                "git -C src status"):
+        assert verdict(cmd) == "allow", cmd
