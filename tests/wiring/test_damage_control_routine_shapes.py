@@ -99,6 +99,8 @@ PASS = [
     "true && echo y",
     "for f in a b; do echo $f; done",
     "for t in 1 2; do bun run lint; done",              # a body that passes as written
+    'git commit -m "use \\`x\\` and \\$(y) here"',          # escaped: literal text
+    "for i in 1 2; do gh pr checks 12 && break 1; done",
     "if [ -f package.json ]; then bun run lint; fi",
     # 4. quoted heredoc to a temp .md / .txt
     "cat > $TMPDIR/pr-body.md <<'EOF'\n## Summary\nUses $HOME and `x`.\nEOF",
@@ -174,6 +176,15 @@ STOP = {
     "for v in notes.txt; do true; done; for v in .claude/settings.json; do true; done; echo x > $v": "stop",
     "for v in notes.txt; do echo x >> $v:s@notes.txt@/Users/x/.zsh@rc; done": "stop",
     "for match in notes.txt; do [[ .claude/settings.json =~ '(.*)' ]]; echo x > $match; done": "stop",
+    # zsh evaluates printf %d / break / continue / test arguments as arithmetic
+    "printf '%d' 'a[$(id)]'": "ask",
+    "break 'a[$(id)]'": "ask",
+    "echo x && printf '%d' 'a[`id`]'": "ask",
+    "break a": "ask",
+    "git commit -m $'a\\nb'": "ask",                      # ANSI-C quoting
+    # an unclosed quote on the temp target runs into the body
+    "cat > \"$TMPDIR/x.md <<'EOF'\nx\" ; python3 y.py ; echo \"\nEOF": "stop",
+    "cat > \"$TMPDIR/x.md <<'EOF'\nx\nEOF": "stop",
     # [[ evaluates -eq operands as arithmetic, which can assign PATH
     "[[ PATH=0 -eq 0 ]] && git status": "block",
     "[[ -n x ]] && echo y": "block",
@@ -282,6 +293,9 @@ def test_a_heredoc_target_with_a_second_link_stops(project, tmp_path):
 def test_cd_to_the_project_root_keeps_routine_steps(project):
     assert verdict(f"cd {project} && bun run test") == "allow"
     assert verdict(f"cd {project}/src && bun run test") == "ask"
+    (project / "src" / "link").symlink_to("/tmp")
+    assert verdict("cd src/link/.. && bun run test") == "ask"    # the shell's .. is logical: src
+    assert verdict("cd app && bun run test") == "ask"            # a plain name can follow CDPATH
 
 
 def test_a_heredoc_needs_tmpdir_set(monkeypatch):
