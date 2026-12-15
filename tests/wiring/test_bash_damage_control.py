@@ -477,6 +477,14 @@ def test_git_diff_operands_resolve_from_the_c_folder_and_folders_outside_ask(tmp
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.chdir(proj)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(proj))
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    (tmp_path / "notrepo" / "d").mkdir(parents=True)
+    # outside any work tree git diffs folders file by file (implied --no-index),
+    # whatever CLAUDE_PROJECT_DIR says
+    assert verdict(f"git -C {tmp_path / 'notrepo'} diff d {proj}") == "ask"
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))     # a root wider than the repo
+    assert verdict("git diff .. src") == "ask"
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(proj))
     for cmd in ("git -C src diff ../../.ssh/id_rsa a.txt",
                 "git -C .. diff .ssh/id_rsa proj/src/a.txt",
                 "git -C ~ diff .ssh/id_rsa proj/src/a.txt",
