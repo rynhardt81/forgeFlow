@@ -635,16 +635,43 @@ _SED_PRINT = set("pdqQ=lnNPDhHgGx")  # print, delete, quit, pattern and hold spa
 _SED_FLAGS = set("gpiImM0123456789")
 
 
+def _sed_brackets_ok(script: str) -> bool:
+    """Every `[...]` holds only letters, digits, spaces, `_`, `-`, `^` and
+    `[:class:]` / `[.x.]` / `[=x=]` units. BSD sed reads a delimiter or `;`
+    inside brackets as a literal and GNU does not, so `s/[/]/;s/w /tmp/p` is
+    one command with a w flag on macOS; and a delimiter is never alphanumeric."""
+    i, n = 0, len(script)
+    while i < n:
+        if script[i] == "\\":
+            i += 2
+            continue
+        if script[i] != "[":
+            i += 1
+            continue
+        i += 1
+        i += script[i:i + 1] == "^"
+        i += script[i:i + 1] == "]"  # a leading ] is a literal member
+        while i < n and script[i] != "]":
+            if script[i] == "[" and script[i + 1:i + 2] in (":", ".", "="):
+                end = script.find(script[i + 1] + "]", i + 2)
+                if end < 0 or not script[i + 2:end].isalpha():
+                    return False
+                i = end + 2
+            elif script[i].isalnum() or script[i] in " _-^":
+                i += 1
+            else:
+                return False
+        if i >= n:
+            return False  # an unclosed bracket
+        i += 1
+    return True
+
+
 def _sed_script_ok(script: str) -> bool:
     """Every command in the script only prints, read left to right so a `;`
     inside `s/;/,/` or a regex address is not a separator. `a`/`i`/`c` take
     the rest as text (GNU one-liners), which is only printed."""
-    # BSD sed reads a delimiter or `;` inside `[...]` as a literal and GNU
-    # does not, so `s/[/]/;s/w /tmp/p` is one command with a w flag on macOS.
-    # A bracket expression may hold only letters, digits, spaces, `-`, `^`
-    # and `[:class:]` syntax, and a delimiter is never a letter or digit.
-    if any(re.search(r"[^\w\s\-^:\[\]]", m.group()[1:-1])
-           for m in re.finditer(r"\[\^?\]?[^\]]*\]", script)):
+    if not _sed_brackets_ok(script):
         return False
     i, n = 0, len(script)
     while i < n:
