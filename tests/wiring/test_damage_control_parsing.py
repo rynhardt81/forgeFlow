@@ -252,3 +252,19 @@ def test_clobber_pipe_inside_the_project_and_real_pipes_still_run(cmd):
 ])
 def test_scan_keeps_clobber_pipes_in_the_command(cmd, segments):
     assert bash_dc._scan(cmd) == segments
+
+
+@pytest.mark.parametrize("cmd", [
+    "rm > '|' -rf src",       # a quoted | is a file name, not part of the operator
+    'rm > "|" -rf src',
+    ">| ls rm -rf src",
+])
+def test_a_quoted_pipe_after_a_redirect_hides_nothing(cmd):
+    assert verdict(cmd) == "block", cmd
+
+
+@pytest.mark.parametrize("cmd", [">>| ls python3 -c x", "&>| ls node -e x", ">! ls python3 -c x",
+                                 ">&| ls bash -c x", "2>| ls sh -c x"])
+def test_a_leading_clobber_redirect_does_not_hide_the_command(cmd):
+    """The word after the operator is its target; the command is what follows."""
+    assert verdict(cmd) != "allow", cmd
