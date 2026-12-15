@@ -17,6 +17,7 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 ### Changed
 
 - **`/damage-control` lets the exact forge CLI run** (T986): `python3 .claude/scripts/forge/forge.py` with the loop's subcommands (`task`, `epic`, `merge-tier`, `memory`) no longer asks when it is the whole command, runs from the project root and `.claude/scripts/` matches the commit (an edited CLI or a planted module still asks), so an unattended run with damage-control installed does not stall on task state. Every other `python3` call still asks. Re-run `/damage-control install` to get it
+- **`forge task add` / `epic add` refuse ids that are not letters, digits, `_` and `-`** (T986): `--epic ../../x` created folders and a `.md` file outside the project
 - **One command per Bash call** in the build loop (T975): commit, push, merge and PR commands are separate calls and files change through Edit/Write, because the harness judges a chained command as a whole; pinned by a wiring test
 - **Parallel mode** (T979): on a merge conflict, rebase and re-run the full suite before merging; build tickets run at the session model (no down-routing without a measured override)
 - **Testing rule** (T981, T982): test a limit just past every layer that enforces it; browser tests use the URL the README gives; every reader of a row-capped API pages, tests and judges included
