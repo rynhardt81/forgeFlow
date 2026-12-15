@@ -353,10 +353,12 @@ def test_a_glob_that_matches_an_option_named_file_asks(project, cmd):
     assert verdict(cmd) == "ask", cmd
 
 
-def test_a_glob_without_option_named_files_still_runs(project):
+@pytest.mark.parametrize("cmd", ["sort *.txt", "sed -n 1p *.txt", "cd sub && sort *", "sort [^a]*", "sort sub/*"])
+def test_any_glob_in_sed_sort_printf_asks(project, cmd):
+    """The hook cannot expand globs the way zsh does (`[^…]`, a cd before it),
+    so it does not try: a file named like an option makes any glob risky."""
     (project / "b.txt").write_text("b\n")
-    assert verdict("sort *.txt") == "allow"
-    assert verdict("sed -n 1p *.txt") == "allow"
+    assert verdict(cmd) != "allow", cmd
 
 
 @pytest.mark.parametrize("cmd", ["cat db.dump.gz", "cat x.key.bak", "cat id.pem.orig", "cat cert.p12-old",

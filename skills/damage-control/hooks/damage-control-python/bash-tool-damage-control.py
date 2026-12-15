@@ -615,18 +615,6 @@ def _filter_reads_the_pipe(argv: List[str]) -> bool:
     return not recursive and not _read_operands(name, args)
 
 
-def _glob_makes_option(segment: str, cwd: str) -> bool:
-    """A glob the shell expands to a name starting with `-`: `printf -? PATH x`
-    with a file named `-v` sets PATH; macOS sort reads options after files."""
-    for word in _globbed_words(segment):
-        base = os.path.join(cwd, os.path.dirname(word))
-        if not os.path.dirname(word) and any(
-                os.path.basename(m).startswith("-")
-                for m in itertools.islice(glob.iglob(os.path.join(base, word)), GLOB_CAP)):
-            return True
-    return False
-
-
 def _pipe_filter(segment: str, argv: List[str]) -> bool:
     """A text filter a routine step may feed: it reads the pipe (no file
     operand) and holds no expanded `$`, glob or redirect but `2>&1` /
@@ -918,8 +906,10 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
                 asks.append(reason)
         if name in ("sed", "sort", "printf") and _expands(seg):
             asks.append(f"a variable in {name}: its value can be a script or an option the hook cannot see")
-        if name in ("sed", "sort", "printf") and _glob_makes_option(seg, cwd or os.getcwd()):
-            asks.append(f"a glob in {name} matches a file named like an option (`-v`, `-o`)")
+        # Any glob: its matches can be named like options (`-v`, `-o`), and a
+        # hook-side expansion would differ from zsh's (`[^…]`, an earlier cd).
+        if name in ("sed", "sort", "printf") and _globbed_words(seg):
+            asks.append(f"a glob in {name} can expand to a file named like an option (`-v`, `-o`)")
         if name == "sort" and not _sort_ok(args):
             asks.append("a sort option not on the safe list (-o writes a file, --files0-from reads a list of them)")
         if name == "sed":
