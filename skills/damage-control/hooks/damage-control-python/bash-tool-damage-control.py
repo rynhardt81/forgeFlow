@@ -212,6 +212,10 @@ TOOL_RUNS = {
               "--write-out", "--ssl-sessions"}, "oOKDcw"),
     # -t puts the destination first, past the path rules' "last argument" match.
     "cp": ({"--target-directory"}, "t"),
+    # T999: sort -o writes a file; --compress-program runs one. printf -v sets
+    # a shell variable (PATH, so later commands resolve elsewhere).
+    "sort": ({"--output", "--compress-program"}, "o"),
+    "printf": (set(), "v"),
     "mv": ({"--target-directory"}, "t"),
 }
 # git: any subcommand outside GIT_SAFE asks, which also covers aliases (a repo
@@ -237,10 +241,11 @@ class ParseError(ValueError):
     pass
 
 
-def _scan(s: str) -> List[str]:
+def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
     """Split a shell string into command segments (quote-, escape- and
     heredoc-aware). `(` and `)` are separators; no substitution is modelled —
-    any is caught by HIDDEN_CODE before this verdict can allow."""
+    any is caught by HIDDEN_CODE before this verdict can allow. `seps`, when
+    given, collects each separator in order (`||` is two `|`)."""
     segs: List[str] = []
     buf: List[str] = []
     quote = None
@@ -286,6 +291,8 @@ def _scan(s: str) -> List[str]:
             continue
         if ch == "\n":
             flush()
+            if seps is not None:
+                seps.append(ch)
             i += 1
             for delim in heredocs:  # skip each body up to its delimiter line
                 while True:
@@ -306,6 +313,8 @@ def _scan(s: str) -> List[str]:
             continue
         if ch in ";|&()":
             flush()
+            if seps is not None:
+                seps.append(ch)
             i += 1
             continue
         buf.append(ch)
@@ -476,6 +485,9 @@ PLAYWRIGHT_REPORTERS = {"list", "line", "dot", "json", "junit", "html", "github"
 PACKAGE_RUNNERS = {"bunx", "npx"}  # and `bun x`
 PACKAGE_TOOLS = {"playwright", "supabase"}  # what bunx/npx may run, when the lockfile names it
 ROUTINE = {"gh", "supabase"} | PACKAGE_RUNNERS
+# T1002: what a routine step may be piped into. Each is still judged by the
+# usual rules (`rg --pre` asks); a `$`, glob or redirect in one asks.
+PIPE_FILTERS = {"tail", "head", "wc", "grep", "rg"}
 LOCKFILES = ("bun.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock")  # bun.lockb is binary: asks
 
 
@@ -570,6 +582,90 @@ def _routine_form(words: List[str], cwd: str, root: str) -> str:
     return f"{name} is not a routine step"
 
 
+def _pipe_filter(segment: str, argv: List[str]) -> bool:
+    """A text filter a routine step may feed: no `$`, redirect or glob, which
+    could hide an option (`rg x *` with a file named `--pre=sh`)."""
+    masked = _mask_quotes(segment)
+    return (bool(argv) and argv[0] in PIPE_FILTERS and not any(c in masked for c in "$<>")
+            and not _globbed_words(segment))
+
+
+# T999: sed reads its files and prints; a script that writes (w, W, s///w),
+# reads another file (r, R) or runs one (e, s///e) asks, and -i is refused.
+# Addresses: a line number, $, or /regex/, optionally a range and `!`.
+_SED_ADDR = r"(?:\d+|\$|/(?:[^/\\]|\\.)*/I?)"
+_SED_SIMPLE = re.compile(rf"^(?:{_SED_ADDR}(?:,{_SED_ADDR})?)?\s*!?\s*")
+_SED_PRINT = set("pdqQ=lnNPDhHgGx")  # print, delete, quit, pattern and hold space
+_SED_FLAGS = set("gpiImM0123456789")
+
+
+def _sed_command_ok(cmd: str) -> bool:
+    body = cmd[_SED_SIMPLE.match(cmd).end():]
+    if len(body) == 1 and body in _SED_PRINT:
+        return True
+    if body[:1] not in ("s", "y") or len(body) < 2 or body[1] in "\\\n ":
+        return False
+    delim, parts, cur, i = body[1], [], "", 2
+    while i < len(body) and len(parts) < 2:
+        if body[i] == "\\":
+            cur += body[i:i + 2]
+            i += 2
+            continue
+        if body[i] == delim:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += body[i]
+        i += 1
+    if len(parts) < 2:  # pattern and replacement, each closed by the delimiter
+        return False
+    flags = body[i:]
+    return set(flags) <= _SED_FLAGS if body[0] == "s" else not flags
+
+
+def _sed_parts(args: List[str]) -> Dict[str, Any]:
+    """sed's scripts and file operands, whether it edits in place, and why
+    it asks ("" when every option is known and every script only prints)."""
+    scripts: List[str] = []
+    positionals: List[str] = []
+    in_place, why, i = False, "", 0
+    while i < len(args):
+        a = args[i]
+        nxt = args[i + 1] if i + 1 < len(args) else ""
+        if a == "--":
+            positionals += args[i + 1:]
+            break
+        if a.startswith("--"):
+            key, has_value = a.split("=", 1)[0], "=" in a
+            if key.startswith("--in-place") or (len(key) >= 5 and "--in-place".startswith(key)):
+                in_place = True
+            elif key == "--expression":
+                scripts.append(a.split("=", 1)[1] if has_value else nxt)
+                i += 0 if has_value else 1
+            elif key not in ("--quiet", "--silent", "--regexp-extended", "--null-data", "--unbuffered",
+                             "--separate", "--posix", "--sandbox"):
+                why = why or f"sed {key} is not on the safe option list"
+        elif a.startswith("-") and len(a) > 1:
+            for j, c in enumerate(a[1:], start=1):
+                if c in "iI":
+                    in_place = True
+                    break  # the rest is the backup suffix
+                if c == "e":
+                    scripts.append(a[j + 1:] or nxt)
+                    i += 0 if a[j + 1:] else 1
+                    break
+                if c not in "nErsuz":
+                    why = why or f"sed -{c} is not on the safe option list (-f reads a script file)"
+        else:
+            positionals.append(a)
+        i += 1
+    if not scripts:
+        scripts, positionals = positionals[:1], positionals[1:]
+    if not why and not all(_sed_command_ok(c.strip()) for s in scripts for c in s.split(";") if c.strip()):
+        why = "this sed script writes, reads another file or runs a command (w, r, e)"
+    return {"scripts": scripts, "files": positionals, "in_place": in_place, "why": why}
+
+
 def _options_ok(rest: List[str], flags: set, valued: set, positionals: bool) -> bool:
     """Every option is listed (a valued one takes a value that is not an
     option); a word that is not an option is allowed only if `positionals`."""
@@ -646,11 +742,17 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
 
     "allow" only when every command is allowlisted and simple.
     """
+    seps: List[str] = []
     try:
-        segments = _scan(command)
+        segments = _scan(command, seps)
         parsed = [_argv(seg) for seg in segments]
     except ValueError as exc:
         return [], "block", f"Could not parse command for security validation ({exc})"
+    # Alone, or first in a plain pipeline (`a | b | c`: no `||`, `|&`, `;`, `&`)
+    # whose later parts are text filters (T1002).
+    alone = len(parsed) == 1 or (
+        len(seps) == len(segments) - 1 and set(seps) == {"|"}
+        and all(_pipe_filter(seg, argv) for seg, (argv, _) in zip(segments[1:], parsed[1:])))
 
     names: List[str] = []
     asks: List[str] = [f"{h!r} can run code the hook cannot check" for h in HIDDEN_CODE if h in command]
@@ -658,7 +760,7 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         asks.append("zsh ${~…} turns on glob substitution, which can run code")
     if _ZSH_RANGE.search(_mask_quotes(command)):
         asks.append("zsh reads <N-M> as a glob of numbered files, not as redirects")
-    for argv, env in parsed:
+    for idx, (argv, env) in enumerate(parsed):
         asks += [f"setting {v} is not on the safe environment list" for v in env if not SAFE_ENV.match(v)]
         if not argv:
             continue
@@ -671,8 +773,8 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         if "/" in argv[0]:
             asks.append(f"{argv[0]} runs a file by path, not the allowlisted command")
         elif name in ROUTINE or (name == "bun" and args[:1] in (["run"], ["x"])):
-            why = (_routine_reason(segments[0], cwd or os.getcwd()) if len(parsed) == 1
-                   else f"{name} runs unprompted only alone, not chained or piped")
+            why = (_routine_reason(segments[0], cwd or os.getcwd()) if idx == 0 and alone
+                   else f"{name} runs unprompted only alone or piped into {', '.join(sorted(PIPE_FILTERS))}")
             if why:
                 asks.append(why)
         elif name in CODE_RUNNERS and not (len(parsed) == 1 and _exact_forge_cli(segments[0], cwd or os.getcwd())):
@@ -683,6 +785,12 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
             reason = _safe_sub_reason(name, args)
             if reason:
                 asks.append(reason)
+        if name == "sed":
+            parts = _sed_parts(args)
+            if parts["in_place"]:
+                return names, "block", "sed -i edits files in place (use the Edit tool)"
+            if parts["why"]:
+                asks.append(parts["why"])
         if name == "find" and FIND_RUNS.intersection(args):
             asks.append("find -exec/-delete runs or deletes beyond the allowlist")
         if name in TOOL_RUNS and _runs(args, *TOOL_RUNS[name]):
@@ -853,7 +961,7 @@ def check_path_patterns(command: str, path: str, patterns: List[Tuple[str, str]]
 
 # Commands that only read their path arguments. Any other command naming a
 # read-only path asks: its option may write there (`esbuild --outfile=.git/x`).
-PATH_READERS = {"ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "fd", "echo", "git"}
+PATH_READERS = {"ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "fd", "echo", "git", "sed", "sort"}
 # Commands whose path arguments are written, moved or deleted: a glob, brace
 # or variable in one asks, because the hook can't see what it expands to.
 PATH_WRITERS = {"rm", "mv", "cp", "touch", "mkdir", "chmod", "git rm", "git mv"}
@@ -978,6 +1086,8 @@ def _read_operands(name: str, args: List[str]) -> List[str]:
     when every option is known; for find, the -name/-path family's values."""
     if name == "find":
         return [a for i, a in enumerate(args) if i == 0 or args[i - 1] not in _FIND_PATTERN_OPTS]
+    if name == "sed":
+        return _sed_parts(args)["files"]  # the script is not a path
     spec = _SEARCH.get(name)
     if spec is None:
         return args
@@ -1255,6 +1365,9 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         if not words:
             continue
         name, args = os.path.basename(words[0]), words[1:]
+        if name in ("sed", "sort", "printf") and any(
+                t != "/dev/null" and _outside(os.path.realpath(_resolve(t, cwd)[0]), root) for t in writes):
+            asked = asked or f"{name} writes a file outside the project"
         # echo reads no file; git's arguments are mostly messages and refs
         # (`-m 'use $HOME'`), so only its path-taking ones are checked.
         if name in PATH_READERS - {"echo", "git"}:
@@ -1401,7 +1514,9 @@ def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[
     # 4. ZERO-ACCESS PATHS (block all operations including reads)
     for zero_path in zero_access_paths:
         if is_glob_pattern(zero_path):
-            glob_regex = glob_to_regex(zero_path)
+            # Ending where a name ends (T998): `json.dumps` and `json.dump(`
+            # are not `*.dump` files; `cat db.dump` and `'x.dump'` are.
+            glob_regex = glob_to_regex(zero_path) + r"(?=$|[\s'\"/;|&<>)])"
             try:
                 if re.search(glob_regex, command, re.IGNORECASE):
                     return True, False, f"Blocked: zero-access pattern {zero_path}"

@@ -110,7 +110,7 @@ Size-matched template from TEMPLATES.md; see Output rules.
 ## Step 5: Create PR
 
 1. Push the branch with `-u`.
-2. **`forge.reviewBot` set:** the body ends with its line before the attribution. `gh pr create --body-file`, then verify: `gh pr view <N> --json body --jq .body | grep -qF -- "$(git config forge.reviewBot)" || echo MISSING`. Missing → `gh pr edit --body-file`.
+2. **`forge.reviewBot` set:** the body ends with its line before the attribution. `gh pr create --body-file`, then verify: `gh pr view <N> --json body --jq .body | tail -8` shows the line (no `$(…)`: damage-control asks on it). Missing → `gh pr edit --body-file`.
 3. **Unset:** `gh pr create --body-file`, no bot mention.
 4. Present the PR URL + the `/create-pr review <N>` and `/steward` hints (REVIEW.md).
 
