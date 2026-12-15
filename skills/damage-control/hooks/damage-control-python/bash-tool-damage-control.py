@@ -907,6 +907,9 @@ def _in_lockfile(name: str, root: str) -> bool:
     return False
 
 
+_ARITH = re.compile(r"(^|[\s;&|(])(printf|break|continue|test|\[)(?=\s|$)")
+
+
 def _mask_single(command: str) -> str:
     """The command with single-quoted text and escaped characters masked
     (`Q`); double-quoted text stays, since `$(` and backticks run there."""
@@ -1045,7 +1048,9 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
     names: List[str] = []
     # Single-quoted text is literal: a backtick in `git commit -m '… `x` …'`
     # runs nothing. `$'` is ANSI-C quoting itself, so it is looked for as written.
-    literal = _mask_single(command)
+    # Not where zsh evaluates arguments as arithmetic (printf %d, break,
+    # continue, test -eq), which runs a `$(…)` from single quotes too.
+    literal = command if _ARITH.search(_mask_quotes(command)) else _mask_single(command)
     asks: List[str] = [f"{h!r} can run code the hook cannot check" for h in HIDDEN_CODE
                        if (h in command if h == "$'" else h in literal)]
     newline = _newline_reason(command)
@@ -1108,13 +1113,17 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
             reason = _git_reason(args)
             if reason:
                 asks.append(reason)
+        if name in ("break", "continue") and any(not a.isdigit() for a in args):
+            asks.append(f"{name} takes only a loop count here (zsh evaluates its argument as arithmetic)")
         if name in ("cd", "pushd", "popd"):
             # Only a plain `cd <project root>` keeps the checks' folder known.
-            dest = os.path.realpath(os.path.join(here, args[0])) if len(args) == 1 and \
-                re.fullmatch(r"[\w./+@%,-]+", args[0]) and name == "cd" else ""
-            root = os.environ.get("CLAUDE_PROJECT_DIR", "")
-            if root and dest == os.path.realpath(root):
-                here = dest
+            # Not a plain name (CDPATH can redirect it), and the same place read
+            # literally and through links (the shell resolves `..` logically).
+            arg = args[0] if len(args) == 1 and name == "cd" else ""
+            root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or "/nonexistent")
+            literal = os.path.normpath(os.path.join(here, arg))
+            if re.fullmatch(r"[/.][\w./+@%,-]*", arg) and literal == os.path.realpath(literal) == root:
+                here = root
             else:
                 moved = True
 
@@ -1808,8 +1817,11 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
 _TEMP_HEREDOC = re.compile(
     r"cat\s*(?:>\s*(?P<t1>\S+)\s*<<\s*(?P<q1>['\"])(?P<d1>[\w-]+)(?P=q1)"
     r"|<<\s*(?P<q2>['\"])(?P<d2>[\w-]+)(?P=q2)\s*>\s*(?P<t2>\S+))[ \t]*\n")
-_TEMP_TARGET = re.compile(r"(?P<q>\"?)(?:\$TMPDIR|\$\{TMPDIR\}|/tmp)(?:(?P=q)/|/)(?P<name>[\w-]+(?:\.[\w-]+)*\.(?:md|txt))"
-                          r"(?(q)(?<!\")\"?|)")
+# Three spellings, each with balanced quotes: "$TMPDIR/x.md", "$TMPDIR"/x.md,
+# $TMPDIR/x.md (an unclosed quote would run into the body and make it code).
+_TEMP_DIR = r"(?:\$TMPDIR|\$\{TMPDIR\}|/tmp)"
+_TEMP_NAME = r"([\w-]+(?:\.[\w-]+)*\.(?:md|txt))"
+_TEMP_TARGET = re.compile(rf'"{_TEMP_DIR}/{_TEMP_NAME}"|"{_TEMP_DIR}"/{_TEMP_NAME}|{_TEMP_DIR}/{_TEMP_NAME}')
 _TEMP_ROOTS = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
 
 
@@ -1832,7 +1844,7 @@ def _temp_heredoc(command: str) -> bool:
     if not folder:
         return False  # $TMPDIR unset: the shell would write to /<name>
     real_dir = os.path.realpath(folder) + "/"
-    path = os.path.join(real_dir, t.group("name"))
+    path = os.path.join(real_dir, next(g for g in t.groups() if g))
     # Outside the project (a $TMPDIR pointed at .claude/ is not a temp folder),
     # and a link planted at that name would aim the write elsewhere.
     root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())

@@ -577,6 +577,20 @@ def test_the_forge_cli_in_a_chain_of_passing_parts_is_allowed(tmp_path, cmd):
     assert verdict(cmd) == "allow", cmd
 
 
+@pytest.mark.parametrize("cmd,want", [
+    (f"git checkout side -- .claude/scripts/forge/json.py && {FORGE_CLI} task ls", "ask"),
+    (f"echo x > notes.txt; {FORGE_CLI} task ls", "ask"),
+    (f"sort notes.txt && {FORGE_CLI} task ls", "ask"),
+    (f"git status && echo ok && {FORGE_CLI} task ls", "allow"),
+    (f"git add notes.txt && git commit -m x && {FORGE_CLI} task complete T1", "allow"),
+])
+def test_the_forge_cli_in_a_chain_comes_only_after_parts_that_write_nothing(tmp_path, cmd, want):
+    """Its check reads .claude/scripts/ before the chain runs (T1007 review)."""
+    _forge_repo(tmp_path)
+    (tmp_path / "notes.txt").write_text("x")
+    assert verdict(cmd) == want, cmd
+
+
 def test_forge_cli_asks_outside_the_project_root_or_without_one(tmp_path, monkeypatch):
     _forge_repo(tmp_path)
     (tmp_path / "sub").mkdir()
