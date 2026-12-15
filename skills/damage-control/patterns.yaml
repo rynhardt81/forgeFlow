@@ -77,10 +77,9 @@ allowedCommands:
 
   # Validated (T997): only the routine forms of an unattended build run
   # unprompted (gh reads + gh pr create, supabase's local stack, playwright
-  # test, a lockfile package's own tool); any other form asks.
+  # or supabase from the lockfile through bunx/npx); any other form asks.
   - gh
   - supabase
-  - playwright
   - bunx
 
   # Shell Scripts
