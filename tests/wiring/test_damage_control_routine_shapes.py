@@ -310,6 +310,8 @@ def test_a_quoted_tmp_folder_is_checked_as_tmp(monkeypatch, project):
     """`"/tmp"/x.md` writes to /tmp, whatever $TMPDIR says."""
     monkeypatch.setenv("TMPDIR", str(project / ".claude"))
     assert verdict('cat > "/tmp"/forge-t1007-probe.md <<\'EOF\'\nx\nEOF') == "allow"
+    monkeypatch.setenv("TMPDIR", "/etc")                          # a name holding TMPDIR is still /tmp
+    assert verdict("cat > /tmp/TMPDIR.md <<'EOF'\nx\nEOF") == "allow"
 
 
 def test_a_heredoc_needs_tmpdir_set(monkeypatch):
