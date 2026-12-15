@@ -633,13 +633,15 @@ _SED_ADDR = r"(?:\d+~\d+|\d+|\$|/(?:[^/\\\n]|\\.)*/I?)"
 _SED_ADDRS = re.compile(rf"(?:{_SED_ADDR}(?:\s*,\s*(?:{_SED_ADDR}|[+~]\d+))?)?\s*!?\s*")
 _SED_PRINT = set("pdqQ=lnNPDhHgGx")  # print, delete, quit, pattern and hold space
 _SED_FLAGS = set("gpiImM0123456789")
+# s/y delimiters: none may appear inside a bracket (see _sed_brackets_ok).
+_SED_DELIMS = set("/|#,:@!%")
 
 
 def _sed_brackets_ok(script: str) -> bool:
     """Every `[...]` holds only letters, digits, spaces, `_`, `-`, `^` and
     `[:class:]` / `[.x.]` / `[=x=]` units. BSD sed reads a delimiter or `;`
     inside brackets as a literal and GNU does not, so `s/[/]/;s/w /tmp/p` is
-    one command with a w flag on macOS; and a delimiter is never alphanumeric."""
+    one command with a w flag on macOS; a delimiter is one of _SED_DELIMS."""
     i, n = 0, len(script)
     while i < n:
         if script[i] == "\\":
@@ -687,7 +689,7 @@ def _sed_script_ok(script: str) -> bool:
             return True
         if c in _SED_PRINT:
             i += 1
-        elif c in "sy" and i + 1 < n and not script[i + 1].isalnum() and script[i + 1] not in "\\\n ;{}":
+        elif c in "sy" and i + 1 < n and script[i + 1] in _SED_DELIMS:
             delim, parts, i = script[i + 1], 0, i + 2
             while i < n and parts < 2:
                 if script[i] == "\\":
