@@ -81,6 +81,14 @@ def test_a_bare_push_that_config_sends_elsewhere_asks(repo, key, value):
     assert decide("git push", repo) == "ask", (key, value)
 
 
+def test_another_branch_in_another_case_never_stands_in(repo):
+    """git config's branch name is case-sensitive: `t101-LOGIN`'s settings are not ours."""
+    git(repo, "remote", "add", "evil", "/nowhere")
+    git(repo, "config", "branch.T101-login.pushRemote", "evil")
+    git(repo, "config", "branch.t101-LOGIN.pushRemote", "origin")
+    assert decide("git push", repo) == "ask"
+
+
 def test_a_bare_push_without_an_upstream_asks_unless_push_default_is_current(repo):
     git(repo, "switch", "-q", "-c", "T102-x")
     assert decide("git push", repo) == "ask"
