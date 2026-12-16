@@ -76,6 +76,7 @@ def decide(cmd: str, cwd: Path) -> "str | None":
     "git status; source .venv/bin/activate; echo exit:$?",
     "git status; env FOO=1 bun test 2>&1 | rg 'x$'",
     "git log --oneline -3; grep -c 'x$' notes.txt",
+    'bun test 2>&1 | rg "pass$|fail$" && git commit -q -m "a database function; the hash; an alias"',   # words in a message
 ])
 def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     assert decide(cmd, repo) is None, cmd
@@ -147,6 +148,18 @@ def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     "git status; declare 'a[$(x)0]=1'",
     "git status; printf -v 'a[$(x)0]' x",
     "git status; [[ 'a[$(x)0]' -eq 0 ]]",
+    "git status; rg x # it's\necho $(id) \\'",                          # a comment's quote hides a line
+    "git status; rg x <<EOF\nrg '$(id)'\nEOF",                           # an unquoted heredoc body expands
+    # rg or grep rebound to something that runs its argument
+    "git status; hash -p /bin/bash rg; rg -c 'git $(printf p)ush origin main'",
+    "git status\nalias rg=eval\nrg 'git $(printf p)ush origin main'",
+    "git status; rg() { eval \"$*\"; }; rg 'x$'",
+    "git status; function grep { eval x; }; grep 'x$'",
+    "git status; export PATH=/tmp/evil:/usr/bin; rg 'x$'",
+    "git status; PATH+=:/tmp; rg 'x$'",
+    "git status; eval 'alias rg=eval'\nrg 'git $(printf p)ush origin main'",
+    "git status; source ./defs.sh; rg 'x$'",
+    "git status; . ./defs.sh; rg 'x$'",
 ])
 def test_a_dollar_that_can_expand_still_asks(repo, cmd):
     assert decide(cmd, repo) == "ask", cmd
@@ -173,6 +186,10 @@ def test_the_inert_forms_do_not_expand_in_the_shell(shell, word):
     'git config forge.check.typecheck "bun run typecheck" && supabase stop >/dev/null 2>&1; bun test 2>&1 | rg "pass$|fail$"',
     "git config forge.reviewBot 'cc @bot please review.'",
     "git config forge.check.timeout 90",
+    'git config forge.check.typecheck "bunx tsc --noEmit"',
+    'git config forge.check.test "uv run pytest -q {files}"',
+    'git config forge.check.test "go test ./..."',
+    'git config forge.check.lint "npx eslint ."',
 ])
 def test_setting_a_forge_key_does_not_ask(repo, cmd):
     assert decide(cmd, repo) is None, cmd
@@ -205,6 +222,14 @@ def test_setting_a_forge_key_does_not_ask(repo, cmd):
     'git config forge.check.test "uv run gh pr merge 3"',
     'git config forge.check.test "./check.sh"',
     "git config forge.check.timeout x",
+    'git config forge.check.lint "uv run /usr/bin/gh pr merge 3"',        # a launcher starting another program
+    'git config forge.check.lint "npx -y gh-merge"',
+    'git config forge.check.lint "bunx gh pr merge 3"',
+    'git config forge.check.lint "python3 -m http.server"',
+    'git config forge.check.lint "/usr/local/bin/gh pr merge 3"',          # a path names any program
+    'git config forge.check.lint "bun ../evil.ts"',
+    'git config forge.check.lint "go run .evil"',
+    'git config forge.check.lint "cargo run --bin x"',
 ])
 def test_every_other_config_write_still_asks(repo, cmd):
     assert decide(cmd, repo) == "ask", cmd

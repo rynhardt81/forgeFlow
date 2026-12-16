@@ -43,8 +43,9 @@ string when it is an argument of rg or grep whose output reaches only
 programs that read text; every other `$` counts, since git -c alias, rebase
 -x, trap, let and a zsh glob qualifier all run a quoted string as code), a `git config` write other than exactly `git config forge.<key> <value>`
 (T1022; the value holds no `$`, quote, backtick or operator, and a
-forge.check.* value starts with a test or typecheck runner and names no
-gh, git, rm or shell, as the Stop hook runs it in a shell at every turn end) or a `git remote` write (quotes ignored,
+forge.check.* value is a test or typecheck runner with plain words, starting
+no program but a check tool, as the Stop hook runs it in a shell at every
+turn end) or a `git remote` write (quotes ignored,
 `git con""fig`),
 a literal path naming the repo's .git, .git/config or .git/hooks in any case
 (`.GIT/./config`), and any other `gh pr create`/`gh pr new`. A lone
@@ -115,13 +116,28 @@ _BEFORE_PUSH = re.compile(rf"(?:cd (/[A-Za-z0-9._/@+-]+) && )?((?:(?:{_CHECK}) &
 _FORGE_SET = re.compile(
     r"(^|(?:&&|;|\|\||\n)[ \t]*)git config (forge(?:\.[A-Za-z0-9-]+)+) "
     r"(\"[^\"$`\\;&|<>()'\n]*\"|'[^'$`\\;&|<>()\"\n]*'|[A-Za-z0-9._/{}:=@+,-]+)(?=[ \t]*(?:$|&&|;|\|\||\n))")
-# A forge.check.* value starts with a test or typecheck runner and names no
-# owner-gated or shell program: `gh pr merge 3` as a check would merge at Stop.
-_CHECK_RUNNERS = {"bun", "bunx", "npm", "npx", "pnpm", "yarn", "deno", "uv", "uvx", "pytest", "python", "python3",
-                  "ruff", "mypy", "tsc", "eslint", "go", "cargo", "make", "dotnet", "mvn", "gradle", "mix",
-                  "rake", "bundle", "composer"}
-_CHECK_NEVER = {"gh", "git", "rm", "sh", "bash", "zsh", "eval", "exec", "source", "xargs", "curl", "wget",
-                "ssh", "sudo", "env"}
+# A forge.check.* value is a test or typecheck command: a runner, then plain
+# words (no path: a `/` names any program, except Go's `./...`). A runner that
+# starts another program (bunx, npx, uv run, python -m, ...) may start only a
+# known check tool: `gh pr merge 3` or `uv run gh ...` as a check would merge
+# at Stop, unseen. Not a boundary: a check runs project code the agent can
+# edit (package.json scripts, tests); it keeps owner-gated CLIs off the list.
+_CHECK_RUNNERS = {"bun", "npm", "pnpm", "yarn", "deno", "pytest", "ruff", "mypy", "tsc", "eslint", "go", "cargo",
+                  "make", "dotnet", "mvn", "gradle", "mix", "rake", "composer"}
+_CHECK_LAUNCHERS = {("bunx",), ("npx",), ("uvx",), ("bun", "x"), ("npm", "exec"), ("npm", "x"), ("pnpm", "exec"),
+                    ("pnpm", "dlx"), ("yarn", "dlx"), ("yarn", "exec"), ("uv", "run"), ("python", "-m"),
+                    ("python3", "-m"), ("deno", "run"), ("go", "run"), ("cargo", "run"), ("dotnet", "run")}
+_CHECK_TOOLS = {"tsc", "eslint", "biome", "prettier", "vitest", "jest", "pytest", "ruff", "mypy", "pyright"}
+
+
+def _check_command_ok(words: list[str]) -> bool:
+    if not words or any(("/" in w or w.startswith(".")) and w not in (".", "./...") for w in words):
+        return False
+    for launcher in _CHECK_LAUNCHERS:
+        if tuple(words[:len(launcher)]) == launcher:
+            rest = [w for w in words[len(launcher):] if not w.startswith("-")]
+            return bool(rest) and rest[0] in _CHECK_TOOLS
+    return words[0] in _CHECK_RUNNERS
 
 
 def _forge_set_ok(m: re.Match) -> str:
@@ -130,7 +146,7 @@ def _forge_set_ok(m: re.Match) -> str:
     if key == "forge.check.timeout":
         ok = len(words) == 1 and words[0].isdigit()
     elif key.startswith("forge.check."):
-        ok = bool(words) and words[0] in _CHECK_RUNNERS and not set(words) & _CHECK_NEVER
+        ok = _check_command_ok(words)
     else:
         ok = True
     return m.group(1) + "true" if ok else m.group(0)
@@ -292,6 +308,12 @@ _FORGE_FN = 'forge() { python3 .claude/scripts/forge/forge.py "$@"; }'
 _INERT_PROGRAMS = {"rg", "grep"}
 # What their output may be piped into: programs that only read text.
 _PIPE_READERS = {"rg", "grep", "head", "tail", "wc", "uniq", "cut", "tr"}
+# Anything that can make `rg` run something else: a function, alias, hash
+# entry or builtin of that name, a changed PATH, or code read from elsewhere
+# (eval, source, `.`). Looked for outside quotes: a message may say "function".
+_REBIND = re.compile(r"\b(?:hash|alias|enable|function|eval|source)\b|\w[\w.-]*\s*\(\s*\)|\bPATH\+?="
+                     r"|(?:^|[;&|(\n])\s*\.\s")
+_QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
 _FD_REDIRECT = re.compile(r"\d?>&\d|\d?>>?/dev/null")
 
 
@@ -303,7 +325,7 @@ def _inert_segment(segment: str, programs: set[str]) -> bool:
     words = segment.split()
     if not words or words[0] not in programs:
         return False
-    outside = _FD_REDIRECT.sub("", re.sub(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", "", segment))
+    outside = _FD_REDIRECT.sub("", _QUOTED.sub("", segment))
     return not re.search(r"[*?\[\]{}~<>]", outside) and not re.search(
         r"(?:^|\s)['\"]?(?:--pre|--replace|-r)\b", segment)
 
@@ -321,6 +343,8 @@ def _live_expansion(command: str) -> bool:
     text = command.replace(_FORGE_FN, "").replace("$?", "")
     if not re.search(r"[$`]", text):
         return False
+    if _REBIND.search(_QUOTED.sub("", text)):  # rg or grep may not be rg or grep: every $ counts
+        return True
     starts, ops, inert = [0], [], set()  # each simple command's start; the operator after it
     quote, i = "", 0
     while i < len(text):
