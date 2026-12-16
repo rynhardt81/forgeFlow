@@ -44,7 +44,7 @@ _REDIRECT_OUT = {">", ">>", ">|", "&>", "&>>"}
 _REDIRECT_IN = {"<", "<<<"}
 _WRAPPERS = {"env", "command", "nohup", "time", "sudo", "exec", "builtin"}
 _XARGS_VALUED = {"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"}
-_DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr"}
+_DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"}
 
 
 def _temps() -> tuple[str, ...]:
@@ -54,7 +54,7 @@ def _temps() -> tuple[str, ...]:
 def _is_temp(path: "str | None", cwd: str) -> bool:
     if not path:
         return False
-    if path in _DEVICES:
+    if path in _DEVICES or path.startswith("/dev/fd/"):  # a terminal or stream, not a file the agent edits
         return True
     expanded = os.path.expanduser(os.path.expandvars(path))
     if re.search(r"[$`*?\[{]", expanded):
@@ -200,7 +200,7 @@ def _judge(words: list[str], bodies: list[str], cwd: str) -> "str | None":
         return "sed -i" if not all(_is_temp(f, cwd) for f in _operands(rest, {"-e", "--expression", "-f", "--file"})
                                    or [None]) else None
     if name == "perl":
-        if not any(re.match(r"-(?![MmIxdDCe])[0-9a-zA-Z]*?i", a) for a in rest):
+        if not any(re.match(r"-(?![MmIxdDCev])[0-9a-zA-Z]*?i", a) for a in rest):  # not -version, -Mlib
             return None
         return "perl -i" if not all(_is_temp(f, cwd) for f in _operands(rest, {"-e", "-E"}) or [None]) else None
     if re.fullmatch(r"python[0-9.]*", name):

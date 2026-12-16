@@ -25,6 +25,17 @@ def test_the_agent_cannot_edit_the_stage_file():
     assert not any(r.startswith(("Edit(.claude/**", "Edit(/.claude/**")) for r in PERMS["allow"])
 
 
+def test_the_review_set_writes_greenfield_hard_floors_as_two_way():
+    """forge merge refuses `**Door:** one-way` in every stage, so the docs that
+    tell /create-pr which door to write must carve greenfield out, or a
+    greenfield migration PR still waits for the owner."""
+    gates = (ROOT / "skills" / "create-pr" / "GATES.md").read_text(encoding="utf-8")
+    templates = (ROOT / "skills" / "create-pr" / "TEMPLATES.md").read_text(encoding="utf-8")
+    assert "A greenfield project is two-way for the hard floors." in gates
+    assert "greenfield project: tier 2" in gates and "greenfield project: tier 2" in templates
+    assert "write two-way for them" in templates
+
+
 def test_rm_still_asks():
     assert "Bash(rm *)" in PERMS["ask"]
 

@@ -175,7 +175,7 @@ Place each visual next to the short text it supports. Keep only the calls, files
 
 **Evidence** is concrete proof the change works: a before and an after. Screenshots are S-tier — when the environment is set up for it and the change is visual. Execution-based evidence is A-tier: test results, console output. Show the exact test that now fails-then-passes, using pseudocode where the full test is noise.
 
-**Merge Danger** says whether the PR is a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions — schema migrations, data deletion, published releases, external sends — are one-way doors. The **blast radius** is the potential impact or scope of the change: consider all possibilities — layout shift, breakages for consumers, mobile responsiveness, CI, other projects that vendor this one.
+**Merge Danger** says whether the PR is a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions — schema migrations, data deletion, published releases, external sends — are one-way doors. In a greenfield project (`forge merge-tier`'s reason ends "greenfield project: tier 2") schema, auth, money, outbound messages and deletion are two-way doors: write two-way for them, or the merge waits for the owner. The **blast radius** is the potential impact or scope of the change: consider all possibilities — layout shift, breakages for consumers, mobile responsiveness, CI, other projects that vendor this one.
 
 ---
 

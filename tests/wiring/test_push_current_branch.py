@@ -61,9 +61,21 @@ def test_anything_else_still_asks(repo, cmd):
     assert decide(cmd, repo) == "ask", cmd
 
 
+def test_push_to_origin_without_a_branch_name(repo):
+    """The ticket's literal form: `git push -u origin` sends the current branch."""
+    assert decide("git push -u origin", repo) == "allow"
+    assert decide("git push origin", repo) == "allow"
+    git(repo, "config", "push.default", "matching")
+    assert decide("git push -u origin", repo) == "ask"
+    git(repo, "config", "push.default", "simple")
+    git(repo, "switch", "-q", "main")
+    assert decide("git push -u origin", repo) == "ask"
+
+
 def test_another_name_pushes_only_until_origin_holds_it(repo):
     git(repo, "switch", "-q", "-c", "T104-x")
-    assert decide("git push -u origin T104-x", repo) == "allow"      # the first push
+    assert decide("git push -u origin", repo) == "allow"              # the first push
+    assert decide("git push -u origin T104-x", repo) == "allow"
     git(repo, "push", "-q", "-u", "origin", "T104-x")
     assert decide("git push", repo) == "ask"                          # origin holds it now
     assert decide("git push origin T104-x", repo) == "ask"

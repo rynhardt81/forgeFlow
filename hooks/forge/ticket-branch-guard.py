@@ -128,6 +128,12 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
             and _origin_is_plain(here) else "ask"
     if command.strip() == "git push":
         return "allow" if _bare_push_ok(here) else "ask"
+    # `git push [-u] origin` names the remote, not the branch: under push.default
+    # simple or current git sends the current branch to the same name.
+    if re.fullmatch(r"git push(?: -u| --set-upstream)? origin", command.strip()):
+        name = _current_branch(here)
+        return "allow" if name and _pushable(name, here) and _origin_is_plain(here) \
+            and _push_default(here) in ("simple", "current") else "ask"
     if _plain(command):
         return None
     # The usual commit shape, in full and nothing else: its message is a
@@ -347,6 +353,16 @@ def _pushable(name: str, cwd: str, pushing: bool = True) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return head != f"origin/{name}" and _is_local_branch(name, cwd)
+
+
+def _push_default(cwd: str) -> str:
+    """push.default as git reads it (unset is simple), or "" when unreadable."""
+    try:
+        out = subprocess.run(["git", "config", "--get", "push.default"], cwd=cwd, capture_output=True,
+                             text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return {0: out.stdout.strip().lower(), 1: "simple"}.get(out.returncode, "")
 
 
 def _bare_push_ok(cwd: str) -> bool:
