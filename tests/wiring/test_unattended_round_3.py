@@ -77,6 +77,7 @@ def decide(cmd: str, cwd: Path) -> "str | None":
     "git status; env FOO=1 bun test 2>&1 | rg 'x$'",
     "git log --oneline -3; grep -c 'x$' notes.txt",
     "git status; rg -n 'x$' .",                                          # `.` as a search path
+    "git status; rg -n 'x$' . | head -3",
     'bun test 2>&1 | rg "pass$|fail$" && git commit -q -m "a database function; the hash; an alias"',   # words in a message
 ])
 def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
@@ -257,6 +258,8 @@ def test_setting_a_forge_key_does_not_ask(repo, cmd):
     'git config forge.check.lint "make -f x.mk"',
     'git config forge.check.lint "deno run npm:some-cli"',                # deno run starts a package
     'git config forge.check.lint "npm run -c x"',
+    'git config forge.check.lint "npm run -s lint"',                     # an option where the script name goes
+    'git config forge.check.lint "node check.js"',                       # a program that is no check runner
     'git config forge.check.test "npm test --script-shell=bash"',
     'git config forge.check.test "bun test /usr/bin/gh"',                 # gh anywhere, by basename
     'git config forge.check.test "bun test a;gh pr merge 3"',            # an operator inside the quoted value
