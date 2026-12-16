@@ -53,7 +53,8 @@ def test_a_missing_folder_is_not_an_error(tmp_path):
     assert proc.returncode == 0 and "nothing to remove" in proc.stdout
 
 
-@pytest.mark.parametrize("path", ["..", "../p", "apps/../..", "/tmp", ".next", "apps/web/.next", "coverage"])
+@pytest.mark.parametrize("path", ["..", "../p", "apps/../..", "/tmp", ".next", "apps/web/.next", "coverage",
+                                  ".claude", ".git", "apps/.venv", "node_modules/x", "docs/tasks", "security"])
 def test_a_way_out_or_a_listed_name_is_refused_and_nothing_is_deleted(project, path):
     proc = clean(project, ".", path)
     assert proc.returncode == 1 and "deleted nothing" in proc.stderr

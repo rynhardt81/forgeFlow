@@ -1137,6 +1137,11 @@ def cmd_clean(args, project_root: Path) -> int:
             return refuse(f"{raw!r}: give a folder as a path relative to the project root, without `..`")
         if rel.name in CLEAN_DIRS:
             return refuse(f"{raw!r}: give the folder that holds it (`forge clean {rel.parent}`)")
+        # damage-control's protected folders in a project (.claude/, .git/,
+        # docs/tasks/, security/ …): never reached into, whatever they hold.
+        if any(p.startswith(".") or p == "node_modules" for p in rel.parts) or rel.parts[:1] in (("docs",),
+                                                                                                ("security",)):
+            return refuse(f"{raw!r} is or is inside a dot-folder, node_modules, docs/ or security/")
         if not (root / rel).resolve().is_relative_to(root):
             return refuse(f"{raw!r} leads out of the project")
         for name in CLEAN_DIRS:
