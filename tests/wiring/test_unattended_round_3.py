@@ -292,7 +292,7 @@ def test_the_push_after_cd_is_judged_from_the_worktree(repo):
     assert decide(f"cd {wt} && git push", repo) == "ask"             # now it would push to main
 
 
-@pytest.mark.parametrize("make", [
+@pytest.mark.parametrize("i, make", list(enumerate([
     lambda r: f"cd {r.parent} && git push origin {B}",                       # not a worktree
     lambda r: f"cd /tmp/elsewhere && git push origin {B}",
     lambda r: f"cd {r.parent / 'wt'} && git push origin main",
@@ -310,15 +310,16 @@ def test_the_push_after_cd_is_judged_from_the_worktree(repo):
     lambda r: f"cd {r.parent / 'link'}/.. && git push origin {CHORE}",      # bash: link's parent; realpath: wt
     lambda r: f"cd {r.parent / 'wt'}/. && git push origin {CHORE}",
     lambda r: f"cd {r.parent}//wt && git push origin {CHORE}",
-])
-def test_any_other_cd_before_a_push_still_asks(repo, make):
+])))
+def test_any_other_cd_before_a_push_still_asks(repo, i, make):
     nested = repo.parent / "nested"
     git(repo.parent, "init", "-q", "-b", B, str(nested))
     (repo.parent / "wt" / "child").mkdir()
     (repo.parent / "link").symlink_to(repo.parent / "wt" / "child")
-    # T1024: a force push or chained push of a ticket branch is denied (forge
-    # restack, or the push alone); none of them is ever allowed
-    assert decide(make(repo), repo) in ("ask", "deny"), make(repo)
+    # T1024: the force push (3) and the ticket pushes chained after a cd the
+    # gate cannot follow (relative 7, quoted 8, `;` 9, with rm 10) are denied
+    # (forge restack, or the push alone); the rest ask
+    assert decide(make(repo), repo) == ("deny" if i in (3, 7, 8, 9, 10) else "ask"), make(repo)
 
 
 def test_a_stale_worktree_entry_whose_folder_is_another_repo_asks(repo, tmp_path):

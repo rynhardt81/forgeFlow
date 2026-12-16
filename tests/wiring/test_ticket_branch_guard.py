@@ -157,8 +157,10 @@ def test_ticket_branch_steps_are_allowed(cmd):
 ])
 def test_every_other_push_asks(cmd):
     # T1024: a force push or chained push of a ticket branch is denied (forge
-    # restack / forge pr open); every other one asks. Neither ever passes.
-    assert decide(cmd) in ("ask", "deny"), cmd
+    # restack / forge pr open); every other one asks.
+    denied = {"git commit -m x && git push origin feature/x", "git push -u origin +feature/x",
+              "git push origin 'feature/x' ; true", "git push origin feature/x -f"}
+    assert decide(cmd) == ("deny" if cmd in denied else "ask"), cmd
 
 
 def test_a_guard_whose_library_is_missing_still_stops(tmp_path):
@@ -258,8 +260,9 @@ def test_gh_pr_create_is_allowed_only_alone(tmp_path, cmd):
     work, run = _repo_with_origin(tmp_path, "feature/x")
     run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
     # T1024: denied where gh runs `pr create` directly; a form the parse
-    # cannot place (`gh --repo o/r pr create`) still asks.
-    assert guard.decide(cmd, cwd=str(work), root=str(work)) in ("ask", "deny"), cmd
+    # cannot place (a gh option before `pr create`) still asks.
+    placed = not cmd.startswith(("gh --repo", "gh pr -R"))
+    assert guard.decide(cmd, cwd=str(work), root=str(work)) == ("deny" if placed else "ask"), cmd
 
 
 def test_a_commit_message_naming_gh_pr_create_is_not_stopped():

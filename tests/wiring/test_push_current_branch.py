@@ -58,8 +58,9 @@ def test_the_current_ticket_branch_pushes_unprompted(repo, cmd):
 ])
 def test_anything_else_still_asks(repo, cmd):
     git(repo, "branch", "other")
-    # T1024: a force push of a ticket branch is denied (forge restack); never allowed
-    assert decide(cmd, repo) in ("ask", "deny"), cmd
+    # T1024: a force push of the ticket branch is denied (forge restack); the rest ask
+    assert decide(cmd, repo) == ("deny" if cmd in (f"git push origin {B} --force", f"git push origin +{B}")
+                                 else "ask"), cmd
 
 
 def test_gh_pr_create_is_forge_pr_open_now(repo):
