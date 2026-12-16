@@ -167,6 +167,9 @@ def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     "git status; if true; then alias rg=eval; fi\nrg 'x$'",
     "git status; X=1 command rg 'x$'",
     "git status; (builtin alias rg=eval\nrg 'x$')",
+    "git status; >/dev/null alias rg=eval\nrg 'x$'",                     # a redirection first
+    "git status; 2> /tmp/e alias rg=eval\nrg 'x$'",
+    "git status; time -p alias rg=eval\nrg 'x$'",
 ])
 def test_a_dollar_that_can_expand_still_asks(repo, cmd):
     assert decide(cmd, repo) == "ask", cmd

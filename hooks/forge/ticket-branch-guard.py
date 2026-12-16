@@ -329,7 +329,7 @@ _PIPE_READERS = {"rg", "grep", "head", "tail", "wc", "uniq", "cut", "tr"}
 # Anything that can make `rg` run something else: a function definition, a
 # changed PATH, or a simple command that starts with a builtin that rebinds a
 # name or reads code from elsewhere. Judged on each command's first word
-# after assignments and keywords, with quotes, backslashes and line
+# after assignments, keywords, options and redirections, with quotes, backslashes and line
 # continuations removed as bash removes them (`'al'ias`, `"alias"`, `ali\\<nl>as`).
 _REBINDERS = {"hash", "alias", "enable", "function", "eval", "source", ".", "builtin", "command", "unalias"}
 _LEADERS = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "time"}
@@ -343,8 +343,10 @@ def _rebinds(text: str, starts: list[int], ends: list[int]) -> bool:
         words = [re.sub(r"['\"\\]", "", w) for w in text[start:end].replace("\\\n", "").split()]
         if any(re.match(r"PATH\+?=", w) for w in words):
             return True
-        while words and (words[0] in _LEADERS or re.fullmatch(r"[A-Za-z_]\w*\+?=.*", words[0])):
-            words.pop(0)
+        while words and (words[0] in _LEADERS or re.fullmatch(r"[A-Za-z_]\w*\+?=.*|-\w+", words[0])
+                         or re.fullmatch(r"\d*(?:[<>]{1,2}|&>>?|<>)&?\S*", words[0])):
+            if re.fullmatch(r"\d*(?:[<>]{1,2}|&>>?|<>)&?", words.pop(0)) and words:
+                words.pop(0)  # a redirection's target
         if words and words[0] in _REBINDERS:
             return True
     return False
