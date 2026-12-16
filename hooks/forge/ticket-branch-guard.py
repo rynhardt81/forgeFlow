@@ -118,12 +118,15 @@ def _plain(command: str) -> bool:
 
 
 def decide(command: str, cwd: str | None = None, root: str | None = None) -> str | None:
-    """The hook's verdict. Never "allow" for a command holding a character
+    """The hook's verdict. Never "allow" for a git command holding a character
     outside printable ASCII, tab and newline: Python's strip()/split() drop a
     non-breaking space the shell keeps in a word, so `feature/x<NBSP>` (a
-    symref to main) would be judged as `feature/x` (T1018 review)."""
+    symref to main) would be judged as `feature/x` (T1018 review). Not for
+    `gh pr create`: it splits on ASCII whitespace only (shlex) and compares
+    --head exactly, and a PR title may hold an em dash."""
     verdict = _decide(command, cwd, root)
-    if verdict == "allow" and re.search(r"[^\x20-\x7e\t\n]", command):
+    if verdict == "allow" and re.search(r"[^\x20-\x7e\t\n]", command) \
+            and not re.match(r"gh pr create ", command):
         return "ask"
     return verdict
 

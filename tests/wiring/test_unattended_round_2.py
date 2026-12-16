@@ -138,6 +138,19 @@ def test_head_naming_another_branch_or_repo_asks(repo, body, head):
     assert decide(f'gh pr create --base main {head} --title "x" --body-file {body}', repo) == "ask", head
 
 
+def test_a_title_with_an_em_dash_still_runs_unprompted(repo, body):
+    """The Unicode-space rule covers git's paths only; a PR title is prose."""
+    assert decide(f'gh pr create --base main --head {B} --title "feat: x — y (T002)" --body-file {body}',
+                  repo) == "allow"
+
+
+@pytest.mark.parametrize("ws", [" ", "　"])
+def test_head_ending_in_unicode_space_asks(repo, body, ws):
+    git(repo, "symbolic-ref", f"refs/heads/{B}{ws}", "refs/heads/main")
+    assert decide(f'gh pr create --base main --head {B}{ws} --title "x" --body-file {body}', repo) == "ask"
+    assert decide(f'{ws}gh pr create --base main --title "x" --body-file {body}', repo) != "allow"
+
+
 def test_a_trailing_head_without_a_value_asks(repo, body):
     assert decide(f'gh pr create --base main --title "x" --body-file {body} --head', repo) == "ask"
 

@@ -79,6 +79,11 @@ def test_refused_paths_delete_nothing(project, bad):
     assert (project.parent / "outside.ts").exists()
 
 
+def test_a_non_code_probe_is_pointed_at_the_scratchpad(project):
+    proc = scratch(project, "dump.sql")
+    assert proc.returncode == 1 and "scratchpad" in proc.stderr and (project / "dump.sql").exists()
+
+
 def test_symlinks_are_refused(project):
     (project / "tests/link.ts").symlink_to(project / "src/app.ts")         # a link to a tracked file
     (project / "tests/claude").symlink_to(project / ".claude/skills")      # a folder leading into .claude

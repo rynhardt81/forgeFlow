@@ -1219,7 +1219,8 @@ def _clean_scratch(paths: list[str], root: Path, refuse) -> int:
         # A probe is code. An untracked key, dump, state or data file nobody
         # gitignored yet (server.key, dump.sql, *.tfstate) is not scratch.
         if real.suffix.casefold() not in SCRATCH_SUFFIXES:
-            return refuse(f"{raw!r}: only a source or test file ({', '.join(sorted(SCRATCH_SUFFIXES))}) is scratch")
+            return refuse(f"{raw!r}: only a source or test file ({', '.join(sorted(SCRATCH_SUFFIXES))}) is scratch; "
+                          "write other probes in the session scratchpad")
         rel_real = real.relative_to(root).as_posix()
         # The one positive test: git names it as untracked and not ignored. A git
         # failure (not a repo) refuses: it proves nothing.
