@@ -621,7 +621,6 @@ _TASK_ID = re.compile(r"(?<![A-Za-z0-9])[Tt][0-9]+")  # greedy: T1011 is never T
 # The review set's own call (create-pr/GATES.md → Merge tier): a body that says
 # one-way or tier 3 only ever raises the tier; a lower claim is never read.
 _RAISED = re.compile(r"\*\*Door:\*\*\s*one-way|\*\*Merge tier:\*\*\s*3", re.IGNORECASE)
-_RAISED_TIER = re.compile(r"\*\*Merge tier:\*\*\s*3", re.IGNORECASE)
 
 
 @_cli_errors()
@@ -699,10 +698,10 @@ def cmd_merge(args, project_root: Path) -> int:
     # or a code block (the template's own example sits in one); unclosed ones
     # run to the end.
     body = re.sub(r"(```|~~~).*?(\1|\Z)", "", re.sub(r"<!--.*?(-->|\Z)", "", body, flags=re.S), flags=re.S)
-    # In a greenfield project a schema, auth, money, message or deletion change
-    # is two-way (GATES.md → Review set), so only an explicit tier 3 raises it.
-    raised = _RAISED_TIER if _stage_at(project_root, base) == "greenfield" else _RAISED
-    if raised.search(body):
+    # Every stage: in a greenfield project the reviewer writes the relaxed
+    # areas as two-way (GATES.md → Review set), so a one-way line here is some
+    # other door (a release, a removed API) and still waits for a person.
+    if _RAISED.search(body):
         return refuse("the PR body records a one-way door or tier 3: a person merges")
     if not any(head.startswith(sha.lower()) for sha in _REVIEWED.findall(body)):
         return refuse(f"the PR body records no 'Review: clean at <sha>' for its head {head[:7]}"
@@ -1110,6 +1109,52 @@ def cmd_specialist_list(args, project_root: Path) -> int:
         else:
             for n in items:
                 print(n)
+    return 0
+
+
+# T1017: build output an unattended build clears without asking (`rm` asks).
+CLEAN_DIRS = (".next", "test-results", "coverage", "playwright-report")
+
+
+def cmd_clean(args, project_root: Path) -> int:
+    """Delete the CLEAN_DIRS folders directly inside each given folder (a path
+    relative to the project root, no `..`, inside the root once resolved;
+    default: the root). The folders are named by the command, never by the
+    caller, so damage-control's read-only `.next/` rule is not in the way. A
+    CLEAN_DIRS entry that is a symlink, a file or leads out of the root is
+    refused. Any refusal deletes nothing."""
+    def refuse(why: str) -> int:
+        print(f"forge clean: deleted nothing: {why}", file=sys.stderr)
+        return 1
+
+    if args.project_root is not None:
+        return refuse("run it from the project, without --project-root")
+    root = Path(project_root).resolve()
+    doomed = []
+    for raw in args.dirs or ["."]:
+        rel = Path(raw)
+        if rel.is_absolute() or ".." in rel.parts:
+            return refuse(f"{raw!r}: give a folder as a path relative to the project root, without `..`")
+        if rel.name in CLEAN_DIRS:
+            return refuse(f"{raw!r}: give the folder that holds it (`forge clean {rel.parent}`)")
+        if not (root / rel).resolve().is_relative_to(root):
+            return refuse(f"{raw!r} leads out of the project")
+        for name in CLEAN_DIRS:
+            full = root / rel / name
+            if full.is_symlink():
+                return refuse(f"{full.relative_to(root)} is a symlink")
+            if not full.exists():
+                continue
+            if not full.is_dir() or not full.resolve().is_relative_to(root):
+                return refuse(f"{full.relative_to(root)} is not a folder inside the project")
+            doomed.append(full)
+    import shutil
+
+    for full in doomed:
+        shutil.rmtree(full)  # removes links inside, never follows them
+        print(f"removed {full.relative_to(root)}")
+    if not doomed:
+        print("nothing to remove")
     return 0
 
 
@@ -1570,6 +1615,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the installed framework version",
     )
     ver.set_defaults(func=cmd_version)
+
+    # clean — delete build output without `rm` (T1017)
+    cln = sub.add_parser(
+        "clean",
+        help=(f"Delete the build-output folders ({', '.join(CLEAN_DIRS)}) directly inside the project "
+              "root, or inside each folder given; refuses an absolute path, `..`, a symlink or a way out of the root"),
+    )
+    cln.add_argument("dirs", nargs="*", help="Folders holding build output, relative to the project root, "
+                     "e.g. apps/web (default: the root)")
+    cln.set_defaults(func=cmd_clean)
 
     # merge-tier — who may merge this branch (create-pr/GATES.md → Merge tier)
     mt = sub.add_parser(
