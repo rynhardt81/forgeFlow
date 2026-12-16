@@ -40,7 +40,7 @@ REFUSED = [
     "python3 -c \"import io; io.open('a.txt', mode='w')\"",
     "git status && sed -i s/a/b/ f", "ls\ncat > f <<EOF\nx\nEOF", "fd -e ts | xargs sed -i s/a/b/",
     "timeout 5 sed -i s/a/b/ f", "FOO=1 cat > f", "cat > \"$NO_SUCH_VAR_T1017/f\"",
-    f"cat > {TMP}/../etc-like/f",
+    f"cat > {TMP}/../etc-like/f", "echo x | tee /dev/fd/../../etc/x",
 ]
 
 PASSED = [

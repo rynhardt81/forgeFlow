@@ -54,7 +54,7 @@ def _temps() -> tuple[str, ...]:
 def _is_temp(path: "str | None", cwd: str) -> bool:
     if not path:
         return False
-    if path in _DEVICES or path.startswith("/dev/fd/"):  # a terminal or stream, not a file the agent edits
+    if path in _DEVICES or re.fullmatch(r"/dev/fd/[0-9]+", path):  # a stream, not a file the agent edits
         return True
     expanded = os.path.expanduser(os.path.expandvars(path))
     if re.search(r"[$`*?\[{]", expanded):
