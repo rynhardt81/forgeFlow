@@ -13,7 +13,7 @@
 
 - **No claim without a probe.** Every statement about this system — what a file holds, what a test returned, whether a fix is complete — follows a tool call that establishes it, and names it. "Should work" and "tests pass" without output are guesses. Delegated output and a green focus-test are inputs, not proof (`rules/agent-verification.md`). Load-bearing: never cut or relax on the grounds that a newer model "does it natively".
 - **Subagents only when one of three questions is yes** — would it flood this context, does it need other tools or a cheaper model, can it run in parallel (`skills/_shared/orchestrated-development.md`). Otherwise work inline. The two reviewers stay subagents.
-- **Hard floors** — schema, auth, permissions, real money movement, security: never deferred by default, never routed to a cheaper model, never auto-merged.
+- **Hard floors** — schema, auth, permissions, real money movement, security: never deferred by default, never routed to a cheaper model, never auto-merged (in a project the owner marked `greenfield`, auto-merged at tier 2 after a second review: `skills/create-pr/GATES.md` → Merge tier).
 - **Task state changes only through the forge CLI.** Never hand-edit `registry.json`; the consistency hook fixes drift on every write.
 - **Derived work defers by default** (`skills/_shared/task-triage.md`): ask "what breaks if this ships later?" — Blocker, Next, or Deferred to `E99` (the backlog epic, excluded from `/run-epic`).
 - **Model routing** (`skills/_shared/model-routing.md`): name tier, model and effort at dispatch; E1 → `worker-e1`, E2 → `worker-e2`, E3 → inherit, E4 → main loop; never route up by default. `--parallel` build tickets run at the session model — no down-routing without a measured override.

@@ -416,3 +416,60 @@ def test_a_check_that_is_not_an_object_is_a_clean_refusal(tmp_path, repo):
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head),
                             checks=[run("lint", conclusion="SUCCESS"), "not a check"])
     assert proc.returncode == 1 and "no readable checks" in proc.stderr and not merged(calls)
+
+
+# T1017: a greenfield project merges its migration and auth PRs at tier 2.
+@pytest.fixture
+def greenfield(repo):
+    git(repo, "switch", "-q", "main")
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / "project-stage").write_text("greenfield\n")
+    git(repo, "add", ".claude/project-stage")
+    git(repo, "commit", "-q", "-m", "owner: greenfield")
+    git(repo, "switch", "-q", "-C", "feature/T101-x", "main")
+    return repo
+
+
+def test_greenfield_tier_2_migration_merges_unprompted(tmp_path, greenfield):
+    change(greenfield, "src/auth/login.ts")
+    head = change(greenfield, "db/migrations/001.sql", "create table t (id int);\n")
+    door = "**Door:** one-way · **Merge tier:** 2"
+    proc, calls = run_merge(tmp_path, greenfield, head=head, pr_body=body(head, second=True, extra=door))
+    assert proc.returncode == 0, proc.stderr
+    assert "greenfield" in proc.stdout and len(merged(calls)) == 1
+
+
+def test_greenfield_still_needs_the_second_review(tmp_path, greenfield):
+    head = change(greenfield, "db/migrations/001.sql", "create table t (id int);\n")
+    proc, calls = run_merge(tmp_path, greenfield, head=head, pr_body=body(head))
+    assert proc.returncode == 1 and "Second review" in proc.stderr and not merged(calls)
+
+
+def test_greenfield_explicit_tier_3_still_waits(tmp_path, greenfield):
+    head = change(greenfield, "src/auth/login.ts")
+    proc, calls = run_merge(tmp_path, greenfield, head=head,
+                            pr_body=body(head, second=True, extra="**Merge tier:** 3"))
+    assert proc.returncode == 1 and not merged(calls)
+
+
+def test_live_one_way_door_still_waits(tmp_path, repo):
+    head = change(repo, "src/app/page.tsx")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True, extra="**Door:** one-way"))
+    assert proc.returncode == 1 and "one-way" in proc.stderr and not merged(calls)
+
+
+def test_greenfield_stage_change_is_tier_3(tmp_path, greenfield):
+    (greenfield / ".claude" / "project-stage").write_text("live\n")
+    git(greenfield, "add", ".claude/project-stage")
+    git(greenfield, "commit", "-q", "-m", "stage")
+    head = git(greenfield, "rev-parse", "HEAD")
+    proc, calls = run_merge(tmp_path, greenfield, head=head, pr_body=body(head, second=True))
+    assert proc.returncode == 1 and "tier 3" in proc.stderr and not merged(calls)
+
+
+def test_a_greenfield_branch_on_a_live_base_stays_tier_3(tmp_path, repo):
+    """The agent's own PR (or tree) saying greenfield never counts: the base is read."""
+    change(repo, ".claude/project-stage", "greenfield\n")
+    head = change(repo, "db/migrations/001.sql", "create table t (id int);\n")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
+    assert proc.returncode == 1 and "tier 3" in proc.stderr and not merged(calls)
