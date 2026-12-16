@@ -433,10 +433,18 @@ def greenfield(repo):
 def test_greenfield_tier_2_migration_merges_unprompted(tmp_path, greenfield):
     change(greenfield, "src/auth/login.ts")
     head = change(greenfield, "db/migrations/001.sql", "create table t (id int);\n")
-    door = "**Door:** one-way · **Merge tier:** 2"
+    door = "**Door:** two-way · **Merge tier:** 2"
     proc, calls = run_merge(tmp_path, greenfield, head=head, pr_body=body(head, second=True, extra=door))
     assert proc.returncode == 0, proc.stderr
     assert "greenfield" in proc.stdout and len(merged(calls)) == 1
+
+
+def test_greenfield_one_way_door_still_waits(tmp_path, greenfield):
+    """A one-way line in a greenfield PR is some other door (a release): a person merges."""
+    head = change(greenfield, "src/auth/login.ts")
+    proc, calls = run_merge(tmp_path, greenfield, head=head,
+                            pr_body=body(head, second=True, extra="**Door:** one-way"))
+    assert proc.returncode == 1 and "one-way" in proc.stderr and not merged(calls)
 
 
 def test_greenfield_still_needs_the_second_review(tmp_path, greenfield):

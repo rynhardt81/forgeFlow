@@ -538,6 +538,7 @@ def _forge_repo(root: Path) -> Path:
     "merge 12 --task T101 --base main",  # T1005
     'merge-tier --base "main" --task T101', "task batch --epic E01 --max-agents 3 --json",
     "task ls --json 2>/dev/null",
+    "clean", "clean apps/web",  # T1017
 ])
 def test_the_exact_forge_cli_is_allowed(tmp_path, args):
     _forge_repo(tmp_path)
