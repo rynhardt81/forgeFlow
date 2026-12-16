@@ -398,3 +398,41 @@ def test_restack_never_force_pushes_the_branch_origin_head_names(project):
     assert proc.returncode != 0 and "not a ticket branch" in proc.stderr
     assert project.on_origin(T2) == before
 
+
+def test_restack_never_touches_a_stacked_pr_from_another_repository(project):
+    stack(project)
+    squash_merge(project, 1, T1)
+    st = project.gh_state()
+    st["prs"][1]["isCrossRepository"] = True
+    project.state.write_text(json.dumps(st))
+    before = project.on_origin(T2)
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "not a ticket branch of this repo" in proc.stderr
+    assert project.on_origin(T2) == before and not any(c[:2] == ["pr", "edit"] for c in project.gh_calls())
+
+
+def test_restack_keeps_a_merged_branch_someone_pushed_to_after_the_merge(project):
+    stack(project)
+    squash_merge(project, 1, T1)
+    git(project.work, "switch", "-q", T1)
+    late = commit(project.work, "late.txt", "late\n")
+    git(project.work, "push", "-q", "origin", T1)
+    git(project.work, "switch", "-q", "main")
+    proc = project.forge("restack", "1")
+    assert proc.returncode == 0, proc.stderr
+    assert project.on_origin(T1) == late and "deleted merged branch" not in proc.stdout
+
+
+def test_restack_refuses_a_dirty_checkout_of_the_branch_being_built(project):
+    stack(project)
+    git(project.work, "switch", "-q", "-c", "feature/T104-next", T3)
+    commit(project.work, "d.txt", "d\n")
+    git(project.work, "switch", "-q", "main")
+    squash_merge(project, 1, T1)
+    git(project.work, "switch", "-q", "feature/T104-next")
+    (project.work / "d.txt").write_text("unsaved\n")
+    before = git(project.work, "rev-parse", "HEAD")
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "uncommitted changes" in proc.stderr
+    assert git(project.work, "rev-parse", "HEAD") == before and (project.work / "d.txt").read_text() == "unsaved\n"
+

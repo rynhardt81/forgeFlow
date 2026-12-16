@@ -241,8 +241,9 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
         for child in _open_prs_on(root, parent):
             name, old, number = str(child.get("headRefName") or ""), str(child.get("headRefOid") or "").lower(), \
                 child.get("number")
+            # _BRANCH (feature/, fix/, chore/) is never main or master
             if child.get("isCrossRepository") or not re.fullmatch(gate._BRANCH, name) \
-                    or name in gate._DEFAULT_NAMES or f"origin/{name}" == default or not _SHA.fullmatch(old):
+                    or f"origin/{name}" == default or not _SHA.fullmatch(old):
                 raise ValueError(f"PR #{number} ({name}) is not a ticket branch of this repo: restack it by hand "
                                  "with the owner")
             if retarget:  # first, while the merged branch still exists
