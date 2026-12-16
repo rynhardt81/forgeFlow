@@ -187,6 +187,28 @@ def _rebase(root: Path, name: str, old: str, upstream: str, onto: str) -> str:
     return new
 
 
+def _restack_current(gate, root: Path, moved: dict[str, str], skip: set[str]) -> None:
+    """The branch being built in the project root, stacked on one that moved
+    and not on origin yet (no PR to retarget): rebased here, never pushed."""
+    current = gate._current_branch(str(root)) or ""
+    if not re.fullmatch(gate._BRANCH, current) or current in skip:
+        return
+    here = _git(root, "rev-parse", "HEAD").lower()
+    below = [old for old in moved if old != here and subprocess.run(
+        ["git", "merge-base", "--is-ancestor", old, here], cwd=root, capture_output=True).returncode == 0]
+    if not below:
+        return
+    if _origin_sha(root, current):
+        print(f"{current} (checked out) is stacked on a merged branch but origin holds it with no open PR: "
+              "not rebased; tell the owner")
+        return
+    if _git(root, "status", "--porcelain", "--untracked-files=no"):
+        raise ValueError(f"{current} is checked out with uncommitted changes: commit or stash them first")
+    old = below[-1]  # moved is filled parent before child, so the last one below is the nearest
+    _rebase_onto(root, moved[old], old, current)
+    print(f"{current} (checked out, not on origin): rebased onto {moved[old][:7]}; not pushed")
+
+
 def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
     """After PR `pr_id` merged: retarget every open PR based on its branch to
     its base (before that branch is deleted, so GitHub does not close them),
@@ -213,7 +235,7 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
     if not onto:
         raise ValueError(f"origin has no {base}")
     # (branch the PRs are based on, its old tip, its new tip, base to retarget them to or None)
-    queue = [(head, tip, onto, base)]
+    queue, moved, done = [(head, tip, onto, base)], {tip: onto}, set()
     while queue:
         parent, parent_old, parent_new, retarget = queue.pop(0)
         for child in _open_prs_on(root, parent):
@@ -237,6 +259,8 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
             print(f"PR #{number} {name}: {old[:7]} -> {new[:7]}" + (f", based on {retarget}" if retarget else "")
                   + f"; vs its reviewed head: {diff}")
             queue.append((name, old, new, None))
+            moved[old], done = new, done | {name}
+    _restack_current(gate, root, moved, done | {head, base})
     if re.fullmatch(gate._BRANCH, head) and _origin_sha(root, head) == tip and not _open_prs_on(root, head):
         _git(root, "push", f"--force-with-lease=refs/heads/{head}:{tip}", "origin", f":refs/heads/{head}")
         print(f"deleted merged branch {head} on origin")

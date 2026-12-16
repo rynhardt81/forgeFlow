@@ -39,7 +39,7 @@ def full(pr):
 def save():
     json.dump(st, open(path, "w"))
 if args[:2] == ["pr", "list"]:
-    print(json.dumps([full(p) for p in st["prs"] if p["state"] == "OPEN"
+    print(json.dumps([full(p) for p in st["prs"] if opt("state") in ("all", p["state"].lower())
                       and opt("head") in (None, p["headRefName"]) and opt("base") in (None, p["baseRefName"])]))
 elif args[:2] == ["pr", "create"]:
     n = len(st["prs"]) + 1
@@ -135,11 +135,15 @@ def open_pr(p: Project, task: str, base: str) -> subprocess.CompletedProcess:
 # --- forge pr open -------------------------------------------------------------------------
 
 def test_pr_open_pushes_opens_and_records(project):
+    main = project.on_origin("main")
+    git(project.work, "branch", "feature/T109-other")  # another local branch: never pushed
     git(project.work, "switch", "-q", "-c", T1)
     head = commit(project.work, "a.txt", "a\n")
     proc = open_pr(project, "T101", "main")
     assert proc.returncode == 0, proc.stderr
-    assert project.on_origin(T1) == head
+    assert project.on_origin(T1) == head and project.on_origin("main") == main
+    assert git(project.base, "--git-dir", str(project.origin), "for-each-ref", "--format=%(refname)").split() \
+        == ["refs/heads/feature/T101-sign-in", "refs/heads/main"]
     [pr] = project.gh_state()["prs"]
     assert (pr["headRefName"], pr["baseRefName"]) == (T1, "main")
     assert "PR #1 opened: https://example.invalid/pr/1" in proc.stdout and head[:7] in proc.stdout
@@ -355,3 +359,42 @@ def test_restack_refuses_an_origin_that_pushes_elsewhere(project):
     proc = project.forge("restack", "1")
     assert proc.returncode != 0 and "push URL" in proc.stderr
     assert not any(c[:2] == ["pr", "edit"] for c in project.gh_calls())
+
+
+def test_restack_rebases_the_unpushed_branch_being_built_on_the_stack(project):
+    """Trial 3 #240: the next ticket's branch, not pushed yet, sat on the merged one."""
+    stack(project)
+    git(project.work, "switch", "-q", "-c", "feature/T104-next", T3)
+    commit(project.work, "d.txt", "d\n")
+    git(project.work, "switch", "-q", "main")
+    squash_merge(project, 1, T1)
+    git(project.work, "switch", "-q", "feature/T104-next")
+    proc = project.forge("restack", "1")
+    assert proc.returncode == 0, proc.stderr
+    assert git(project.work, "rev-parse", "HEAD^") == project.on_origin(T3)  # onto T103's new head
+    assert not project.on_origin("feature/T104-next") and "not pushed" in proc.stdout
+
+
+def test_restack_leaves_a_checked_out_branch_origin_holds_without_a_pr(project):
+    stack(project)
+    git(project.work, "switch", "-q", "-c", "feature/T104-next", T3)
+    commit(project.work, "d.txt", "d\n")
+    git(project.work, "push", "-q", "origin", "feature/T104-next")
+    before = git(project.work, "rev-parse", "HEAD")
+    git(project.work, "switch", "-q", "main")
+    squash_merge(project, 1, T1)
+    git(project.work, "switch", "-q", "feature/T104-next")
+    proc = project.forge("restack", "1")
+    assert proc.returncode == 0 and "not rebased" in proc.stdout
+    assert git(project.work, "rev-parse", "HEAD") == before == project.on_origin("feature/T104-next")
+
+
+def test_restack_never_force_pushes_the_branch_origin_head_names(project):
+    stack(project)
+    squash_merge(project, 1, T1)
+    git(project.work, "symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{T2}")
+    before = project.on_origin(T2)
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "not a ticket branch" in proc.stderr
+    assert project.on_origin(T2) == before
+
