@@ -1137,13 +1137,15 @@ def cmd_clean(args, project_root: Path) -> int:
             return refuse(f"{raw!r}: give a folder as a path relative to the project root, without `..`")
         if rel.name in CLEAN_DIRS:
             return refuse(f"{raw!r}: give the folder that holds it (`forge clean {rel.parent}`)")
+        real = (root / rel).resolve()
+        if not real.is_relative_to(root):
+            return refuse(f"{raw!r} leads out of the project")
         # damage-control's protected folders in a project (.claude/, .git/,
         # docs/tasks/, security/ …): never reached into, whatever they hold.
-        if any(p.startswith(".") or p == "node_modules" for p in rel.parts) or rel.parts[:1] in (("docs",),
-                                                                                                ("security",)):
+        # Judged on the resolved path without case (a link, `DOCS/` on macOS).
+        parts = [p.casefold() for p in real.relative_to(root).parts]
+        if any(p.startswith(".") or p == "node_modules" for p in parts) or parts[:1] in (["docs"], ["security"]):
             return refuse(f"{raw!r} is or is inside a dot-folder, node_modules, docs/ or security/")
-        if not (root / rel).resolve().is_relative_to(root):
-            return refuse(f"{raw!r} leads out of the project")
         for name in CLEAN_DIRS:
             full = root / rel / name
             if full.is_symlink():

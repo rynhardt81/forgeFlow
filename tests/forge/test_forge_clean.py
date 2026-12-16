@@ -61,6 +61,15 @@ def test_a_way_out_or_a_listed_name_is_refused_and_nothing_is_deleted(project, p
     assert all((project / d).exists() for d in LISTED)
 
 
+def test_a_protected_folder_reached_by_a_link_or_another_case_is_refused(project):
+    (project / ".claude" / "coverage").mkdir(parents=True)
+    (project / "docs" / "coverage").mkdir(parents=True)
+    (project / "tools").symlink_to(project / ".claude")
+    for path in ("tools", "DOCS", "Security"):
+        assert clean(project, path).returncode == 1, path
+    assert (project / ".claude" / "coverage").exists() and (project / "docs" / "coverage").exists()
+
+
 def test_an_absolute_path_inside_the_root_is_refused(project):
     assert clean(project, str(project)).returncode == 1
     assert (project / ".next").exists()
