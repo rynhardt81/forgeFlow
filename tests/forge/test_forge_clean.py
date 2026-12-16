@@ -87,6 +87,14 @@ def test_a_symlink_out_of_the_root_is_refused(project, tmp_path):
     assert (outside / "web/.next/precious").exists() and (project / ".next").exists()
 
 
+def test_a_listed_name_linked_inside_the_root_is_refused_before_anything_is_deleted(project):
+    (project / "coverage").rmdir()
+    (project / "coverage").symlink_to(project / "src")
+    proc = clean(project)
+    assert proc.returncode == 1 and "symlink" in proc.stderr
+    assert (project / ".next").exists() and (project / "src/keep.ts").exists()
+
+
 def test_a_listed_name_that_is_a_file_is_refused(project):
     (project / "coverage").rmdir()
     (project / "coverage").write_text("not a folder")

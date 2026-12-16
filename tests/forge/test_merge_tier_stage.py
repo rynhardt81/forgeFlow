@@ -77,9 +77,9 @@ def make_repo(tmp_path: Path, stage: "str | None", *, link: bool = False) -> Pat
     g(repo, "init", "-q", "-b", "main")
     (repo / ".claude").mkdir()
     if stage is not None:
-        if link:
-            (repo / "stage.txt").write_text(stage)
-            (repo / STAGE_FILE).symlink_to("../stage.txt")
+        if link:  # git stores a link's target text, so this blob reads "greenfield"
+            (repo / ".claude" / stage).write_text(stage)
+            (repo / STAGE_FILE).symlink_to(stage)
         else:
             (repo / STAGE_FILE).write_text(stage + "\n")
     (repo / "README.md").write_text("x\n")

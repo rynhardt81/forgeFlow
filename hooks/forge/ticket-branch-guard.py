@@ -349,24 +349,24 @@ def _bare_push_ok(cwd: str) -> bool:
     branch = _current_branch(cwd)
     if not branch or not _pushable(branch, cwd) or not _origin_is_plain(cwd):
         return False
+    def get(key: str, default: str | None = None) -> str | None:
+        """git's own lookup: the section and name ignore case, the branch
+        (subsection) does not, so another branch's settings never stand in."""
+        out = subprocess.run(["git", "config", "--get", key], cwd=cwd, capture_output=True, text=True, timeout=2)
+        if out.returncode not in (0, 1):
+            raise subprocess.SubprocessError(out.stderr)
+        return out.stdout.strip() if out.returncode == 0 else default
+
     try:
-        found = subprocess.run(["git", "config", "--get-regexp", r"^(branch\.|remote\.pushdefault$|push\.default$)"],
-                               cwd=cwd, capture_output=True, text=True, timeout=2)
+        mode = (get("push.default", "simple") or "").lower()
+        if mode not in ("simple", "current") or get("remote.pushDefault", "origin") != "origin" \
+                or get(f"branch.{branch}.pushRemote", "origin") != "origin":
+            return False
+        remote, merge = get(f"branch.{branch}.remote"), get(f"branch.{branch}.merge")
     except (OSError, subprocess.SubprocessError):
         return False
-    if found.returncode not in (0, 1):
-        return False
-    config = {}
-    for line in found.stdout.splitlines():
-        key, _, value = line.partition(" ")
-        config[key.lower()] = value.strip()
-    mine = f"branch.{branch}.".lower()
-    mode = config.get("push.default", "simple").lower()
-    if mode not in ("simple", "current") or config.get("remote.pushdefault", "origin") != "origin" \
-            or config.get(mine + "pushremote", "origin") != "origin":
-        return False
-    tracks_same = config.get(mine + "remote") == "origin" and config.get(mine + "merge") == f"refs/heads/{branch}"
-    return tracks_same or (mode == "current" and config.get(mine + "remote", "origin") == "origin")
+    tracks_same = remote == "origin" and merge == f"refs/heads/{branch}"
+    return tracks_same or (mode == "current" and remote in (None, "origin"))
 
 
 _SAFE_EXPANSION = re.compile(r"\$\(git config [\w.-]+\)")
