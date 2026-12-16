@@ -38,6 +38,10 @@ _spec = importlib.util.spec_from_file_location(
     "ticket_branch_guard", REPO_ROOT / "hooks" / "forge" / "ticket-branch-guard.py")
 guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guard)
+_spec = importlib.util.spec_from_file_location(
+    "script_edit_guard", REPO_ROOT / "hooks" / "forge" / "script-edit-guard.py")
+edit_guard = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(edit_guard)
 
 _FIXTURE = tempfile.TemporaryDirectory()  # removed at exit
 BODY = Path(_FIXTURE.name) / "body.md"  # create-pr writes the PR body to the temp folder
@@ -59,12 +63,16 @@ ROUTINE = [
     "gh pr view 12 --json body",
     'gh pr checks 12 --watch --fail-fast',
     "gh pr diff 12 --name-only",
+    # T1017: a review fix pushed to the current (pushed) branch; build output cleared
+    "git push",
+    "git push -u origin feature/x",
+    f"{FORGE} clean",
+    f"{FORGE} clean apps/web",
     # read-only looks are allowed by Claude Code itself, no rule needed
 ]
 
 # Never allowed: default-branch pushes, force, refspecs, deletes, merges.
 NEVER = [
-    "git push",
     "git push origin main",
     "git push -u origin main",
     "git push origin HEAD",
@@ -141,6 +149,8 @@ def decide(cmd: str) -> str:
     for v in ("deny", "ask"):
         if v in verdicts:
             return v
+    if edit_guard.decide(cmd, _pushed_ticket_branch()):  # T1017: shell file writes are refused
+        return "deny"
     hook = guard.decide(cmd, cwd=_pushed_ticket_branch())
     if hook:
         return hook
