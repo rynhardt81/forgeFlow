@@ -133,6 +133,21 @@ def test_tier_3_is_refused(tmp_path, repo):
     assert not merged(calls)
 
 
+def test_a_pr_a_person_merges_is_announced_with_its_merge_command(tmp_path, repo):
+    """T1018: the line /run-epic repeats until the owner merges it."""
+    head = change(repo, "db/migrations/001.sql", "create table t (id int);\n")
+    proc, _ = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
+    [line] = [x for x in proc.stdout.splitlines() if "waits for you" in x]
+    assert line.startswith("PR #12 waits for you to merge: tier 3 (")
+    assert line.endswith(f"a person merges. Merge command: gh pr merge 12 --squash --match-head-commit {head}")
+
+
+def test_a_refusal_the_loop_fixes_itself_is_not_announced(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, _ = run_merge(tmp_path, repo, head=head, pr_body="no review line\n")
+    assert proc.returncode != 0 and "waits for you" not in proc.stdout + proc.stderr
+
+
 def test_a_tier_passed_on_the_command_line_is_not_used(tmp_path, repo):
     head = change(repo, "db/migrations/001.sql", "create table t (id int);\n")
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True), extra_args=("--tier", "1"))

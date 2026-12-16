@@ -44,7 +44,12 @@ def test_rm_still_asks():
 
 INSTALL = ROOT / "scripts" / "install" / "install.sh"
 NEW_FILES = ["hooks/forge/script-edit-guard.py", "hooks/forge/ticket-branch-guard.py",
-             "scripts/forge/forge.py", "scripts/forge/merge_tier.py"]
+             "scripts/forge/forge.py", "scripts/forge/merge_tier.py",
+             # T1018: the push gate's chain and --head forms, damage-control's --head,
+             # the announce and Read-tool docs
+             "skills/damage-control/hooks/damage-control-python/bash-tool-damage-control.py",
+             "skills/create-pr/SKILL.md", "skills/run-epic/LOOP.md", "skills/run-epic/GUARDRAILS.md",
+             "skills/run-epic/AUTONOMY.md", "rules/coding-style.md"]
 
 
 def _install(*args: str) -> subprocess.CompletedProcess:
@@ -85,6 +90,15 @@ def test_refresh_carries_all_four_into_an_existing_consumer(tmp_path):
     clean = subprocess.run([sys.executable, ".claude/scripts/forge/forge.py", "clean"], cwd=proj,
                            capture_output=True, text=True, env={**os.environ, "CLAUDE_PROJECT_DIR": str(proj)})
     assert clean.returncode == 0 and not (proj / ".next").exists(), clean.stderr
+    # T1018: the installed CLI deletes an untracked probe and refuses a tracked file.
+    (proj / "probe.test.ts").write_text("x")
+    run = [sys.executable, ".claude/scripts/forge/forge.py", "clean", "--scratch"]
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj)}
+    probe = subprocess.run([*run, "probe.test.ts"], cwd=proj, capture_output=True, text=True, env=env)
+    assert probe.returncode == 0 and not (proj / "probe.test.ts").exists(), probe.stderr
+    subprocess.run(["git", "add", ".claude/VERSION"], cwd=proj, check=True)
+    kept = subprocess.run([*run, ".claude/VERSION"], cwd=proj, capture_output=True, text=True, env=env)
+    assert kept.returncode == 1 and (proj / ".claude" / "VERSION").exists()
 
 
 def test_install_ps1_copies_every_new_file():

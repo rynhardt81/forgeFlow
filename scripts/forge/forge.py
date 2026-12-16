@@ -630,9 +630,15 @@ def cmd_merge(args, project_root: Path) -> int:
     GitHub reports, the checks and the review evidence must be about that
     head, and the merge is pinned to it."""
     pr_id = str(args.pr)
+    head = ""
 
     def refuse(why: str) -> int:
         print(f"forge merge: not merging PR {pr_id}: {why}", file=sys.stderr)
+        # T1018: a PR only a person may merge is announced on its own line, so
+        # /run-epic can repeat it word for word until it merges.
+        if why.endswith("a person merges") and head:
+            print(f"PR #{pr_id} waits for you to merge: {why}. Merge command: "
+                  f"gh pr merge {pr_id} --squash --match-head-commit {head}")
         return 1
 
     def gh(*a: str) -> str:
@@ -1130,6 +1136,8 @@ def cmd_clean(args, project_root: Path) -> int:
     if args.project_root is not None:
         return refuse("run it from the project, without --project-root")
     root = Path(project_root).resolve()
+    if args.scratch:
+        return _clean_scratch(args.dirs, root, refuse)
     doomed = []
     for raw in args.dirs or ["."]:
         rel = Path(raw)
@@ -1172,6 +1180,51 @@ def cmd_clean(args, project_root: Path) -> int:
         print(f"removed {full.relative_to(root)}")
     if not doomed:
         print("nothing to remove")
+    return 0
+
+
+def _clean_scratch(paths: list[str], root: Path, refuse) -> int:
+    """T1018: delete throwaway files the agent wrote (`tests/envprobe.test.ts`)
+    without `rm`. Each must be a regular file inside the root, not a symlink,
+    outside every dot-folder (.git, .claude, .env*), node_modules,
+    docs/tasks and security (damage-control's no-delete folders), and one
+    git lists as untracked and not ignored, so nothing tracked or gitignored
+    (`.env.local`) is ever removed. All are checked before any is deleted."""
+    if not paths:
+        return refuse("name the files: `forge clean --scratch <path>...`")
+    doomed = []
+    for raw in paths:
+        rel = Path(raw)
+        if rel.is_absolute() or ".." in rel.parts:
+            return refuse(f"{raw!r}: give a file as a path relative to the project root, without `..`")
+        full = root / rel
+        if full.is_symlink():
+            return refuse(f"{raw!r} is a symlink")
+        real = full.resolve()
+        if not real.is_relative_to(root) or real == root:
+            return refuse(f"{raw!r} leads out of the project")
+        # Judged on the resolved path without case (a linked folder, `.Claude/` on macOS).
+        parts = [p.casefold() for p in real.relative_to(root).parts]
+        if any(p.startswith(".") or p == "node_modules" for p in parts) \
+                or parts[:2] == ["docs", "tasks"] or parts[:1] == ["security"]:
+            return refuse(f"{raw!r} is or is inside a dot-folder, node_modules, docs/tasks/ or security/")
+        if not real.is_file():
+            return refuse(f"{raw!r} is not a regular file")
+        rel_real = real.relative_to(root).as_posix()
+        # The one positive test: git names it as untracked and not ignored. A git
+        # failure (not a repo) refuses: it proves nothing.
+        listed = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "-z", "--", rel_real],
+                                cwd=root, capture_output=True, text=True)
+        if listed.returncode or listed.stdout.split("\0")[:-1] != [rel_real]:
+            return refuse(f"{raw!r} is tracked or gitignored: only an untracked file the run wrote is scratch")
+        doomed.append(real)
+    for real in doomed:
+        try:
+            real.unlink()
+        except OSError as exc:
+            print(f"forge clean: stopped at {real.relative_to(root)}: {exc}", file=sys.stderr)
+            return 1
+        print(f"removed {real.relative_to(root)}")
     return 0
 
 
@@ -1640,7 +1693,11 @@ def build_parser() -> argparse.ArgumentParser:
               "root, or inside each folder given; refuses an absolute path, `..`, a symlink or a way out of the root"),
     )
     cln.add_argument("dirs", nargs="*", help="Folders holding build output, relative to the project root, "
-                     "e.g. apps/web (default: the root)")
+                     "e.g. apps/web (default: the root); with --scratch, the files to delete")
+    cln.add_argument("--scratch", action="store_true",
+                     help="T1018: delete the given throwaway files instead (a probe test the agent wrote): "
+                          "only untracked, not gitignored regular files inside the root, outside dot-folders, "
+                          "node_modules and docs/tasks; any refusal deletes nothing")
     cln.set_defaults(func=cmd_clean)
 
     # merge-tier — who may merge this branch (create-pr/GATES.md → Merge tier)

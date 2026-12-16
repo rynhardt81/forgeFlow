@@ -65,6 +65,14 @@ New work discovered (bug found mid-fix, missing prerequisite, oversized sub-task
 
 Unless `--no-pr`: invoke `Skill("create-pr")`. It runs its own pre-flight gates; on success it flips the task to `pr_pending` via `forge task pr <T###>`. If PR creation fails, the iteration fails — do not move on with uncommitted work. Without `--auto-merge`, completion happens externally on merge.
 
+**Announce a PR that waits for the owner (T1018).** A PR at merge tier 3 (`forge merge-tier`, run in create-pr Step 3.7) or one `forge merge` refuses for a person is announced the moment it is known, on its own line, before any other work:
+
+```text
+PR #<N> waits for you to merge: <reason>. Merge command: gh pr merge <N> --squash --match-head-commit <head sha>
+```
+
+`forge merge` prints this line itself when it refuses; copy it as printed. Then, while it is open, end **every turn's summary** with the same line (one per waiting PR) and list each in the halt summary's `Waiting on you:` row. A PR nobody was told about waits unseen while later tasks build on it.
+
 ## Merge (only on `--auto-merge`)
 
 The user opted in at Step 1 to merge PRs the merge tier allows, so the next task builds on them. The tier rules are in `create-pr/GATES.md` → Merge tier; this step only applies them:
@@ -77,7 +85,7 @@ git pull --ff-only
 python3 .claude/scripts/forge/forge.py task complete <T###>
 ```
 
-**Tier 3 is never merged by the loop.** `forge merge` decides, not the loop: it recomputes the tier from the PR head's own diff, refuses tier 3, and merges a tier 1 or 2 PR only when every check on the head is green, the PR body's Pre-flight notes record `Review: clean at <head>` (tier 2 also `Second review: clean at <head>`) and no `--proceed-anyway` override (`create-pr/GATES.md` → Merge tier). **A refusal is not a failure to work around:** leave the task `pr_pending` — its body already states the tier and asks the owner to merge — and name it, with the reason `forge merge` printed, in the halt summary. Never fall back to `gh pr merge`. Those tasks keep the close pending until they merge.
+**Tier 3 is never merged by the loop.** `forge merge` decides, not the loop: it recomputes the tier from the PR head's own diff, refuses tier 3, and merges a tier 1 or 2 PR only when every check on the head is green, the PR body's Pre-flight notes record `Review: clean at <head>` (tier 2 also `Second review: clean at <head>`) and no `--proceed-anyway` override (`create-pr/GATES.md` → Merge tier). **A refusal is not a failure to work around:** leave the task `pr_pending` — its body already states the tier and asks the owner to merge — announce it at once with the `waits for you to merge` line `forge merge` printed (PR → Announce), repeat it in every turn's summary while it waits, and name it in the halt summary. Never fall back to `gh pr merge`. Those tasks keep the close pending until they merge.
 
 ## Complete (only on `--no-pr`)
 
