@@ -49,7 +49,9 @@ NEW_FILES = ["hooks/forge/script-edit-guard.py", "hooks/forge/ticket-branch-guar
              # the announce and Read-tool docs
              "skills/damage-control/hooks/damage-control-python/bash-tool-damage-control.py",
              "skills/create-pr/SKILL.md", "skills/run-epic/LOOP.md", "skills/run-epic/GUARDRAILS.md",
-             "skills/run-epic/AUTONOMY.md", "rules/coding-style.md", "CLAUDE.md"]
+             "skills/run-epic/AUTONOMY.md", "rules/coding-style.md", "CLAUDE.md",
+             # T1022: the replay tool and the plan riding the first ticket's PR
+             "scripts/forge/replay_hooks.py", "skills/new-project/SKILL.md"]
 
 
 def _install(*args: str) -> subprocess.CompletedProcess:
