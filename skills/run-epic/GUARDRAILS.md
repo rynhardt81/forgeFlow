@@ -73,6 +73,6 @@ Run-epic halted.
   Next:           [specific suggestion]
 ```
 
-`Waiting on you` lists every open PR at tier 3 or refused by `forge merge` for a person, one `waits for you to merge` line each, as the loop's PR step announced it, or `none`.
+`Waiting on you` lists every open PR at tier 3, refused by `forge merge` for a person, or refused for a reason the loop could not fix, one `waits for you` line each, as the loop announced it, or `none`.
 
 If `Failed > 0`, list each failure with a one-line summary (the verification message, the PR error, the classification ambiguity). The user should be able to scan the halt block and immediately know what's salvageable and what isn't.

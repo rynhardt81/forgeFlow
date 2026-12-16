@@ -108,3 +108,9 @@ def test_outside_a_git_repo_nothing_is_scratch(tmp_path):
     (tmp_path / "probe.ts").write_text("x")
     proc = scratch(tmp_path, "probe.ts")
     assert proc.returncode == 1 and (tmp_path / "probe.ts").exists()
+
+
+def test_one_file_named_twice_is_removed_once(project):
+    proc = scratch(project, "tests/envprobe.test.ts", "./tests/envprobe.test.ts")
+    assert proc.returncode == 0, proc.stderr
+    assert not (project / "tests/envprobe.test.ts").exists()

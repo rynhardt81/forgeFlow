@@ -20,7 +20,7 @@ Approves exactly, as the whole command:
         simple or current, no pushRemote / remote.pushDefault but origin,
         and (for simple) an upstream of the same name on origin
   git checkout -b <feature|fix>/<name>      git switch -c <feature|fix>/<name>
-  <an allowed push> [2>&1] [| tail -N | head -N] [&& git rev-parse [--short]
+  <an allowed push> [2>&1] [| tail -N or | head -N] [&& git rev-parse [--short]
       <ref>... | && git log --oneline -N [<ref>]]...   — T1018: the push as
       above, then only its output filter and read-only checks
   gh pr create [flags]   — alone, with only known-safe flags (title, body,
@@ -118,6 +118,17 @@ def _plain(command: str) -> bool:
 
 
 def decide(command: str, cwd: str | None = None, root: str | None = None) -> str | None:
+    """The hook's verdict. Never "allow" for a command holding a character
+    outside printable ASCII, tab and newline: Python's strip()/split() drop a
+    non-breaking space the shell keeps in a word, so `feature/x<NBSP>` (a
+    symref to main) would be judged as `feature/x` (T1018 review)."""
+    verdict = _decide(command, cwd, root)
+    if verdict == "allow" and re.search(r"[^\x20-\x7e\t\n]", command):
+        return "ask"
+    return verdict
+
+
+def _decide(command: str, cwd: str | None = None, root: str | None = None) -> str | None:
     # The forge CLI / preflight allow rules name a cwd-relative path; from any
     # folder but the project root it is whatever that folder holds.
     if re.search(r"(^|[\s;&|(])python3?\s+\.claude/scripts/", command) and (

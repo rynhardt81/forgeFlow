@@ -1227,7 +1227,8 @@ def _clean_scratch(paths: list[str], root: Path, refuse) -> int:
                                 cwd=root, capture_output=True, text=True)
         if listed.returncode or listed.stdout.split("\0")[:-1] != [rel_real]:
             return refuse(f"{raw!r} is tracked or gitignored: only an untracked file the run wrote is scratch")
-        doomed.append(real)
+        if real not in doomed:  # `a.ts ./a.ts` names one file
+            doomed.append(real)
     for real in doomed:
         try:
             real.unlink()
