@@ -259,6 +259,8 @@ def test_setting_a_forge_key_does_not_ask(repo, cmd):
     'git config forge.check.lint "npm run -c x"',
     'git config forge.check.test "npm test --script-shell=bash"',
     'git config forge.check.test "bun test /usr/bin/gh"',                 # gh anywhere, by basename
+    'git config forge.check.test "bun test a;gh pr merge 3"',            # an operator inside the quoted value
+    "git config forge.check.test 'bun test a|sh'",
     'git config forge.check.lint "make test V=1"',
 ])
 def test_every_other_config_write_still_asks(repo, cmd):
