@@ -24,7 +24,7 @@ When a limit is hit, route through `/refactor` (Structural mode) — the skill p
 
 - **Edit files with the Edit or Write tool**, never a shell write (`cat > f`, `cat >> f`, `tee f`, `sed -i`, `perl -pi`, a `python3 -c` or heredoc script that opens a file for writing): those ask the owner in an unattended build, and a shipped hook refuses them. Writes to the session scratchpad or `/tmp` are fine.
 - **Clear build output with `python3 .claude/scripts/forge/forge.py clean`** (`.next`, `test-results`, `coverage`, `playwright-report` at the root; `forge.py clean apps/web` for the ones inside `apps/web`), never `rm -rf`: `rm` asks.
-- **Delete a throwaway probe file you wrote** (`tests/envprobe.test.ts`) with `python3 .claude/scripts/forge/forge.py clean --scratch <path>...`, never `rm`: it removes only untracked, not gitignored files, so nothing tracked or secret goes. Better still, write probes in the session scratchpad.
+- **Delete a throwaway probe file you wrote** (`tests/envprobe.test.ts`) with `python3 .claude/scripts/forge/forge.py clean --scratch <path>...`, never `rm`: it removes only untracked, not gitignored source or test files, so nothing tracked, secret or data goes. Better still, write probes in the session scratchpad.
 - **Read framework files with the Read tool**, never `cd .claude/…` and `cat`: auto mode asks on shell reads inside `.claude/`, the Read tool does not.
 
 ## Project-specific extensions

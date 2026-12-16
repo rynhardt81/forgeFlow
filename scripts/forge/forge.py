@@ -1183,9 +1183,15 @@ def cmd_clean(args, project_root: Path) -> int:
     return 0
 
 
+# rules/coding-style.md's code extensions: what a throwaway probe is written in.
+SCRATCH_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rb", ".java", ".kt", ".cs",
+                    ".php", ".rs", ".swift", ".dart"}
+
+
 def _clean_scratch(paths: list[str], root: Path, refuse) -> int:
     """T1018: delete throwaway files the agent wrote (`tests/envprobe.test.ts`)
-    without `rm`. Each must be a regular file inside the root, not a symlink,
+    without `rm`. Each must be a source or test file (SCRATCH_SUFFIXES: never
+    a key, dump or data file) inside the root, not a symlink,
     outside every dot-folder (.git, .claude, .env*), node_modules,
     docs/tasks and security (damage-control's no-delete folders), and one
     git lists as untracked and not ignored, so nothing tracked or gitignored
@@ -1210,6 +1216,10 @@ def _clean_scratch(paths: list[str], root: Path, refuse) -> int:
             return refuse(f"{raw!r} is or is inside a dot-folder, node_modules, docs/tasks/ or security/")
         if not real.is_file():
             return refuse(f"{raw!r} is not a regular file")
+        # A probe is code. An untracked key, dump, state or data file nobody
+        # gitignored yet (server.key, dump.sql, *.tfstate) is not scratch.
+        if real.suffix.casefold() not in SCRATCH_SUFFIXES:
+            return refuse(f"{raw!r}: only a source or test file ({', '.join(sorted(SCRATCH_SUFFIXES))}) is scratch")
         rel_real = real.relative_to(root).as_posix()
         # The one positive test: git names it as untracked and not ignored. A git
         # failure (not a repo) refuses: it proves nothing.
@@ -1696,7 +1706,7 @@ def build_parser() -> argparse.ArgumentParser:
                      "e.g. apps/web (default: the root); with --scratch, the files to delete")
     cln.add_argument("--scratch", action="store_true",
                      help="T1018: delete the given throwaway files instead (a probe test the agent wrote): "
-                          "only untracked, not gitignored regular files inside the root, outside dot-folders, "
+                          "only untracked, not gitignored source or test files inside the root, outside dot-folders, "
                           "node_modules and docs/tasks; any refusal deletes nothing")
     cln.set_defaults(func=cmd_clean)
 
