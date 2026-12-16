@@ -112,6 +112,15 @@ def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     "git status; env -S 'git p${X}'",
     "git status; ssh host 'echo $x'",
     "git status; watch 'git p$X'",
+    # T1022 security review: parser differences
+    "git status; cat <<'EOF'X\nEOFX\ngit $(printf p)ush origin main\nEOF",   # bash's delimiter is EOFX
+    "git status; b''ash -c 'git $(printf p)ush origin main'",               # a quoted program name
+    "git status; printf '%s' 'git $(printf p)ush' > /tmp/x.sh; source /tmp/x.sh",
+    "git status; printf '%s' 'git $(printf p)ush' > x.sh; . x.sh",
+    "git status; printf '%s' 'git $(printf p)ush' > x.sh; chmod +x x.sh && ./x.sh",
+    "git status; printf '%s' 'git $(printf p)ush' > /tmp/x.sh && /tmp/x.sh",
+    "git status; exec bash -c 'x $y'",
+    "git status; cat <<-'EOF'\n\tbody\n\tEOF\necho $(id)",                 # <<- ends at a tab-indented line
 ])
 def test_a_dollar_that_can_expand_still_asks(repo, cmd):
     assert decide(cmd, repo) == "ask", cmd
@@ -163,6 +172,8 @@ def test_setting_a_forge_key_does_not_ask(repo, cmd):
     "git config forge.check.test x y",
     'git config forge.check.test "$(id)"',
     "git config forge.check.test '$(id)'",
+    "git config forge.check.test '$HOME'",
+    "git config forge.check.test 'bun test $X'",
     'git config forge.check.test "a;b"',
     "git config forge.check.test 'a`id`'",
     'git config forge.check.test "a\\"b"',
@@ -211,10 +222,15 @@ def test_the_push_after_cd_is_judged_from_the_worktree(repo):
     lambda r: f"cd {r.parent / 'wt'} && git push origin {CHORE} && git push origin main",
     lambda r: f"cd {r.parent / 'wt'} && cd {r} && git push origin main",
     lambda r: f"cd {r.parent / 'nested'} && git push origin {B}",          # a repo inside the tree
+    lambda r: f"cd {r.parent / 'link'}/.. && git push origin {CHORE}",      # bash: link's parent; realpath: wt
+    lambda r: f"cd {r.parent / 'wt'}/. && git push origin {CHORE}",
+    lambda r: f"cd {r.parent}//wt && git push origin {CHORE}",
 ])
 def test_any_other_cd_before_a_push_still_asks(repo, make):
     nested = repo.parent / "nested"
     git(repo.parent, "init", "-q", "-b", B, str(nested))
+    (repo.parent / "wt" / "child").mkdir()
+    (repo.parent / "link").symlink_to(repo.parent / "wt" / "child")
     assert decide(make(repo), repo) == "ask", make(repo)
 
 
@@ -222,10 +238,16 @@ def test_a_stale_worktree_entry_whose_folder_is_another_repo_asks(repo, tmp_path
     """A registered path that now holds a different repo is not this repo's worktree."""
     wt = repo.parent / "wt"
     git(repo, "worktree", "remove", "--force", str(wt))
-    git(repo.parent, "init", "-q", "-b", CHORE, str(wt))
+    git(repo.parent, "init", "-q", "--bare", "other-origin.git")
+    git(repo.parent, "init", "-q", "-b", CHORE, str(wt))           # another repo, pushable on its own
+    git(wt, "commit", "-q", "--allow-empty", "-m", "y")
+    git(wt, "remote", "add", "origin", str(repo.parent / "other-origin.git"))
+    git(wt, "push", "-q", "origin", "HEAD:main")
+    git(wt, "remote", "set-head", "origin", "main")
     git(repo, "worktree", "add", "-q", "--force", str(repo.parent / "wt2"), CHORE)
     (repo / ".git" / "worktrees" / "wt2" / "gitdir").write_text(f"{wt}/.git\n")
-    assert decide(f"cd {wt} && git push origin {CHORE}", repo) == "ask"
+    assert decide(f"git push origin {CHORE}", wt) == "allow"        # its own push would pass...
+    assert decide(f"cd {wt} && git push origin {CHORE}", repo) == "ask"   # ...but not as this repo's worktree
 
 
 @pytest.mark.parametrize("cmd", [
@@ -240,7 +262,7 @@ def test_a_read_only_check_before_a_push_runs_unprompted(repo, cmd):
 @pytest.mark.parametrize("cmd", [
     f"git status && git push -u origin {B}",
     f"git rev-parse --git-dir && git push -u origin {B}",
-    f"git rev-parse HEAD && git push origin main",
+    "git rev-parse HEAD && git push origin main",
     f"git rev-parse HEAD && git push --force origin {B}",
     f"git rev-parse HEAD; git push origin {B}",
     f"git log --oneline -1 --output=x && git push origin {B}",

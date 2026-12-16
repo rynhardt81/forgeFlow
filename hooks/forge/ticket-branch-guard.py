@@ -265,14 +265,17 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
 _FORGE_FN = 'forge() { python3 .claude/scripts/forge/forge.py "$@"; }'
 # Programs that run a string as shell code: a `$` that is literal here may
 # expand there (`bash -c 'git $(printf pu)sh'`, `ssh host '...'`, `watch`), so
-# with one of them in the command every `$` counts. Best effort, like the rest
-# of this list: an interpreter's own shell call (python -c, os.system) needs
-# no `$` and is a known limit. Not here: source/exec/xargs/env run a file or a
-# program, not a string, except the forms _REEVAL_FORM names.
+# with one of them in the command every `$` counts. Matched with quotes and
+# backslashes dropped (`b''ash`). So is a file the command may have just
+# written: `source`/`exec`, or a path run as a command (`./x.sh`, `/tmp/x.sh`).
+# Best effort, like the rest of this list: text run by an interpreter
+# (python -c, a test file) needs no `$` and is a known limit. xargs and env
+# run a program, not a string, except `env -S`.
 _REEVAL = {"eval", "bash", "sh", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "su", "sudo", "ssh", "watch",
-           "parallel", "script", "osascript"}
-_REEVAL_FORM = re.compile(r"\benv\b[^\n;&|]*\s(?:-S|--split-string)|(?:^|[\s;&|(])(?:source|\.)\s+(?:<\(|/dev/|-(?:\s|$))")
-_HEREDOC = re.compile(r"<<-?[ \t]*(['\"])([A-Za-z0-9_.-]+)\1")
+           "parallel", "script", "osascript", "source", "exec"}
+_REEVAL_FORM = re.compile(r"\benv\b[^\n;&|]*\s(?:-S|--split-string)|(?:^|[;&|(\n])[ \t]*(?:\.[ \t]|\.?\.?/)")
+# A quoted delimiter word, ending where the word ends: `<<'EOF'X` is EOFX to bash.
+_HEREDOC = re.compile(r"<<-?[ \t]*(['\"])([A-Za-z0-9_.-]+)\1(?=[\s;&|<>()]|$)")
 
 
 def _live_expansion(command: str) -> bool:
@@ -285,11 +288,12 @@ def _live_expansion(command: str) -> bool:
     `$` at all when a program that runs a string as shell code is named. A
     heredoc with a quoted delimiter (`<<'EOF'`) has a literal body, skipped
     up to its delimiter line; an unquoted one (`<<EOF`) expands, so it counts."""
-    text = command.replace(_FORGE_FN, "")
+    text = command.replace(_FORGE_FN, "").replace("$?", "")  # $? is only ever digits
     if not re.search(r"[$`]", text):
         return False
-    words = {posixpath.basename(w) for w in re.split(r"[\s;&|()<>'\"]+", text)}
-    if words & _REEVAL or _REEVAL_FORM.search(text):
+    bare = re.sub(r"['\"\\]", "", text)
+    words = {posixpath.basename(w) for w in re.split(r"[\s;&|()<>]+", bare)}
+    if words & _REEVAL or _REEVAL_FORM.search(bare):
         return True
     quote, i, bodies = "", 0, []
     while i < len(text):
@@ -301,7 +305,7 @@ def _live_expansion(command: str) -> bool:
         elif ch == "`":
             return True
         elif ch == "$":
-            if not (nxt == "?" or (quote == '"' and nxt in ('|', '"'))):
+            if not (quote == '"' and nxt in ('|', '"')):
                 return True
         elif quote == '"':
             quote = "" if ch == '"' else quote
@@ -332,11 +336,16 @@ def _live_expansion(command: str) -> bool:
 
 def _own_worktree(path: str, cwd: str) -> str | None:
     """T1022: `path` resolved, when it is the root of a worktree of the repo at
-    `cwd` (`git worktree list`) sharing its git folder; otherwise None."""
+    `cwd` (`git worktree list`) sharing its git folder; otherwise None. The
+    path must already be canonical (no `.`, `..` or `//`): bash's cd resolves
+    `link/..` by text, realpath through the link, and they can differ."""
     def common(where: str) -> str:
         out = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=where,
                              capture_output=True, text=True, timeout=2, check=True).stdout.strip()
         return os.path.realpath(out)
+    trimmed = path.rstrip("/") or "/"
+    if posixpath.normpath(trimmed) != trimmed:
+        return None
     try:
         real = os.path.realpath(path)
         listed = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=cwd, capture_output=True,
