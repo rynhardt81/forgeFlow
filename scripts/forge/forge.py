@@ -1154,11 +1154,21 @@ def cmd_clean(args, project_root: Path) -> int:
                 continue
             if not full.is_dir() or not full.resolve().is_relative_to(root):
                 return refuse(f"{full.relative_to(root)} is not a folder inside the project")
+            # A folder with these names can be source (`src/coverage/` in an
+            # insurance app): build output is never tracked.
+            tracked = subprocess.run(["git", "ls-files", "-z", "--", str(full.relative_to(root))],
+                                     cwd=root, capture_output=True, text=True)
+            if tracked.returncode == 0 and tracked.stdout:
+                return refuse(f"git tracks files in {full.relative_to(root)}: it is not build output")
             doomed.append(full)
     import shutil
 
     for full in doomed:
-        shutil.rmtree(full)  # removes links inside, never follows them
+        try:
+            shutil.rmtree(full)  # removes links inside, never follows them
+        except OSError as exc:
+            print(f"forge clean: stopped at {full.relative_to(root)}: {exc}", file=sys.stderr)
+            return 1
         print(f"removed {full.relative_to(root)}")
     if not doomed:
         print("nothing to remove")
