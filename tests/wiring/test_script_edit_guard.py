@@ -33,6 +33,8 @@ REFUSED = [
     "python3 - <<'EOF'\nwith open('a.json', mode='a') as f:\n    f.write('x')\nEOF",
     "python3 -c \"from pathlib import Path; Path('a').open('w')\"",
     "python - <<'EOF'\nimport os\nopen(os.path.join('a', 'b'), 'w')\nEOF",
+    "python3 -c \"import gzip; gzip.open('out.gz', 'wb').write(b'x')\"",
+    "python3 -c \"import io; io.open('a.txt', mode='w')\"",
     "git status && sed -i s/a/b/ f", "ls\ncat > f <<EOF\nx\nEOF", "fd -e ts | xargs sed -i s/a/b/",
     "timeout 5 sed -i s/a/b/ f", "FOO=1 cat > f", "cat > \"$NO_SUCH_VAR_T1017/f\"",
     f"cat > {TMP}/../etc-like/f",
@@ -44,6 +46,12 @@ PASSED = [
     "python3 - <<'EOF'\nimport json\nprint(json.load(open('a.json')))\nEOF",
     "python3 -c \"print(open('a').read())\"", "python3 -c \"open('a', encoding='utf-8').read()\"",
     "python3 -c \"open('a', 'rb').read()\"",
+    # review of T1017: other .open() calls take the file first, not the mode
+    "python3 -c \"import tarfile; print(tarfile.open('dist/app.tar.gz').getnames())\"",
+    "python3 -c \"import gzip; gzip.open('x.gz').read()\"", "python3 -c \"import io; io.open('data.csv').read()\"",
+    "python3 -c \"import zipfile; zipfile.ZipFile('a.zip').open('data.txt').read()\"",
+    "python3 - <<'EOF'\nimport tarfile\nname = 'a.tar'\nprint(tarfile.open(name).getnames())\nEOF",
+    "python3 -c \"m = 'r'; open('a', m).read()\"",                             # a mode it cannot read
     "python3 script.py <<EOF\nopen('x','w')\nEOF",                               # stdin is data, not code
     "git commit -m \"$(cat <<'EOF'\nuse sed -i, open(p,'w') and cat > f\nEOF\n)\"",
     "git commit -m 'feat: tee out.txt and sed -i'",

@@ -37,7 +37,7 @@ The loop's execute step follows `/fix-bug`, `/new-feature` (its phase guide) or 
 - `--max-iter=<n>` — hard cap on iterations this run. Default: 50.
 - `--dry-run` — list what would be done (next task, discipline, projected parallel groups); no mutations.
 - `--no-pr` — skip `/create-pr` per task; `forge task complete` and continue (batched-PR workflows).
-- `--auto-merge` — merge each task's PR once CI is green, then `forge task complete`, so the next task builds on it and the epic close runs automatically after the last merge. Never for one-way or hard-floor PRs (LOOP.md → Merge). Confirmed at Step 1.
+- `--auto-merge` — merge each task's PR once CI is green, then `forge task complete`, so the next task builds on it and the epic close runs automatically after the last merge. Never for one-way or tier 3 PRs (LOOP.md → Merge). Confirmed at Step 1.
 - `--close` — run only the run close (Step 3.5) — e.g. after the last PRs merge.
 - `--orchestrate` — dispatch each task to one implementer subagent instead of building inline (`_shared/orchestrated-development.md`). Off by default: inline is cheaper and faster.
 - `--resume` — explicitly opt in to picking up interrupted (`in_progress`/`pr_pending`) tasks.
@@ -51,7 +51,7 @@ The loop's execute step follows `/fix-bug`, `/new-feature` (its phase guide) or 
 3. **Refuse to start** if all four are 0 — nothing to do — unless `--close` (then skip to Step 3.5).
 4. **Refuse to start** if `in_progress > 0` without `--resume` — interrupted runs deserve a human glance before clobbering.
 5. With `--parallel`: probe the environment's subagent caps and compute the spawn projection ([GUARDRAILS.md](GUARDRAILS.md) §5). `--max-agents` caps a batch, not the run.
-6. Print the drain plan (counts + cap, the spawn projection under `--parallel`, allow lines for unallowed `forge.check.*` commands) and confirm once with the user. Tasks are built inline; record `orchestrated: yes` in the session file only under `--orchestrate`. With `--auto-merge`, name it in the plan ("PRs merge on green; one-way and hard-floor PRs wait for you") so the confirmation covers it; record `auto-merge: yes` in the session file.
+6. Print the drain plan (counts + cap, the spawn projection under `--parallel`, allow lines for unallowed `forge.check.*` commands) and confirm once with the user. Tasks are built inline; record `orchestrated: yes` in the session file only under `--orchestrate`. With `--auto-merge`, name it in the plan ("PRs merge on green; one-way and tier 3 PRs wait for you") so the confirmation covers it; record `auto-merge: yes` in the session file.
 
 7. **Definition of done.** Unless a goal is already active, print this line for the user to type (a skill cannot set a goal itself; `/goal` is described at https://code.claude.com/docs/en/goal), with the epic and a turn bound of about three turns per open task:
 
@@ -90,7 +90,7 @@ Print the halt summary (format in [GUARDRAILS.md](GUARDRAILS.md)): completed, PR
 
 - **Never silently mutate registry.json** — all state changes via `forge task ...`.
 - **Build inline.** Subagents only where `_shared/orchestrated-development.md`'s three questions say so: the two reviewers, the end-of-run adversarial check, `--parallel` worktrees, `--orchestrate`.
-- **Never auto-merge without `--auto-merge` confirmed at Step 1**, and never a one-way or hard-floor PR even with it.
+- **Never auto-merge without `--auto-merge` confirmed at Step 1**, and never a one-way or tier 3 PR even with it.
 - **Never skip `/create-pr` failures** — a PR failure halts on that task; don't move on with uncommitted work.
 - **Never run forever** — `--max-iter` is the ceiling; consecutive-failure is the circuit breaker.
 - **Never spawn into a refusal** — with `--parallel`, check spawn-budget headroom before each batch and degrade to serial rather than failing mid-epic (GUARDRAILS.md §5).

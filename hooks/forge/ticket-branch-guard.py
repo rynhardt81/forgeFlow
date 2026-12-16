@@ -13,7 +13,9 @@ Approves exactly, as the whole command:
   git push [-u | --set-upstream] origin <current branch>   git push
       — T1017: the current branch, any safe name, when it is not main,
         master or what origin's HEAD names (and not a tag or symref; with
-        origin's HEAD unknown locally, only a feature|fix/ name), under
+        origin's HEAD unknown locally, only a feature|fix/ name; any other
+        name only while origin does not hold it yet, so a shared branch
+        such as release/1.2 asks), under
         the same origin checks; a bare push also needs push.default unset,
         simple or current, no pushRemote / remote.pushDefault but origin,
         and (for simple) an upstream of the same name on origin
@@ -115,7 +117,7 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
         # Allow the push only while origin pushes where it fetches: a pushurl,
         # (push)insteadOf or second URL set in any config file redirects it.
         if command.strip().startswith("git push") and not (
-                _origin_is_plain(here) and _is_local_branch(command.split()[-1], here)):
+                _origin_is_plain(here) and _pushable(command.split()[-1], here)):
             return "ask"
         return "allow"
     # T1017: the current branch, whatever its name, unless it is the default.
@@ -308,7 +310,7 @@ def _nothing_to_push(command: str, cwd: str) -> bool:
                               timeout=2, check=True).stdout.strip()
     try:
         branch = git("symbolic-ref", "--short", "HEAD")
-        return _pushable(branch, cwd) \
+        return _pushable(branch, cwd, pushing=False) \
             and git("rev-parse", "HEAD") == git("rev-parse", f"refs/remotes/origin/{branch}")
     except (OSError, subprocess.SubprocessError):
         return False
@@ -323,19 +325,26 @@ def _current_branch(cwd: str) -> str | None:
     return out.stdout.strip() or None if out.returncode == 0 else None
 
 
-def _pushable(name: str, cwd: str) -> bool:
+def _pushable(name: str, cwd: str, pushing: bool = True) -> bool:
     """A branch the gate may push: a safe name, a local branch (not a tag or a
     symref), not main or master, and not what origin's HEAD names. With
     origin's HEAD unknown locally (a repo pushed, never cloned) the default
-    could be any name (`develop`), so only a feature/ or fix/ name passes."""
+    could be any name (`develop`), so only a feature/ or fix/ name passes.
+    A name outside feature/ and fix/ is pushed only while origin does not
+    hold it yet: a branch someone else shares (`release/1.2`, `production`)
+    is a PR target, not a ticket branch. `pushing=False` (gh pr create, which
+    pushes nothing) skips that last check."""
     if not re.fullmatch(_NAME, name) or name in _DEFAULT_NAMES:
         return False
     try:
         head = subprocess.run(["git", "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], cwd=cwd,
                               capture_output=True, text=True, timeout=2).stdout.strip()
+        ticket = re.fullmatch(_BRANCH, name)
+        if not ticket and (not head or (pushing and subprocess.run(
+                ["git", "show-ref", "--verify", "--quiet", f"refs/remotes/origin/{name}"],
+                cwd=cwd, capture_output=True, timeout=2).returncode == 0)):
+            return False
     except (OSError, subprocess.SubprocessError):
-        return False
-    if not head and not re.fullmatch(_BRANCH, name):
         return False
     return head != f"origin/{name}" and _is_local_branch(name, cwd)
 

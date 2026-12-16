@@ -140,22 +140,18 @@ def _call_args(code: str, start: int) -> list[str]:
 def _python_writes(code: str) -> list["str | None"]:
     """The files the code opens for writing: a literal path, or None."""
     found: list["str | None"] = []
-    for m in re.finditer(r"(\.?)\bopen\s*\(", code):
+    for m in re.finditer(r"\bopen\s*\(", code):
         args = _call_args(code, m.end())
         pos = [a for a in args if not re.match(r"\s*\w+\s*=", a)]
         kw = dict((k.strip(), v) for k, v in (a.split("=", 1) for a in args if re.match(r"\s*\w+\s*=", a)))
-        method = m.group(1) == "."  # Path(...).open('w'): the mode comes first
-        mode = kw.get("mode") or (pos[0] if method and pos else pos[1] if len(pos) > 1 else None)
-        if mode is None:
-            continue
+        # Path(...).open('w') takes the mode first; every other open (the
+        # builtin, io., gzip., tarfile., a zip member) takes the file first.
+        receiver = re.search(r"Path\(\s*([^()]*?)\s*\)\s*\.$", code[:m.start()])
+        mode = kw.get("mode") or (pos[0] if receiver and pos else pos[1] if len(pos) > 1 else None)
         text = _literal(mode)
-        if text is not None and not set(text) & set("wax+"):
-            continue
-        if method:
-            receiver = re.search(r"Path\(\s*([^()]*?)\s*\)$", code[:m.start()])
-            found.append(_literal(receiver.group(1)) if receiver else None)
-        else:
-            found.append(_literal(kw.get("file") or (pos[0] if pos else None)))
+        if text is None or not set(text) & set("wax+"):
+            continue  # no mode, or one it cannot read: no decision (never refuse a read)
+        found.append(_literal(receiver.group(1)) if receiver else _literal(kw.get("file") or (pos[0] if pos else None)))
     for m in re.finditer(r"\.write_(?:text|bytes)\s*\(", code):
         receiver = re.search(r"Path\(\s*([^()]*?)\s*\)$", code[:m.start()])
         found.append(_literal(receiver.group(1)) if receiver else None)

@@ -95,6 +95,19 @@ def test_a_listed_name_linked_inside_the_root_is_refused_before_anything_is_dele
     assert (project / ".next").exists() and (project / "src/keep.ts").exists()
 
 
+def test_a_folder_git_tracks_is_refused(project):
+    """Review of T1017: `src/coverage/` can be source code, never build output."""
+    (project / "src/coverage").mkdir()
+    (project / "src/coverage/policy.ts").write_text("x")
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    subprocess.run(["git", "add", "src/coverage/policy.ts"], cwd=project, check=True)
+    proc = clean(project, "src")
+    assert proc.returncode == 1 and "git tracks" in proc.stderr
+    assert (project / "src/coverage/policy.ts").exists()
+    assert clean(project).returncode == 0          # untracked build output still goes
+    assert not (project / ".next").exists()
+
+
 def test_a_listed_name_that_is_a_file_is_refused(project):
     (project / "coverage").rmdir()
     (project / "coverage").write_text("not a folder")
