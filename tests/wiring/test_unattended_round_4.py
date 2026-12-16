@@ -7,8 +7,9 @@ found new ones: replayed, the third small build (trial 3, 16 Dec 2026) asked
 `forge restack` do the routine sequences whole, and the gate denies (costing
 the owner nothing) the hand-written forms. The fixture is trial 3's Bash
 commands only, paths and names neutral. Every prompt the owner answered in
-that run is now a deny naming a forge command, one of the owner's merges, or
-one of two `$( )` commands beside git (`$` asks: it can spell a hidden push).
+that run now passes (2), is a deny naming a forge command (23) or one of the
+owner's merges (3), or is one of two `$( )` commands beside git (`$` asks: it
+can spell a hidden push).
 """
 
 from __future__ import annotations
@@ -80,8 +81,8 @@ CHAIN = "deny: hook ticket-branch-guard.py push gate: a ticket-branch push chain
 WRITE = "deny: hook script-edit-guard.py"
 MERGE = "ask: rule Bash(gh pr merge *)"
 DOLLAR = "ask: hook ticket-branch-guard.py push gate: a $ or backtick that can expand"
-# Every stop in trial 3's 317 commands, and why. The 30 the owner answered live
-# are all here: 27 as denies naming a forge command (or the push alone), the
+# Every stop in trial 3's 317 commands, and why. Of the 30 the owner answered
+# live, 28 are here: 23 as denies naming a forge command (or the push alone), the
 # owner's 3 merges (#218, #292, #293), and #185 and #317, a real `$( )` beside
 # git. #12 (`cd <project root> && forge …`) and #116 (a `.` git pathspec beside
 # `grep "pass$"`) pass now. #240 and #294 rebased the unpushed branch being
