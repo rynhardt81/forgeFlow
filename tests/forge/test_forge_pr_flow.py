@@ -436,3 +436,18 @@ def test_restack_refuses_a_dirty_checkout_of_the_branch_being_built(project):
     assert proc.returncode != 0 and "uncommitted changes" in proc.stderr
     assert git(project.work, "rev-parse", "HEAD") == before and (project.work / "d.txt").read_text() == "unsaved\n"
 
+
+def test_a_conflict_in_the_checked_out_branch_is_aborted_not_left_mid_rebase(project):
+    stack(project)
+    git(project.work, "switch", "-q", "main")
+    commit(project.work, "b.txt", "main's own b\n")  # T102 adds b.txt too: a conflict
+    git(project.work, "push", "-q", "origin", "main")
+    squash_merge(project, 1, T1)
+    git(project.work, "switch", "-q", T2)
+    before = git(project.work, "rev-parse", "HEAD")
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "aborted, nothing pushed" in proc.stderr
+    gitdir = Path(git(project.work, "rev-parse", "--absolute-git-dir"))
+    assert not (gitdir / "rebase-merge").exists() and not (gitdir / "rebase-apply").exists()
+    assert git(project.work, "rev-parse", "HEAD") == before and git(project.work, "branch", "--show-current") == T2
+

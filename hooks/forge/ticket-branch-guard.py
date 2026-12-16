@@ -227,16 +227,15 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
 
 _FORGE_CLI = re.compile(r"(^|[\s;&|(])python3?\s+\.claude/scripts/")
 # T1024: `cd <the project root> && …` (trial 3 #12): a literal absolute path,
-# first, then `&&` or `;`; with no other cd the rest runs from the root.
+# first, then `&&` or `;`: the rest is judged as run from the root.
 _CD_ROOT = re.compile(r"cd (/[A-Za-z0-9._/@+-]+) *(?:&&|;) *")
 
 
 def _decide(command: str, cwd: str | None = None, root: str | None = None) -> str | None:
     at = _CD_ROOT.match(command)
     if at and root and posixpath.normpath(at.group(1).rstrip("/") or "/") == (at.group(1).rstrip("/") or "/") \
-            and os.path.realpath(at.group(1)) == os.path.realpath(root) \
-            and not re.search(r"\b(cd|pushd|popd)\b", command[at.end():]):
-        return _decide(command[at.end():], root, root)
+            and os.path.realpath(at.group(1)) == os.path.realpath(root):
+        return _decide(command[at.end():], root, root)  # the rest in full: a later cd is judged there
     # The forge CLI / preflight allow rules name a cwd-relative path; from any
     # folder but the project root it is whatever that folder holds.
     if _FORGE_CLI.search(command) and (
