@@ -49,7 +49,7 @@ NEW_FILES = ["hooks/forge/script-edit-guard.py", "hooks/forge/ticket-branch-guar
              # the announce and Read-tool docs
              "skills/damage-control/hooks/damage-control-python/bash-tool-damage-control.py",
              "skills/create-pr/SKILL.md", "skills/run-epic/LOOP.md", "skills/run-epic/GUARDRAILS.md",
-             "skills/run-epic/AUTONOMY.md", "rules/coding-style.md"]
+             "skills/run-epic/AUTONOMY.md", "rules/coding-style.md", "CLAUDE.md"]
 
 
 def _install(*args: str) -> subprocess.CompletedProcess:
