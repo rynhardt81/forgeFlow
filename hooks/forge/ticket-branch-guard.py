@@ -137,8 +137,7 @@ _CHECK_NEVER = {"gh", "git", "rm", "sh", "bash", "zsh", "eval", "exec", "source"
 
 
 def _check_command_ok(words: list[str]) -> bool:
-    if not words or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", words[0]) \
-            or {posixpath.basename(w) for w in words} & _CHECK_NEVER:
+    if not words or {posixpath.basename(w) for w in words} & _CHECK_NEVER:  # the program: a name in a set below
         return False
     for launcher in _CHECK_LAUNCHERS:
         if tuple(words[:len(launcher)]) == launcher:

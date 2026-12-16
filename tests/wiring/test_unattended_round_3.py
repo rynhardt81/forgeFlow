@@ -260,6 +260,8 @@ def test_setting_a_forge_key_does_not_ask(repo, cmd):
     'git config forge.check.lint "npm run -c x"',
     'git config forge.check.lint "npm run -s lint"',                     # an option where the script name goes
     'git config forge.check.lint "node check.js"',                       # a program that is no check runner
+    'git config forge.check.lint "/tmp/x/bun test"',                     # a path whose name is a runner
+    "git config forge.check.timeout 90 x",                               # a word after the value
     'git config forge.check.test "npm test --script-shell=bash"',
     'git config forge.check.test "bun test /usr/bin/gh"',                 # gh anywhere, by basename
     'git config forge.check.test "bun test a;gh pr merge 3"',            # an operator inside the quoted value
@@ -495,3 +497,10 @@ def test_counts_mode_prints_no_command(tmp_path):
 def test_new_project_commits_the_plan_on_the_first_tickets_branch():
     text = (ROOT / "skills" / "new-project" / "SKILL.md").read_text(encoding="utf-8")
     assert "on the first ticket's branch" in text and "leave it checked out" in text
+
+
+def test_a_relative_cd_asks_even_where_it_resolves_to_the_worktree(repo, monkeypatch):
+    """A relative `cd` goes through CDPATH, so only a literal absolute path counts."""
+    monkeypatch.chdir(repo.parent)
+    assert decide(f"cd wt && git push origin {CHORE}", repo) == "ask"
+    assert decide(f"cd {repo.parent / 'wt'} && git push origin {CHORE}", repo) == "allow"
