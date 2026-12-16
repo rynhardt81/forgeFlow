@@ -160,6 +160,8 @@ def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     "git status; eval 'alias rg=eval'\nrg 'git $(printf p)ush origin main'",
     "git status; source ./defs.sh; rg 'x$'",
     "git status; . ./defs.sh; rg 'x$'",
+    "git status\n'al'ias rg=eval\nrg 'git $(printf p)ush origin main'",   # a word built from quoted parts
+    "git status\nev\\al 'alias rg=eval'\nrg 'x$'",
 ])
 def test_a_dollar_that_can_expand_still_asks(repo, cmd):
     assert decide(cmd, repo) == "ask", cmd
@@ -190,6 +192,9 @@ def test_the_inert_forms_do_not_expand_in_the_shell(shell, word):
     'git config forge.check.test "uv run pytest -q {files}"',
     'git config forge.check.test "go test ./..."',
     'git config forge.check.lint "npx eslint ."',
+    'git config forge.check.test "npm test"',
+    'git config forge.check.test "make test"',
+    'git config forge.check.lint "cargo clippy"',
 ])
 def test_setting_a_forge_key_does_not_ask(repo, cmd):
     assert decide(cmd, repo) is None, cmd
@@ -230,6 +235,12 @@ def test_setting_a_forge_key_does_not_ask(repo, cmd):
     'git config forge.check.lint "bun ../evil.ts"',
     'git config forge.check.lint "go run .evil"',
     'git config forge.check.lint "cargo run --bin x"',
+    'git config forge.check.lint "npm --prefix x exec -- gh pr merge 3"',  # an option before the subcommand
+    'git config forge.check.lint "uv --quiet run gh pr merge 3"',
+    'git config forge.check.lint "npx -p gh-cli tsc"',
+    'git config forge.check.lint "npm install evil"',
+    'git config forge.check.lint "bun run x.ts"',
+    'git config forge.check.lint "make -f x.mk"',
 ])
 def test_every_other_config_write_still_asks(repo, cmd):
     assert decide(cmd, repo) == "ask", cmd

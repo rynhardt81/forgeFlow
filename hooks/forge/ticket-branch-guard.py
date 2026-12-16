@@ -116,18 +116,24 @@ _BEFORE_PUSH = re.compile(rf"(?:cd (/[A-Za-z0-9._/@+-]+) && )?((?:(?:{_CHECK}) &
 _FORGE_SET = re.compile(
     r"(^|(?:&&|;|\|\||\n)[ \t]*)git config (forge(?:\.[A-Za-z0-9-]+)+) "
     r"(\"[^\"$`\\;&|<>()'\n]*\"|'[^'$`\\;&|<>()\"\n]*'|[A-Za-z0-9._/{}:=@+,-]+)(?=[ \t]*(?:$|&&|;|\|\||\n))")
-# A forge.check.* value is a test or typecheck command: a runner, then plain
-# words (no path: a `/` names any program, except Go's `./...`). A runner that
-# starts another program (bunx, npx, uv run, python -m, ...) may start only a
-# known check tool: `gh pr merge 3` or `uv run gh ...` as a check would merge
-# at Stop, unseen. Not a boundary: a check runs project code the agent can
-# edit (package.json scripts, tests); it keeps owner-gated CLIs off the list.
-_CHECK_RUNNERS = {"bun", "npm", "pnpm", "yarn", "deno", "pytest", "ruff", "mypy", "tsc", "eslint", "go", "cargo",
-                  "make", "dotnet", "mvn", "gradle", "mix", "rake", "composer"}
-_CHECK_LAUNCHERS = {("bunx",), ("npx",), ("uvx",), ("bun", "x"), ("npm", "exec"), ("npm", "x"), ("pnpm", "exec"),
-                    ("pnpm", "dlx"), ("yarn", "dlx"), ("yarn", "exec"), ("uv", "run"), ("python", "-m"),
-                    ("python3", "-m"), ("deno", "run"), ("go", "run"), ("cargo", "run"), ("dotnet", "run")}
+# A forge.check.* value is a test or typecheck command, parsed strictly: a
+# check tool with plain arguments; a package manager running `test`/`lint`/
+# `typecheck`/`check` or `run|task <script name>`; go/cargo/... with a check
+# subcommand; or a launcher (bunx, npx, uv run, python -m, ...) whose next
+# word is a check tool. No option between a runner and its subcommand, no
+# path (a `/` names any program, except Go's `./...`), and no gh, git, rm or
+# shell anywhere: `gh pr merge 3` as a check would merge at Stop, unseen. Not
+# a boundary: a check runs project code the agent can edit (package.json
+# scripts, tests); it keeps owner-gated CLIs off the list.
 _CHECK_TOOLS = {"tsc", "eslint", "biome", "prettier", "vitest", "jest", "pytest", "ruff", "mypy", "pyright"}
+_CHECK_SCRIPTS = {"bun", "npm", "pnpm", "yarn", "deno"}
+_CHECK_SUBCOMMANDS = {"go": {"test", "vet"}, "cargo": {"test", "check", "clippy"}, "dotnet": {"test", "build"},
+                      "mvn": {"test", "verify"}, "gradle": {"test", "check"}, "mix": {"test"},
+                      "rake": {"test", "spec"}, "composer": {"test"}, "make": None}
+_CHECK_LAUNCHERS = {("bunx",), ("npx",), ("uvx",), ("bun", "x"), ("uv", "run"), ("python", "-m"), ("python3", "-m"),
+                    ("pnpm", "exec"), ("npm", "exec"), ("yarn", "exec")}
+_CHECK_NEVER = {"gh", "git", "rm", "sh", "bash", "zsh", "eval", "exec", "source", "xargs", "curl", "wget",
+                "ssh", "sudo", "env", "dlx", "x"}
 
 
 def _check_command_ok(words: list[str]) -> bool:
@@ -135,9 +141,20 @@ def _check_command_ok(words: list[str]) -> bool:
         return False
     for launcher in _CHECK_LAUNCHERS:
         if tuple(words[:len(launcher)]) == launcher:
-            rest = [w for w in words[len(launcher):] if not w.startswith("-")]
-            return bool(rest) and rest[0] in _CHECK_TOOLS
-    return words[0] in _CHECK_RUNNERS
+            rest = words[len(launcher):]
+            return bool(rest) and rest[0] in _CHECK_TOOLS and not set(rest) & _CHECK_NEVER
+    if set(words) & _CHECK_NEVER:
+        return False
+    head, sub = words[0], words[1] if len(words) > 1 else ""
+    if head in _CHECK_TOOLS:
+        return True
+    if head in _CHECK_SCRIPTS:
+        return sub in ("test", "lint", "typecheck", "check") or (
+            sub in ("run", "task") and len(words) > 2 and bool(re.fullmatch(r"[A-Za-z0-9:_-]+", words[2])))
+    if head in _CHECK_SUBCOMMANDS:
+        allowed = _CHECK_SUBCOMMANDS[head]
+        return bool(sub) and not sub.startswith("-") and (allowed is None or sub in allowed)
+    return False
 
 
 def _forge_set_ok(m: re.Match) -> str:
@@ -310,10 +327,13 @@ _INERT_PROGRAMS = {"rg", "grep"}
 _PIPE_READERS = {"rg", "grep", "head", "tail", "wc", "uniq", "cut", "tr"}
 # Anything that can make `rg` run something else: a function, alias, hash
 # entry or builtin of that name, a changed PATH, or code read from elsewhere
-# (eval, source, `.`). Looked for outside quotes: a message may say "function".
+# (eval, source, `.`). A whole quoted word (a message) is skipped; `'al'ias`
+# and `ev\\al` are read as bash reads them.
 _REBIND = re.compile(r"\b(?:hash|alias|enable|function|eval|source)\b|\w[\w.-]*\s*\(\s*\)|\bPATH\+?="
                      r"|(?:^|[;&|(\n])\s*\.\s")
 _QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
+# A quoted string that is a whole word (a message), not part of one (`'al'ias`).
+_WHOLE_QUOTED = re.compile(r"(?<![^\s;&|()<>])(?:'[^']*'|\"(?:[^\"\\]|\\.)*\")(?![^\s;&|()<>])")
 _FD_REDIRECT = re.compile(r"\d?>&\d|\d?>>?/dev/null")
 
 
@@ -343,7 +363,7 @@ def _live_expansion(command: str) -> bool:
     text = command.replace(_FORGE_FN, "").replace("$?", "")
     if not re.search(r"[$`]", text):
         return False
-    if _REBIND.search(_QUOTED.sub("", text)):  # rg or grep may not be rg or grep: every $ counts
+    if _REBIND.search(re.sub(r"['\"\\]", "", _WHOLE_QUOTED.sub(" ", text))):  # rg may not be rg: every $ counts
         return True
     starts, ops, inert = [0], [], set()  # each simple command's start; the operator after it
     quote, i = "", 0
