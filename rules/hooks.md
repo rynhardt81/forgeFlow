@@ -23,6 +23,7 @@ paths:
 | `Stop` | (any) | `session/stop-check.py` | Block the turn from ending while `git config forge.check.*` commands fail |
 | `PreToolUse` | `Bash` | `forge/no-verify-guard.py` | Block `--no-verify`, `commit -n` and git-hook overrides |
 | `PreToolUse` | `Bash` | `forge/ticket-branch-guard.py` | Push gate for unattended runs (`skills/run-epic/AUTONOMY.md` → Runner allowlist) |
+| `PreToolUse` | `Bash` | `forge/script-edit-guard.py` | Refuse shell file writes (`cat > f`, `sed -i`, `tee`, a `python3` heredoc writing a file) outside `/tmp`: use the Edit or Write tool. Fails open |
 
 Validator hooks bind per-agent and per-skill via `hooks:` frontmatter in `agents/*.md` and `skills/*/SKILL.md`. On `PostToolUse` events their advice is emitted as `hookSpecificOutput.additionalContext` so the model actually receives it.
 
