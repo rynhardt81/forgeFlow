@@ -5,7 +5,9 @@ is the function `forge merge-tier` runs so the tier comes from the changed
 paths and the ticket, not from a judgement made per PR. It fails closed:
 tier 3 is checked first, tier 1 is docs and tests only, and any source
 change is at least tier 2 (a word list can never name every risky file, so
-no source file merges on green alone).
+no source file merges on green alone). In a project the owner marked
+`greenfield` (STAGE_FILE), the TIER3 word reasons and the project's
+CLAUDE.md / AGENTS.md are tier 2 instead.
 """
 
 from __future__ import annotations
@@ -50,8 +52,9 @@ _CONTROL = re.compile(
     r"|pom\.xml|(build|settings)\.gradle[^/]*|composer\.json|Pipfile|\.npmrc|\.yarnrc[^/]*"
     r"|\.pre-commit-config\.ya?ml|tox\.ini|noxfile\.py|conftest\.py"
     # build and app config that runs, and agent instructions that steer the build
+    # (CLAUDE.md and AGENTS.md are _AGENT_DOCS below: tier 2 in a greenfield project)
     r"|[^/]*\.config\.[cm]?[jt]s|\.(eslint|babel|prettier|stylelint)rc[^/]*|settings\.py|conf\.py"
-    r"|CLAUDE[^/]*\.md|AGENTS[^/]*\.md|GEMINI[^/]*\.md|CONVENTIONS\.md|\.cursorrules|\.clinerules"
+    r"|GEMINI[^/]*\.md|CONVENTIONS\.md|\.cursorrules|\.clinerules"
     r"|copilot-instructions\.md|compose\.ya?ml|Containerfile[^/]*|[^/]*\.lockb|fly\.toml|wrangler\.toml"
     r"|pnpm-workspace\.yaml|Chart\.yaml|flake\.nix|renovate\.json5?|\.gitmodules)$"
     r"|(^|/)requirements/[^/]*\.txt$|(^|/)db/changelog/"
@@ -59,6 +62,23 @@ _CONTROL = re.compile(
     r"|(^|/)\.[^/]+/|(^|/)(scripts|bin|vendor|third_party)/",
     re.IGNORECASE,
 )
+# The project's agent instructions: tier 3 in a live project, tier 2 in a
+# greenfield one (inside .claude/ or scripts/ they are _CONTROL, tier 3 always).
+_AGENT_DOCS = re.compile(r"(^|/)(CLAUDE|AGENTS)[^/]*\.md$", re.IGNORECASE)
+
+# The project stage, set by the owner in a commit on the target branch: the
+# one line `greenfield` (never deployed, no real data) lowers the TIER3 reasons
+# and _AGENT_DOCS to tier 2; anything else, or no file, is `live`. Under
+# .claude/, so a change to it is _CONTROL (tier 3 in every stage), and the
+# shipped settings deny the edit tools on it. forge.py reads it from the base
+# commit, never the working tree, so a local write changes nothing.
+STAGE_FILE = ".claude/project-stage"
+
+
+def stage_of(text: "str | None") -> str:
+    """`greenfield` only for exactly that word (surrounding white space
+    ignored); anything else, unreadable or absent is `live`."""
+    return "greenfield" if text is not None and text.strip() == "greenfield" else "live"
 # Tier 1 is an allowlist. Docs: .md/.rst/.adoc under docs/ (not agent memory,
 # which loads into every session) or a README/CHANGELOG/CONTRIBUTING anywhere;
 # `.mdx` renders as app code, `README.py` runs, `skills/x/SKILL.md` steers an
@@ -87,14 +107,19 @@ MERGE = {
 }
 
 
-def merge_tier(paths: list[str], *, category: str = "", name: str = "") -> tuple[int, str]:
+def merge_tier(paths: list[str], *, category: str = "", name: str = "",
+               stage: str = "live") -> tuple[int, str]:
     """(tier, reason) for a change touching `paths` from a ticket with this
-    category and name. See skills/create-pr/GATES.md → Merge tier."""
+    category and name, in a project at this stage (`live` unless exactly
+    `greenfield`). See skills/create-pr/GATES.md → Merge tier."""
     if not paths:  # nothing read (a bad base, an empty diff): fail closed
         return 3, "no changed paths were read"
     for p in paths:
         if _CONTROL.search(p):
             return 3, f"CI, dependencies, deploy or framework config: {p}"
+    # In a greenfield project these reasons are tier 2, never lower: the first
+    # one found is kept as the reason.
+    found = [f"agent instructions: {p}" for p in paths if _AGENT_DOCS.search(p)]
     # Tier-3 words count in every path but docs, tests included: a test-looking
     # name (`0005_add_test.sql`, `auth/test_utils.py`) never hides a hard floor.
     # (Docs are exempt: `key-facts.md` is not a key.)
@@ -108,9 +133,13 @@ def merge_tier(paths: list[str], *, category: str = "", name: str = "") -> tuple
         for p in (p for p in paths if not _DOC.search(p)):
             migration = reason.startswith("migration") and any(h in p.lower() for h in MIGRATION_HINTS)
             if migration or hit(_tokens(p)):
-                return 3, f"{reason}: {p}"
+                found.append(f"{reason}: {p}")
         if hit(ticket):
-            return 3, f"{reason}: the ticket's category or name"
+            found.append(f"{reason}: the ticket's category or name")
+    if found:
+        if stage != "greenfield":
+            return 3, found[0]
+        return 2, f"{found[0]} (greenfield project: tier 2)"
     source = [p for p in paths if not _DOC.search(p) and not _TEST.search(p)]
     if not source:
         return 1, "docs and tests only"

@@ -168,6 +168,7 @@
       "Read(./**/*.min.js)",
       "Read(./**/*.min.css)",
       "Read(./**/*.map)",
+      "Edit(/.claude/project-stage)",
       "Bash(rm -rf /*)",
       "Bash(rm -rf ~*)",
       "Bash(find *)"

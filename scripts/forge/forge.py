@@ -568,8 +568,24 @@ def _tier_of(project_root: Path, base: str, head: str, task_id: "str | None",
     if task_id:
         task = ops.find_task(ops.load_registry(_registry_path(project_root)), task_id)
         category, name = str(task.get("category") or ""), str(task.get("name") or "")
-    tier, reason = merge_tier(paths, category=category, name=name)
+    tier, reason = merge_tier(paths, category=category, name=name, stage=_stage_at(project_root, base))
     return tier, reason, len(paths)
+
+
+def _stage_at(project_root: Path, commit: str) -> str:
+    """The project stage as `commit` (the base) holds it: only a regular file
+    there counts, never the working tree or a symlink, so the agent's own
+    edits and branches cannot change it (merge_tier.STAGE_FILE)."""
+    from merge_tier import STAGE_FILE, stage_of
+
+    entry = subprocess.run(["git", "ls-tree", "-z", commit, "--", STAGE_FILE],
+                           cwd=project_root, capture_output=True, text=True)
+    mode, _, rest = entry.stdout.partition(" ")
+    if entry.returncode or mode not in ("100644", "100755"):
+        return "live"
+    blob = subprocess.run(["git", "cat-file", "blob", rest.split(" ", 1)[-1].split("\t", 1)[0]],
+                          cwd=project_root, capture_output=True, text=True)
+    return stage_of(blob.stdout if blob.returncode == 0 else None)
 
 
 @_cli_errors()
@@ -605,6 +621,7 @@ _TASK_ID = re.compile(r"(?<![A-Za-z0-9])[Tt][0-9]+")  # greedy: T1011 is never T
 # The review set's own call (create-pr/GATES.md → Merge tier): a body that says
 # one-way or tier 3 only ever raises the tier; a lower claim is never read.
 _RAISED = re.compile(r"\*\*Door:\*\*\s*one-way|\*\*Merge tier:\*\*\s*3", re.IGNORECASE)
+_RAISED_TIER = re.compile(r"\*\*Merge tier:\*\*\s*3", re.IGNORECASE)
 
 
 @_cli_errors()
@@ -682,7 +699,10 @@ def cmd_merge(args, project_root: Path) -> int:
     # or a code block (the template's own example sits in one); unclosed ones
     # run to the end.
     body = re.sub(r"(```|~~~).*?(\1|\Z)", "", re.sub(r"<!--.*?(-->|\Z)", "", body, flags=re.S), flags=re.S)
-    if _RAISED.search(body):
+    # In a greenfield project a schema, auth, money, message or deletion change
+    # is two-way (GATES.md → Review set), so only an explicit tier 3 raises it.
+    raised = _RAISED_TIER if _stage_at(project_root, base) == "greenfield" else _RAISED
+    if raised.search(body):
         return refuse("the PR body records a one-way door or tier 3: a person merges")
     if not any(head.startswith(sha.lower()) for sha in _REVIEWED.findall(body)):
         return refuse(f"the PR body records no 'Review: clean at <sha>' for its head {head[:7]}"
