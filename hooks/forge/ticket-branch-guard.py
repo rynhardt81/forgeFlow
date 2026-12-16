@@ -120,9 +120,9 @@ _FORGE_SET = re.compile(
 # check tool with plain arguments; a package manager running `test`/`lint`/
 # `typecheck`/`check` or `run|task <script name>`; go/cargo/... with a check
 # subcommand; or a launcher (bunx, npx, uv run, python -m, ...) whose next
-# word is a check tool. No option between a runner and its subcommand, no
-# path (a `/` names any program, except Go's `./...`), and no gh, git, rm or
-# shell anywhere: `gh pr merge 3` as a check would merge at Stop, unseen. Not
+# word is a check tool. The program is a plain name (a path names any
+# program); its arguments may name test paths. No gh, git, rm or shell
+# anywhere, by basename: `gh pr merge 3` as a check would merge at Stop, unseen. Not
 # a boundary: a check runs project code the agent can edit (package.json
 # scripts, tests); it keeps owner-gated CLIs off the list.
 _CHECK_TOOLS = {"tsc", "eslint", "biome", "prettier", "vitest", "jest", "pytest", "ruff", "mypy", "pyright"}
@@ -137,20 +137,19 @@ _CHECK_NEVER = {"gh", "git", "rm", "sh", "bash", "zsh", "eval", "exec", "source"
 
 
 def _check_command_ok(words: list[str]) -> bool:
-    if not words or any(("/" in w or w.startswith(".")) and w not in (".", "./...") for w in words):
+    if not words or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", words[0]) \
+            or {posixpath.basename(w) for w in words} & _CHECK_NEVER:
         return False
     for launcher in _CHECK_LAUNCHERS:
         if tuple(words[:len(launcher)]) == launcher:
-            rest = words[len(launcher):]
-            return bool(rest) and rest[0] in _CHECK_TOOLS and not set(rest) & _CHECK_NEVER
-    if set(words) & _CHECK_NEVER:
-        return False
+            return len(words) > len(launcher) and words[len(launcher)] in _CHECK_TOOLS
     head, sub = words[0], words[1] if len(words) > 1 else ""
     if head in _CHECK_TOOLS:
         return True
-    if head in _CHECK_SCRIPTS:  # a package script by name; no `--key=value` (npm reads its config from them)
+    if head in _CHECK_SCRIPTS:  # a package script by name; npm, pnpm and yarn read config from `--key=value`
         named = sub == "run" and len(words) > 2 and bool(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9:_-]*", words[2]))
-        return (sub in ("test", "lint", "typecheck", "check") or named) and not any("=" in w for w in words)
+        return (sub in ("test", "lint", "typecheck", "check") or named) \
+            and not (head != "bun" and any("=" in w for w in words))
     if head == "make":
         return len(words) == 2 and bool(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", sub))
     if head in _CHECK_SUBCOMMANDS:
@@ -327,27 +326,29 @@ _INERT_PROGRAMS = {"rg", "grep"}
 # What their output may be piped into: programs that only read text.
 _PIPE_READERS = {"rg", "grep", "head", "tail", "wc", "uniq", "cut", "tr"}
 # Anything that can make `rg` run something else: a function definition, a
-# changed PATH, or a simple command that starts with a builtin that rebinds a
-# name or reads code from elsewhere. Judged on each command's first word
-# after assignments, keywords, options and redirections, with quotes, backslashes and line
-# continuations removed as bash removes them (`'al'ias`, `"alias"`, `ali\\<nl>as`).
-_REBINDERS = {"hash", "alias", "enable", "function", "eval", "source", ".", "builtin", "command", "unalias"}
-_LEADERS = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "time"}
+# changed PATH, or a builtin that rebinds a name or reads code from elsewhere,
+# as any word of the command wherever it stands (a redirection or keyword may
+# come first in many forms). Words are read as bash reads them, quotes and
+# backslashes removed (`'al'ias`, `"alias"`, `ev\\al`); a quoted message is one
+# word, so its text never matches. `.` counts when a file name follows it.
+_REBINDERS = {"hash", "alias", "enable", "function", "eval", "source", "builtin", "command", "unalias"}
 _QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
 
 
-def _rebinds(text: str, starts: list[int], ends: list[int]) -> bool:
+def _rebinds(text: str) -> bool:
     if re.search(r"\(\s*\)", _QUOTED.sub("", text)):  # name() { ...; }
         return True
-    for start, end in zip(starts, ends):
-        words = [re.sub(r"['\"\\]", "", w) for w in text[start:end].replace("\\\n", "").split()]
-        if any(re.match(r"PATH\+?=", w) for w in words):
+    try:
+        lexer = shlex.shlex(text.replace("\\\n", ""), posix=True, punctuation_chars=";&|<>()")
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        words = list(lexer)
+    except ValueError:
+        return True
+    for k, word in enumerate(words):
+        if word in _REBINDERS or re.match(r"PATH\+?=", word):
             return True
-        while words and (words[0] in _LEADERS or re.fullmatch(r"[A-Za-z_]\w*\+?=.*|-\w+", words[0])
-                         or re.fullmatch(r"\d*(?:[<>]{1,2}|&>>?|<>)&?\S*", words[0])):
-            if re.fullmatch(r"\d*(?:[<>]{1,2}|&>>?|<>)&?", words.pop(0)) and words:
-                words.pop(0)  # a redirection's target
-        if words and words[0] in _REBINDERS:
+        if word == "." and k + 1 < len(words) and not re.fullmatch(r"[;&|<>()]+", words[k + 1]):
             return True
     return False
 
@@ -414,7 +415,7 @@ def _live_expansion(command: str) -> bool:
     if quote:
         return True
     ends = [starts[k + 1] - len(ops[k]) for k in range(len(ops))] + [len(text)]
-    if inert and _rebinds(text, starts, ends):  # rg or grep may not be rg or grep: every $ counts
+    if inert and _rebinds(text):  # rg or grep may not be rg or grep: every $ counts
         return True
     ops.append("")
     for k in inert:

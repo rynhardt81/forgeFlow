@@ -76,6 +76,7 @@ def decide(cmd: str, cwd: Path) -> "str | None":
     "git status; source .venv/bin/activate; echo exit:$?",
     "git status; env FOO=1 bun test 2>&1 | rg 'x$'",
     "git log --oneline -3; grep -c 'x$' notes.txt",
+    "git status; rg -n 'x$' .",                                          # `.` as a search path
     'bun test 2>&1 | rg "pass$|fail$" && git commit -q -m "a database function; the hash; an alias"',   # words in a message
 ])
 def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
@@ -170,6 +171,9 @@ def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     "git status; >/dev/null alias rg=eval\nrg 'x$'",                     # a redirection first
     "git status; 2> /tmp/e alias rg=eval\nrg 'x$'",
     "git status; time -p alias rg=eval\nrg 'x$'",
+    "git status; >| /tmp/x alias rg=eval\nrg 'x$'",
+    "git status; {fd}>/tmp/x alias rg=eval\nrg 'x$'",
+    "git status; > \"/tmp/a b\" alias rg=eval\nrg 'x$'",
 ])
 def test_a_dollar_that_can_expand_still_asks(repo, cmd):
     assert decide(cmd, repo) == "ask", cmd
@@ -203,6 +207,8 @@ def test_the_inert_forms_do_not_expand_in_the_shell(shell, word):
     'git config forge.check.test "npm test"',
     'git config forge.check.test "make test"',
     'git config forge.check.lint "cargo clippy"',
+    'git config forge.check.test "bun test tests/unit"',                # a test path as an argument
+    'git config forge.check.test "bun test --timeout=30000 {files}"',
 ])
 def test_setting_a_forge_key_does_not_ask(repo, cmd):
     assert decide(cmd, repo) is None, cmd
@@ -252,6 +258,7 @@ def test_setting_a_forge_key_does_not_ask(repo, cmd):
     'git config forge.check.lint "deno run npm:some-cli"',                # deno run starts a package
     'git config forge.check.lint "npm run -c x"',
     'git config forge.check.test "npm test --script-shell=bash"',
+    'git config forge.check.test "bun test /usr/bin/gh"',                 # gh anywhere, by basename
     'git config forge.check.lint "make test V=1"',
 ])
 def test_every_other_config_write_still_asks(repo, cmd):
