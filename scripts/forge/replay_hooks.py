@@ -109,9 +109,9 @@ def subcommands(command: str) -> list[str]:
             i += 1
             continue
         if two == "<<" and command[i + 2:i + 3] != "<":
-            m = re.match(r"<<(-?)[ \t]*(['\"]?)([A-Za-z0-9_.-]+)\2", command[i:])
-            if m:
-                pending.append((m.group(3), m.group(1) == "-"))
+            m = re.match(r"<<(-?)[ \t]*(['\"]?)([A-Za-z0-9_.-]+)\2(?=[\s;&|<>()]|$)", command[i:])
+            if m:  # (`<<'EOF'X` is not matched: bash's delimiter is EOFX, so nothing is skipped)
+                pending.append((m.group(3), m.group(1) == "-", bool(m.group(2))))
                 cur.append(m.group(0))
                 i += m.end()
                 continue
@@ -128,13 +128,18 @@ def subcommands(command: str) -> list[str]:
             i += 1
             if ch == "\n":
                 while pending:  # skip each heredoc body up to its delimiter line
-                    delim, tabs = pending.pop(0)
+                    delim, tabs, quoted = pending.pop(0)
+                    body = []
                     while i < len(command):
                         end = command.find("\n", i)
                         line = command[i:] if end < 0 else command[i:end]
                         i = len(command) if end < 0 else end + 1
                         if (line.lstrip("\t") if tabs else line) == delim:
                             break
+                        body.append(line)
+                    if not quoted:  # an unquoted body expands: its $( ) and backticks run
+                        for inner in re.findall(r"\$\(([^()]*)\)|`([^`]*)`", "\n".join(body)):
+                            out.extend(subcommands(inner[0] or inner[1]))
             continue
         cur.append(ch)
         i += 1
@@ -144,10 +149,10 @@ def subcommands(command: str) -> list[str]:
 
 _KEYWORDS = {"!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"}
 _WRAPPERS = re.compile(
-    r"(?:timeout(?:\s+(?:-[a-z]\s+\S+|--\S+|-\S+))*\s+\S+"
-    r"|time(?:\s+-p)?|nice(?:\s+-n\s+\S+|\s+-\d+)?|nohup|stdbuf(?:\s+-\S+)*"
-    r"|command(?!\s+-v)|builtin|noglob|xargs(?!\s+-))\s+")
-_ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|\S*)\s+")
+    r"(?:timeout(?:\s+(?:-[sk]\s+\S+|--(?:signal|kill-after)\s+\S+|-\S+))*\s+\S+"
+    r"|time(?:\s+-p)?|nice(?:\s+(?:-n\s+\S+|--adjustment\s+\S+|-\S+))*|nohup"
+    r"|stdbuf(?:\s+(?:-[ioe]\s+\S+|-\S+))*|command(?:\s+-p)*(?!\s+-[vV])|builtin|noglob|xargs(?!\s+-))\s+")
+_ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|[^\s'\"])*\s+")
 
 
 def _bare(sub: str) -> str:

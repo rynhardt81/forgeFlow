@@ -72,11 +72,10 @@ def decide(cmd: str, cwd: Path) -> "str | None":
     'forge() { python3 .claude/scripts/forge/forge.py "$@"; }; forge task ls --ready; git status --short',
     "git status; supabase start; echo start:$?",
     'git diff --stat; rg "x$"',
-    "git add -A && cat > /tmp/notes.md <<'EOF'\ncost $5, `x`, $(not run)\nEOF\ngit status",   # quoted heredoc: literal
-    "git status; cat <<-'EOF'\n\t$X\n\tEOF\ngit diff",
-    "git status; source .venv/bin/activate; echo exit:$?",            # source runs a file, not a string
+    'git diff; bun test 2>&1 | rg "pass$|fail$" | head -3',            # into a program that only reads
+    "git status; source .venv/bin/activate; echo exit:$?",
     "git status; env FOO=1 bun test 2>&1 | rg 'x$'",
-    "git status; printf '%s' '$x' | xargs echo",
+    "git log --oneline -3; grep -c 'x$' notes.txt",
 ])
 def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     assert decide(cmd, repo) is None, cmd
@@ -120,7 +119,34 @@ def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     "git status; printf '%s' 'git $(printf p)ush' > x.sh; chmod +x x.sh && ./x.sh",
     "git status; printf '%s' 'git $(printf p)ush' > /tmp/x.sh && /tmp/x.sh",
     "git status; exec bash -c 'x $y'",
-    "git status; cat <<-'EOF'\n\tbody\n\tEOF\necho $(id)",                 # <<- ends at a tab-indented line
+    "git status; cat <<-'EOF'\n\tbody\n\tEOF\necho $(id)",
+    # Only rg and grep may hold an inert $, and only as a whole command whose
+    # output reaches nothing that could run it.
+    "git add -A && cat > /tmp/notes.md <<'EOF'\ncost $5\nEOF\ngit status",   # a heredoc body: not modelled
+    "git status; printf '%s' '$x' | xargs echo",
+    "git status; echo 'a$x'",
+    "git status; rg 'x$' f | sh",                                      # output into a shell
+    "git status; rg 'x$' f | sort",
+    "git status; rg 'x$' f > x.sh",                                    # into a file
+    "git status; rg 'x$' &> out",
+    "git status; rg -r 'git $(x)' . | head",                           # --replace prints it back
+    "git status; rg --pre sh 'x$'",
+    "git status; sh <(rg 'x$' f)",
+    "git status; rg 'x$' src/*.ts",                                    # an unquoted glob
+    "git status; 'rg' 'x$'",
+    "git status; X=1 rg 'x$'",
+    # T1022 review: programs that run a single-quoted string as shell code
+    "X=pu git -c 'alias.x=!git ${X}sh origin main' x",
+    "git -c 'core.fsmonitor=X=pu; git ${X}sh origin main; false' status",
+    "git rebase -x 'X=pu; git ${X}sh origin main' HEAD~1",
+    "git status; trap 'X=pu; git ${X}sh origin main' EXIT",
+    "git status; print -l *(e:'X=pu; git ${X}sh origin main':)",
+    "git status; rg x *(e:'X=pu; git ${X}sh origin main':)",
+    "git status; echo *(e:'X=pu; git ${X}sh origin main':)",
+    "git status; let 'a[$(X=pu; git ${X}sh origin main)0]=1'",
+    "git status; declare 'a[$(x)0]=1'",
+    "git status; printf -v 'a[$(x)0]' x",
+    "git status; [[ 'a[$(x)0]' -eq 0 ]]",
 ])
 def test_a_dollar_that_can_expand_still_asks(repo, cmd):
     assert decide(cmd, repo) == "ask", cmd
@@ -136,16 +162,6 @@ def test_the_inert_forms_do_not_expand_in_the_shell(shell, word):
                          env={**os.environ, "HOME": "MARK"}).stdout
     assert "MARK" not in out, (shell, word, out)
     assert guard._live_expansion(f"git status; rg {word}") is False
-
-
-@pytest.mark.parametrize("shell", ["bash", "zsh"])
-def test_a_quoted_heredoc_body_does_not_expand_in_the_shell(shell):
-    if not any((Path(d) / shell).exists() for d in os.environ.get("PATH", "").split(os.pathsep)):
-        pytest.skip(f"{shell} not installed")
-    body = "cat <<'A' <<-'B'\n$HOME `printf MAR; printf K`\nA\n\t$(printf MAR; printf K)\n\tB\n"
-    out = subprocess.run([shell, "-c", body], capture_output=True, text=True, env={**os.environ, "HOME": "MARK"}).stdout
-    assert "MARK" not in out and "printf" in out, (shell, out)
-    assert guard._live_expansion("git status; " + body) is False
 
 
 # --- 2. git config forge.<key> <value> ---------------------------------------------------
@@ -182,6 +198,13 @@ def test_setting_a_forge_key_does_not_ask(repo, cmd):
     "git config forge.check.test x; git config remote.origin.pushurl /tmp/o",
     "git config forge.check.test x | git config core.hooksPath y",
     "git config forgex.check.test x",
+    # forge.check.* runs at every turn end, outside every check: no owner-gated or shell program
+    'git config forge.check.lint "gh pr merge 3 --squash"',
+    'git config forge.check.lint "rm -rf src"',
+    'git config forge.check.lint "sh /tmp/p.sh"',
+    'git config forge.check.test "uv run gh pr merge 3"',
+    'git config forge.check.test "./check.sh"',
+    "git config forge.check.timeout x",
 ])
 def test_every_other_config_write_still_asks(repo, cmd):
     assert decide(cmd, repo) == "ask", cmd
@@ -329,6 +352,12 @@ def test_the_hook_names_the_cause_of_each_ask(repo):
     ("git commit -m \"$(cat <<'EOF'\nrm everything\nEOF\n)\"", "Bash(rm *)", False),  # nor a heredoc body
     ("xargs -n1 rm", "Bash(rm *)", False),                            # xargs with a flag is not stripped
     ("git status 2>&1 | tail -1", "Bash(tail *)", True),
+    ("cat <<'EOF'X\nb\nEOFX\nrm -rf /tmp/x", "Bash(rm *)", True),    # bash's delimiter is EOFX
+    ("cat <<EOF\n$(rm -rf /tmp/x)\nEOF", "Bash(rm *)", True),          # an unquoted body expands
+    ('X=a"b c" rm -rf /tmp/x', "Bash(rm *)", True),
+    ("command -p rm -rf /tmp/x", "Bash(rm *)", True),
+    ("timeout --signal KILL 5 rm x", "Bash(rm *)", True),
+    ("nice --adjustment 5 rm x", "Bash(rm *)", True),
 ])
 def test_permission_rules_match_as_claude_code_documents(command, rule, hit):
     assert bool(replay.rule_verdicts(command, {"ask": [rule]})) is hit, (command, rule)
@@ -401,3 +430,8 @@ def test_counts_mode_prints_no_command(tmp_path):
                          capture_output=True, text=True, timeout=300).stdout
     assert "158 Bash commands replayed; 9 would stop" in out, out
     assert "--match-head-commit" not in out and "visitor" not in out and str(scratch) not in out, out
+
+
+def test_new_project_commits_the_plan_on_the_first_tickets_branch():
+    text = (ROOT / "skills" / "new-project" / "SKILL.md").read_text(encoding="utf-8")
+    assert "on the first ticket's branch" in text and "leave it checked out" in text

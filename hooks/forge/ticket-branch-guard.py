@@ -37,12 +37,14 @@ Asks (fail closed) for the forms it recognises: a command that names `git`
 or `gh` and `push` after quotes and backslashes are dropped (the default
 branch, HEAD, refspecs, force, delete, mirror, `--mirr`, other remotes,
 chains, `env git push`, `gh repo create --push`), an expansion next to push, or one next
-to git that can expand (T1022: not a `$` in single quotes or a quoted heredoc
-body, before `|` or the closing quote of a double-quoted string, a bare `$?`,
-or the forge() shorthand; any `$` once a program that runs a string as shell
-code is named), a `git config` write other than exactly `git config forge.<key> <value>`
-(T1022; the value holds no `$`, quote, backtick or operator, as the Stop hook
-runs forge.check.* in a shell) or a `git remote` write (quotes ignored,
+to git that can expand (T1022: not a bare `$?`, the forge() shorthand, or a
+`$` in single quotes or before `|` or the closing quote of a double-quoted
+string when it is an argument of rg or grep whose output reaches only
+programs that read text; every other `$` counts, since git -c alias, rebase
+-x, trap, let and a zsh glob qualifier all run a quoted string as code), a `git config` write other than exactly `git config forge.<key> <value>`
+(T1022; the value holds no `$`, quote, backtick or operator, and a
+forge.check.* value starts with a test or typecheck runner and names no
+gh, git, rm or shell, as the Stop hook runs it in a shell at every turn end) or a `git remote` write (quotes ignored,
 `git con""fig`),
 a literal path naming the repo's .git, .git/config or .git/hooks in any case
 (`.GIT/./config`), and any other `gh pr create`/`gh pr new`. A lone
@@ -106,12 +108,32 @@ _PUSH_THEN_CHECKS = re.compile(
 # read-only checks. The rest, from `git push` on, is judged as above from there.
 _BEFORE_PUSH = re.compile(rf"(?:cd (/[A-Za-z0-9._/@+-]+) && )?((?:(?:{_CHECK}) && )*)(git push\b.*)", re.DOTALL)
 # T1022: `git config forge.<key> <value>`, Forge's own settings (forge.check.*).
-# The Stop hook runs forge.check values in a shell, so a value holds no `$`,
-# backtick, backslash, operator, quote or newline; no flag, no -c/-C, nothing
-# after the value but the end of the command or `&&`, `;`, `||`.
+# The Stop hook runs forge.check values in a shell at every turn end, outside
+# every hook and permission rule, so a value holds no `$`, backtick,
+# backslash, operator, quote or newline; no flag, no -c/-C, nothing after the
+# value but the end of the command or `&&`, `;`, `||` (_forge_set_ok has more).
 _FORGE_SET = re.compile(
-    r"(^|(?:&&|;|\|\||\n)[ \t]*)git config forge(?:\.[A-Za-z0-9-]+)+ "
-    r"(?:\"[^\"$`\\;&|<>()'\n]*\"|'[^'$`\\;&|<>()\"\n]*'|[A-Za-z0-9._/{}:=@+,-]+)(?=[ \t]*(?:$|&&|;|\|\||\n))")
+    r"(^|(?:&&|;|\|\||\n)[ \t]*)git config (forge(?:\.[A-Za-z0-9-]+)+) "
+    r"(\"[^\"$`\\;&|<>()'\n]*\"|'[^'$`\\;&|<>()\"\n]*'|[A-Za-z0-9._/{}:=@+,-]+)(?=[ \t]*(?:$|&&|;|\|\||\n))")
+# A forge.check.* value starts with a test or typecheck runner and names no
+# owner-gated or shell program: `gh pr merge 3` as a check would merge at Stop.
+_CHECK_RUNNERS = {"bun", "bunx", "npm", "npx", "pnpm", "yarn", "deno", "uv", "uvx", "pytest", "python", "python3",
+                  "ruff", "mypy", "tsc", "eslint", "go", "cargo", "make", "dotnet", "mvn", "gradle", "mix",
+                  "rake", "bundle", "composer"}
+_CHECK_NEVER = {"gh", "git", "rm", "sh", "bash", "zsh", "eval", "exec", "source", "xargs", "curl", "wget",
+                "ssh", "sudo", "env"}
+
+
+def _forge_set_ok(m: re.Match) -> str:
+    """`true` in place of an allowed forge setting, else the text unchanged."""
+    key, words = m.group(2).lower(), m.group(3).strip("'\"").split()
+    if key == "forge.check.timeout":
+        ok = len(words) == 1 and words[0].isdigit()
+    elif key.startswith("forge.check."):
+        ok = bool(words) and words[0] in _CHECK_RUNNERS and not set(words) & _CHECK_NEVER
+    else:
+        ok = True
+    return m.group(1) + "true" if ok else m.group(0)
 
 
 # Routine single commands whose arguments may say "push" (a commit message, a
@@ -235,7 +257,7 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     # Any expansion beside push or git asks: it can spell a hidden push (`${G}t push`,
     # `git $(printf ...)`, `X=pu; Y=sh; git $X$Y`). The exceptions are
     # `$(git config KEY)`, which create-pr reads, and (T1022) a `$` that cannot
-    # expand (_live_expansion).
+    # expand in an rg or grep pattern (_live_expansion).
     if has_push and re.search(r"[$`]", command):
         return _ask("a $ or backtick beside the word push")
     if has_git and _live_expansion(_SAFE_EXPANSION.sub("", command)):
@@ -245,7 +267,7 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     # write to the repo's own config or hooks.
     # Quotes are dropped first: `git con""fig` is `git config`. T1022: the exact
     # `git config forge.<key> <value>` shape is taken out first.
-    unquoted = re.sub(r"['\"\\]", "", _FORGE_SET.sub(r"\1true", command))
+    unquoted = re.sub(r"['\"\\]", "", _FORGE_SET.sub(_forge_set_ok, command))
     if has_git and _config_writes(unquoted):
         return _ask("a git config write outside forge.<key> <value>")
     if has_git and _remote_writes(text):
@@ -263,43 +285,51 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
 # The documented forge shorthand (CLAUDE.md): its "$@" passes the function's
 # own arguments to the forge CLI, the same as calling it directly.
 _FORGE_FN = 'forge() { python3 .claude/scripts/forge/forge.py "$@"; }'
-# Programs that run a string as shell code: a `$` that is literal here may
-# expand there (`bash -c 'git $(printf pu)sh'`, `ssh host '...'`, `watch`), so
-# with one of them in the command every `$` counts. Matched with quotes and
-# backslashes dropped (`b''ash`). So is a file the command may have just
-# written: `source`/`exec`, or a path run as a command (`./x.sh`, `/tmp/x.sh`).
-# Best effort, like the rest of this list: text run by an interpreter
-# (python -c, a test file) needs no `$` and is a known limit. xargs and env
-# run a program, not a string, except `env -S`.
-_REEVAL = {"eval", "bash", "sh", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "su", "sudo", "ssh", "watch",
-           "parallel", "script", "osascript", "source", "exec"}
-_REEVAL_FORM = re.compile(r"\benv\b[^\n;&|]*\s(?:-S|--split-string)|(?:^|[;&|(\n])[ \t]*(?:\.[ \t]|\.?\.?/)")
-# A quoted delimiter word, ending where the word ends: `<<'EOF'X` is EOFX to bash.
-_HEREDOC = re.compile(r"<<-?[ \t]*(['\"])([A-Za-z0-9_.-]+)\1(?=[\s;&|<>()]|$)")
+# T1022: the programs whose arguments may hold a `$` that cannot expand
+# (`rg "pass$|fail$"`): they read a pattern and never run it or print it back.
+# A program that might run text as shell code (git -c alias, rebase -x, trap,
+# let, printf -v, a zsh glob qualifier, bash -c) is simply not on the list.
+_INERT_PROGRAMS = {"rg", "grep"}
+# What their output may be piped into: programs that only read text.
+_PIPE_READERS = {"rg", "grep", "head", "tail", "wc", "uniq", "cut", "tr"}
+_FD_REDIRECT = re.compile(r"\d?>&\d|\d?>>?/dev/null")
+
+
+def _inert_segment(segment: str, programs: set[str]) -> bool:
+    """One simple command whose literal first word is in `programs`, with no
+    unquoted glob, brace, tilde or redirect to a file (a `$` string written
+    to a file can run later), and no option that runs or prints its argument
+    (`rg --pre`, `rg --replace`)."""
+    words = segment.split()
+    if not words or words[0] not in programs:
+        return False
+    outside = _FD_REDIRECT.sub("", re.sub(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", "", segment))
+    return not re.search(r"[*?\[\]{}~<>]", outside) and not re.search(
+        r"(?:^|\s)['\"]?(?:--pre|--replace|-r)\b", segment)
 
 
 def _live_expansion(command: str) -> bool:
-    """T1022: a `$` or backtick in the command may expand. Inert, and so not
-    counted: a `$` inside single quotes; one inside double quotes right before
-    `|` or the closing quote (`rg "pass$|fail$"`, as bash and zsh read it);
-    a bare `$?` (only ever digits); the documented forge() shorthand. What the
-    scan does not model counts as live: an unquoted `<<` (a heredoc body) or
-    `#` (a comment can hold a quote), an unbalanced quote, a backtick, and any
-    `$` at all when a program that runs a string as shell code is named. A
-    heredoc with a quoted delimiter (`<<'EOF'`) has a literal body, skipped
-    up to its delimiter line; an unquoted one (`<<EOF`) expands, so it counts."""
-    text = command.replace(_FORGE_FN, "").replace("$?", "")  # $? is only ever digits
+    """T1022: a `$` or backtick in the command may expand. Not counted: a bare
+    `$?` (only ever digits), the documented forge() shorthand, and a `$` that
+    cannot expand (inside single quotes, or inside double quotes right before
+    `|` or the closing quote, as bash and zsh read it) when it sits in an
+    argument of rg or grep, as a whole simple command whose output goes, if
+    anywhere, only to programs that read text (_inert_segment). Everything
+    else counts: a backtick, any other `$`, and what the scan does not model:
+    an unquoted `<<` (a heredoc), `#` (a comment can hold a quote), `<(`/`>(`
+    or an unbalanced quote."""
+    text = command.replace(_FORGE_FN, "").replace("$?", "")
     if not re.search(r"[$`]", text):
         return False
-    bare = re.sub(r"['\"\\]", "", text)
-    words = {posixpath.basename(w) for w in re.split(r"[\s;&|()<>]+", bare)}
-    if words & _REEVAL or _REEVAL_FORM.search(bare):
-        return True
-    quote, i, bodies = "", 0, []
+    starts, ops, inert = [0], [], set()  # each simple command's start; the operator after it
+    quote, i = "", 0
     while i < len(text):
         ch, nxt = text[i], text[i + 1:i + 2]
         if quote == "'":
-            quote = "" if ch == "'" else quote
+            if ch == "'":
+                quote = ""
+            elif ch == "$":
+                inert.add(len(starts) - 1)
         elif ch == "\\":
             i += 1  # the next character is literal
         elif ch == "`":
@@ -307,31 +337,32 @@ def _live_expansion(command: str) -> bool:
         elif ch == "$":
             if not (quote == '"' and nxt in ('|', '"')):
                 return True
+            inert.add(len(starts) - 1)
         elif quote == '"':
             quote = "" if ch == '"' else quote
         elif ch in "'\"":
             quote = ch
-        elif ch == "\n" and bodies:  # each quoted heredoc's body, up to its delimiter line
-            for delimiter, tabs in bodies:
-                while i < len(text):
-                    end = text.find("\n", i + 1)
-                    line = text[i + 1:] if end < 0 else text[i + 1:end]
-                    i = len(text) if end < 0 else end
-                    if (line.lstrip("\t") if tabs else line) == delimiter:
-                        break
-            bodies = []
-            continue
-        elif text.startswith("<<", i):
-            heredoc = _HEREDOC.match(text, i)
-            if not heredoc or text.startswith("<<<", i):
-                return True  # an unquoted delimiter: the body expands
-            bodies.append((heredoc.group(2), text.startswith("<<-", i)))
-            i = heredoc.end()
-            continue
-        elif ch == "#":
+        elif ch == "#" or text.startswith("<<", i) or (ch in "<>" and nxt == "("):
             return True
+        elif ch in ";&|\n()" and not (ch == "&" and (text[i - 1:i] in ("<", ">") or nxt == ">")):
+            op = text[i:i + 2] if text[i:i + 2] in ("&&", "||", "|&") else ch
+            ops.append(op)
+            starts.append(i + len(op))
+            i += len(op)
+            continue
         i += 1
-    return bool(quote)
+    if quote:
+        return True
+    ends = [starts[k + 1] - len(ops[k]) for k in range(len(ops))] + [len(text)]
+    ops.append("")
+    for k in inert:
+        if not _inert_segment(text[starts[k]:ends[k]], _INERT_PROGRAMS):
+            return True
+        while ops[k] in ("|", "|&"):  # every program its output reaches only reads it
+            k += 1
+            if not _inert_segment(text[starts[k]:ends[k]], _PIPE_READERS):
+                return True
+    return False
 
 
 def _own_worktree(path: str, cwd: str) -> str | None:
