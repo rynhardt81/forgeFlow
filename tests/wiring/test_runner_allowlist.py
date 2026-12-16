@@ -206,11 +206,23 @@ def test_the_old_jq_pick_would_have_failed():
 @pytest.mark.parametrize("cmd", _fenced_commands("skills/run-epic/LOOP.md", "skills/create-pr/SKILL.md"))
 def test_every_command_the_loop_documents_runs_unprompted(cmd):
     """Built from the docs, not hand-picked: a new routine step without an
-    allow rule fails here instead of stalling an unattended run."""
+    allow rule fails here instead of stalling an unattended run. T1018: the
+    push and `gh pr create` forms /create-pr documents run with their
+    placeholders filled as the loop fills them (the current branch, a body file
+    in the temp folder)."""
     if cmd.startswith(_DOCUMENTED_PROMPTS):
         assert decide(cmd) != "allow", cmd
-    else:
-        assert decide(cmd) == "allow", cmd
+        return
+    cmd = cmd.replace("/tmp/<name>.md", str(BODY)).replace("<branch>", "feature/x") \
+        .replace("<target>", "main").replace("<title>", "feat: x (T101)")
+    assert decide(cmd) == "allow", cmd
+
+
+def test_create_pr_documents_the_push_and_pr_forms():
+    """The forms the push gate allows are the ones /create-pr tells the agent to write."""
+    cmds = _fenced_commands("skills/create-pr/SKILL.md")
+    assert "git push -u origin <branch>" in cmds
+    assert any(c.startswith("gh pr create --base <target> --head <branch>") for c in cmds), cmds
 
 
 def test_dry_run_table(capsys):

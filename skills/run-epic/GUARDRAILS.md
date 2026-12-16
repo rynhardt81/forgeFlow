@@ -69,7 +69,10 @@ Run-epic halted.
   Epic close:     simplify done, adversarial 14 rules — 13 held, 1 broken → T320
   Failed:         3 (T315, T316, T317 — see below)
   Open tasks:     T314, T318, T319 (pending deps)
+  Waiting on you: PR #12 waits for you to merge: tier 3 (CI workflow): a person merges. Merge command: gh pr merge 12 --squash --match-head-commit <head sha>
   Next:           [specific suggestion]
 ```
+
+`Waiting on you` lists every open PR at tier 3 or refused by `forge merge` for a person, one `waits for you to merge` line each, as the loop's PR step announced it, or `none`.
 
 If `Failed > 0`, list each failure with a one-line summary (the verification message, the PR error, the classification ambiguity). The user should be able to scan the halt block and immediately know what's salvageable and what isn't.

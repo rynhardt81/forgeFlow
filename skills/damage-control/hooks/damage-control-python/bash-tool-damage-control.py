@@ -883,11 +883,23 @@ def _gh_create_ok(rest: List[str], cwd: str) -> bool:
             key, value, step = t, rest[i + 1], 2
         else:
             return False
-        if key not in GH_CREATE_VALUED or (key in ("-F", "--body-file")
-                                           and not _temp_md(os.path.join(cwd, value))):
+        if key in ("--head", "-H"):  # T1018: only the current branch, never another or `owner:branch`
+            if value != _current_branch(cwd):
+                return False
+        elif key not in GH_CREATE_VALUED or (key in ("-F", "--body-file")
+                                             and not _temp_md(os.path.join(cwd, value))):
             return False
         i += step
     return True
+
+
+def _current_branch(cwd: str) -> "str | None":
+    try:
+        out = subprocess.run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"],
+                             capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (out.stdout.strip() or None) if out.returncode == 0 else None
 
 
 def _temp_md(path: str) -> bool:

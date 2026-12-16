@@ -20,10 +20,14 @@ Approves exactly, as the whole command:
         simple or current, no pushRemote / remote.pushDefault but origin,
         and (for simple) an upstream of the same name on origin
   git checkout -b <feature|fix>/<name>      git switch -c <feature|fix>/<name>
+  <an allowed push> [2>&1] [| tail -N | head -N] [&& git rev-parse [--short]
+      <ref>... | && git log --oneline -N [<ref>]]...   — T1018: the push as
+      above, then only its output filter and read-only checks
   gh pr create [flags]   — alone, with only known-safe flags (title, body,
-      base, labels, reviewers, draft, fill; each its own token, so `-dR`
-      asks; a body file only if it is an existing .md file in the temp
-      folder), on a branch the gate pushes whose HEAD origin already holds
+      base, labels, reviewers, draft, fill, and --head/-H naming the current
+      branch (T1018); each its own token, so `-dR` asks; a body file only if
+      it is an existing .md file in the temp folder), on a branch the gate
+      pushes whose HEAD origin already holds
 where <name> is letters, digits, `.`, `_`, `-`, `/` (no `..`, no `//`).
 Asks (fail closed) for the forms it recognises: a command that names `git`
 or `gh` and `push` after quotes and backslashes are dropped (the default
@@ -79,6 +83,14 @@ _NAME = r"(?!-)(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]*[A-Za-z0-9_-]"
 _PUSH_CURRENT = re.compile(rf"git push(?: -u| --set-upstream)? origin ({_NAME})")
 # Never pushed unprompted, whatever origin's HEAD says (it may not be known locally).
 _DEFAULT_NAMES = {"main", "master"}
+# T1018: an allowed push may be followed by its output filter and read-only
+# checks, nothing else: `2>&1`, `| tail -N` or `| head -N`, then any number of
+# `&& git rev-parse [--short] <ref>...` or `&& git log --oneline -N [<ref>]`
+# (no other git log option: `--output=<file>` writes anywhere). The push part
+# holds no operator and must be allowed alone.
+_CHECK = rf"git rev-parse(?: --short)?(?: {_NAME})+|git log --oneline -[0-9]+(?: {_NAME})?"
+_PUSH_THEN_CHECKS = re.compile(
+    rf"(git push[^\n\r|&;<>]*?)(?: 2>&1)?(?: \| (?:tail|head) -(?:n )?[0-9]+)?(?: && (?:{_CHECK}))*")
 
 
 # Routine single commands whose arguments may say "push" (a commit message, a
@@ -134,6 +146,11 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
         name = _current_branch(here)
         return "allow" if name and _pushable(name, here) and _origin_is_plain(here) \
             and _push_default(here) in ("simple", "current") else "ask"
+    # T1018: `<allowed push> 2>&1 | tail -1 && git rev-parse <ref>`; the push
+    # alone is judged by the rules above, so the suffix never loosens them.
+    chained = _PUSH_THEN_CHECKS.fullmatch(command.strip())
+    if chained and chained.group(1).strip() != command.strip():
+        return "allow" if decide(chained.group(1), cwd, root) == "allow" else "ask"
     if _plain(command):
         return None
     # The usual commit shape, in full and nothing else: its message is a
@@ -214,9 +231,20 @@ def _lone_gh_pr_create(command: str, cwd: str) -> bool:
     if tokens[:3] != ["gh", "pr", "create"] or any(re.fullmatch(r"[;&|<>()]+", t) for t in tokens):
         return False
     i, rest = 0, tokens[3:]
+    current = _current_branch(cwd)
     while i < len(rest):
         t = rest[i]
         if t in _GH_BOOL:
+            i += 1
+        # T1018: --head only as the current branch (never another branch or
+        # `owner:branch`); _nothing_to_push then checks origin holds its HEAD.
+        elif t in ("--head", "-H") and i + 1 < len(rest):
+            if not current or rest[i + 1] != current:
+                return False
+            i += 2
+        elif t.startswith("--head="):
+            if not current or t.split("=", 1)[1] != current:
+                return False
             i += 1
         elif t in _GH_VALUED and i + 1 < len(rest):
             if t in ("-F", "--body-file") and not _temp_md(os.path.join(cwd, rest[i + 1])):
@@ -459,8 +487,9 @@ def _decision() -> tuple[str, str] | None:
     if verdict == "allow":
         return verdict, "a ticket-branch step an unattended run may take"
     if verdict == "ask":
-        return verdict, ("push gate: not a ticket-branch push to a plain origin, or a lone "
-                         "`gh pr create` with nothing left to push (hooks/forge/ticket-branch-guard.py)")
+        return verdict, ("push gate: not a ticket-branch push to a plain origin (alone, or followed "
+                         "only by `2>&1`, `| tail -N`, `&& git rev-parse <ref>`), or a lone `gh pr create` "
+                         "with nothing left to push (hooks/forge/ticket-branch-guard.py)")
     return None
 
 

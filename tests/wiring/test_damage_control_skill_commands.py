@@ -85,6 +85,8 @@ def project(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     subprocess.run(git + ["-C", str(root), "add", "."], check=True)
     subprocess.run(git + ["-C", str(root), "commit", "-q", "-m", "install"], check=True)
+    # On the ticket branch, as /create-pr runs (its `--head <branch>` must be the current one).
+    subprocess.run(git + ["-C", str(root), "switch", "-q", "-c", SAMPLES["branch"]], check=True)
     monkeypatch.chdir(root)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
     return root
@@ -100,7 +102,11 @@ def test_the_docs_hold_commands():
 
 
 @pytest.mark.parametrize("doc,cmd", COMMANDS)
-def test_every_documented_command_runs_unprompted(doc, cmd):
+def test_every_documented_command_runs_unprompted(doc, cmd, tmp_path):
+    # create-pr's body file exists in the temp folder when the PR is opened.
+    body = tmp_path / "x.md"
+    body.write_text("body")
+    cmd = cmd.replace("/tmp/x.md", str(body))
     if cmd.startswith(PERSON_STEPS):
         assert verdict(cmd) != "allow", (doc, cmd)
     else:

@@ -54,7 +54,7 @@ Branch, commits since base, diff stats; PR type (`--draft`, or `wip`/`draft`/`po
 
 Infer the target and **confirm with the user**: `hotfix/*` → latest `release/*` if any, else `main`; everything else → `main`.
 
-Title `<type>: <description>` and issue links: TEMPLATES.md. Push the branch with `-u` (a no-op once origin has HEAD).
+Title `<type>: <description>` and issue links: TEMPLATES.md.
 
 ## Step 3: Run Checks
 
@@ -109,10 +109,16 @@ Size-matched template from TEMPLATES.md; see Output rules.
 
 ## Step 5: Create PR
 
-1. Push the branch with `-u`.
-2. **`forge.reviewBot` set:** the body ends with its line before the attribution. `gh pr create --body-file`, then verify: `gh pr view <N> --json body --jq .body | tail -8` shows the line (no `$(…)`: damage-control asks on it). Missing → `gh pr edit --body-file`.
-3. **Unset:** `gh pr create --body-file`, no bot mention.
-4. Present the PR URL + the `/create-pr review <N>` and `/steward` hints (REVIEW.md).
+Push, then create, each its own call, in these forms (names unquoted, as the push gate allows):
+
+```bash
+git push -u origin <branch>
+gh pr create --base <target> --head <branch> --title "<title>" --body-file /tmp/<name>.md
+```
+
+1. **`forge.reviewBot` set:** the body ends with its line before the attribution; verify `gh pr view <N> --json body --jq .body | tail -8` shows it (no `$(…)`: damage-control asks on it). Missing → `gh pr edit --body-file`.
+2. **Unset:** no bot mention.
+3. Present the PR URL + the `/create-pr review <N>` and `/steward` hints (REVIEW.md).
 
 ## Step 6: Review Loop (`/create-pr review [PR#]`)
 
@@ -131,7 +137,6 @@ Order `safe-to-merge` PRs by file overlap, risk and size (REVIEW.md). **Never au
 
 - Always confirm target branch before creating.
 - Never create a final PR with failing checks (offer draft instead).
-- With `--local-review`, consult the review bot before pushing (Step 3.8): max 3 rounds, never unattended.
 - Review fixes go to the SAME PR; re-mention the bot to retrigger review.
 - Always include the Claude Code attribution.
 
