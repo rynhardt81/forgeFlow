@@ -69,8 +69,10 @@ def test_auto_merge_merges_on_green_then_completes():
     merge = _section(_read("run-epic/LOOP.md"), "## Merge (only on `--auto-merge`)", "## Complete")
     # T1005: the merge itself is `forge merge`, which applies the tier; the
     # loop never runs gh pr merge (an ask rule it would stall on).
-    order = ["gh pr checks", "forge.py merge", "git pull --ff-only", "task complete"]
+    # T1024: forge merge runs forge restack, which completes the merged ticket
+    order = ["gh pr checks", "forge.py merge", "git pull --ff-only"]
     assert [merge.index(x) for x in order] == sorted(merge.index(x) for x in order)
+    assert "completes the merged ticket (no separate `task complete`)" in merge
     fenced = merge.split("```bash", 1)[1].split("```", 1)[0]
     assert "gh pr merge" not in fenced
 
