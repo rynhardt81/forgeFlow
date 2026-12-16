@@ -85,13 +85,13 @@ def _tasks_named(text: str) -> list[str]:
 
 
 def pr_open(project_root: Path, task: str | None, base: str, title: str, body_file: str,
-            branch: str | None = None) -> int:
+            draft: bool = False) -> int:
     """Push the ticket branch to origin if origin lacks its head, check origin
     holds it, open its PR (or find the one already open), record
     `forge task pr`, and print what the build would otherwise look up."""
     gate = _gate()
     root = _repo_root(project_root)
-    branch = branch or gate._current_branch(str(root)) or ""
+    branch = gate._current_branch(str(root)) or ""  # only ever the branch checked out here
     _ticket_branch(gate, branch, root)
     if not gate._origin_is_plain(str(root)):
         raise ValueError("origin has a second push URL, a URL rewrite or a push setting the push gate does not allow")
@@ -111,16 +111,16 @@ def pr_open(project_root: Path, task: str | None, base: str, title: str, body_fi
         _git(root, "push", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
     if _origin_sha(root, branch) != head:
         raise ValueError(f"origin does not hold {branch} at {head[:7]} after the push")
-    # Only this repo's own PR for the head just pushed: a fork's open PR with
-    # the same branch name is not ours to adopt.
+    # Only this repo's own open PR for the branch: a fork's with the same branch
+    # name is not ours. (Not matched on its head: GitHub can lag the push.)
     found = [p for p in _gh_json(root, "pr", "list", f"--head={branch}", "--state=open",
-                                 "--json=number,url,baseRefName,headRefOid,isCrossRepository")
-             if not p.get("isCrossRepository") and str(p.get("headRefOid") or "").lower() == head]
+                                 "--json=number,url,baseRefName,isCrossRepository")
+             if not p.get("isCrossRepository")]
     if found:
         pr, made = found[0], False
     else:
         url = _run(root, "gh", "pr", "create", f"--base={base}", f"--head={branch}", f"--title={title}",
-                   f"--body-file={body_file}").splitlines()
+                   f"--body-file={body_file}", *(["--draft"] if draft else [])).splitlines()
         number = re.search(r"/([0-9]+)$", url[-1] if url else "")
         if not number:  # never look it up by branch name: a fork may have one too
             raise ValueError(f"gh pr create printed no PR URL: {url}")
@@ -160,31 +160,65 @@ def _rebase_onto(cwd: Path, onto: str, upstream: str, what: str) -> None:
                          "stop and tell the owner")
 
 
-def _rebase(root: Path, name: str, old: str, upstream: str, onto: str) -> str:
-    """`name`'s commits after `upstream`, replayed onto `onto`: in the worktree
-    that has it checked out (which must be clean), else in a throwaway one.
-    Returns the new tip."""
-    local = _git(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}^{{commit}}", check=False).lower()
-    if local and local != old:
-        raise ValueError(f"local {name} is at {local[:7]}, not the PR's head {old[:7]}: push or reset it first")
-    where = _worktree_of(root, name)
-    if where:
-        if _git(where, "status", "--porcelain", "--untracked-files=no"):
-            raise ValueError(f"{where} has {name} checked out with uncommitted changes: commit or stash them first")
-        _rebase_onto(where, onto, upstream, name)
-        return _git(where, "rev-parse", "HEAD").lower()
+_FORGE_STATE = ("docs/tasks/", "docs/epics/")  # the forge CLI's own task state, often uncommitted
+
+
+def _local_changes(where: Path) -> list[str]:
+    """Tracked files changed in `where`, but the forge CLI's own task state."""
+    proc = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no", "--no-renames", "-z"], cwd=where,
+                          capture_output=True, text=True, timeout=60)  # unstripped: " M path" keeps its column
+    if proc.returncode:
+        raise ValueError(f"git status failed in {where}: {proc.stderr.strip()}")
+    return [e[3:] for e in proc.stdout.split("\0") if e and not e[3:].startswith(_FORGE_STATE)]
+
+
+def _replay(root: Path, start: str, upstream: str, onto: str, what: str) -> str:
+    """`start`'s commits after `upstream`, replayed onto `onto` in a throwaway
+    worktree, so no checkout is touched until it worked. The new tip."""
     scratch = Path(tempfile.mkdtemp(prefix="forge-restack-"))
     try:
-        _git(root, "worktree", "add", "-q", "--detach", str(scratch / "wt"), old)
-        _rebase_onto(scratch / "wt", onto, upstream, name)
-        new = _git(scratch / "wt", "rev-parse", "HEAD").lower()
+        _git(root, "worktree", "add", "-q", "--detach", str(scratch / "wt"), start)
+        _rebase_onto(scratch / "wt", onto, upstream, what)
+        return _git(scratch / "wt", "rev-parse", "HEAD").lower()
     finally:
         _git(root, "worktree", "remove", "--force", str(scratch / "wt"), check=False)
         shutil.rmtree(scratch, ignore_errors=True)
         _git(root, "worktree", "prune", check=False)
-    if local:
+
+
+def _move(root: Path, name: str, old: str, new: str) -> None:
+    """Point the local branch at `new`. Where it is checked out, `git reset
+    --keep` moves the files too: it keeps uncommitted task state and refuses
+    (nothing moved) when that state differs between the two heads."""
+    where = _worktree_of(root, name)
+    if where:
+        proc = subprocess.run(["git", "reset", "--quiet", "--keep", new], cwd=where, capture_output=True,
+                              text=True, timeout=120)
+        if proc.returncode:
+            raise ValueError(f"could not move {name} in {where} ({proc.stderr.strip()[-200:]}): nothing pushed; "
+                             "commit the task state there first")
+    elif _git(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}", check=False):
         _git(root, "update-ref", f"refs/heads/{name}", new, old)
+
+
+def _rebase(root: Path, name: str, old: str, upstream: str, onto: str) -> str:
+    """`name`'s commits after `upstream`, replayed onto `onto`; its local
+    branch and any checkout of it moved there. Returns the new tip."""
+    local = _git(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}^{{commit}}", check=False).lower()
+    if local and local != old:
+        raise ValueError(f"local {name} is at {local[:7]}, not the PR's head {old[:7]}: push or reset it first")
+    where = _worktree_of(root, name)
+    if where and _local_changes(where):
+        raise ValueError(f"{where} has {name} checked out with uncommitted changes: commit or stash them first")
+    new = _replay(root, old, upstream, onto, name)
+    if new != old:
+        _move(root, name, old, new)
     return new
+
+
+def _contains(root: Path, sha: str, ancestor: str) -> bool:
+    return bool(_SHA.fullmatch(sha)) and subprocess.run(
+        ["git", "merge-base", "--is-ancestor", ancestor, sha], cwd=root, capture_output=True).returncode == 0
 
 
 def _restack_current(gate, root: Path, moved: dict[str, str], skip: set[str]) -> None:
@@ -194,27 +228,27 @@ def _restack_current(gate, root: Path, moved: dict[str, str], skip: set[str]) ->
     if not re.fullmatch(gate._BRANCH, current) or current in skip:
         return
     here = _git(root, "rev-parse", "HEAD").lower()
-    below = [old for old in moved if old != here and subprocess.run(
-        ["git", "merge-base", "--is-ancestor", old, here], cwd=root, capture_output=True).returncode == 0]
+    below = [old for old in moved if old != here and _contains(root, here, old)]
     if not below:
         return
     if _origin_sha(root, current):
         print(f"{current} (checked out) is stacked on a merged branch but origin holds it with no open PR: "
               "not rebased; tell the owner")
         return
-    if _git(root, "status", "--porcelain", "--untracked-files=no"):
+    if _local_changes(root):
         raise ValueError(f"{current} is checked out with uncommitted changes: commit or stash them first")
     old = below[-1]  # moved is filled parent before child, so the last one below is the nearest
-    _rebase_onto(root, moved[old], old, current)
+    _move(root, current, here, _replay(root, here, old, moved[old], current))
     print(f"{current} (checked out, not on origin): rebased onto {moved[old][:7]}; not pushed")
 
 
 def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
-    """After PR `pr_id` merged: retarget every open PR based on its branch to
-    its base (before that branch is deleted, so GitHub does not close them),
-    rebase each onto the new base and force-push it with a lease on the exact
-    commit origin holds, then the PRs stacked on those, in order; delete the
-    merged branch; complete the merged tickets. Stops at the first problem."""
+    """After PR `pr_id` merged: complete its tickets; retarget every open PR
+    based on its branch to its base (before that branch is deleted, so GitHub
+    does not close them); rebase each onto the new base and force-push it with
+    a lease on the exact commit origin holds, then the PRs stacked on those, in
+    order; delete the merged branch. Stops at the first problem; a rerun
+    carries on (a PR already retargeted that still holds the merged commits)."""
     gate = _gate()
     root = _repo_root(project_root)
     if not re.fullmatch(r"[1-9][0-9]*", str(pr_id)):
@@ -229,6 +263,15 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
     tip = str(merged.get("headRefOid") or "").lower()
     if not _SHA.fullmatch(tip) or merged.get("isCrossRepository") or not re.fullmatch(gate._NAME, head):
         raise ValueError(f"PR {pr_id} is not a branch of this repo with a full head commit id")
+    registry = root / "docs" / "tasks" / "registry.json"
+    for task in _tasks_named(f"{head} {merged.get('title') or ''}"):  # merged: done, whatever follows
+        try:
+            status = ops.find_task(ops.load_registry(registry), task).get("status")
+        except (ops.RegistryOpError, FileNotFoundError):
+            continue
+        if status in ("in_progress", "pr_pending"):
+            _, unblocked = ops.complete_task(registry, root, task)
+            print(f"completed {task}" + (f"; unblocked: {', '.join(unblocked)}" if unblocked else ""))
     default = _git(root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD", check=False)
     _git(root, "fetch", "-q", "origin")
     onto = _origin_sha(root, base)
@@ -238,7 +281,11 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
     queue, moved, done = [(head, tip, onto, base)], {tip: onto}, set()
     while queue:
         parent, parent_old, parent_new, retarget = queue.pop(0)
-        for child in _open_prs_on(root, parent):
+        children = [(c, True) for c in _open_prs_on(root, parent)]
+        if retarget:  # a rerun: PRs already retargeted to the base that still hold the merged commits
+            children += [(c, False) for c in _open_prs_on(root, retarget)
+                         if _contains(root, str(c.get("headRefOid") or "").lower(), parent_old)]
+        for child, on_parent in children:
             name, old, number = str(child.get("headRefName") or ""), str(child.get("headRefOid") or "").lower(), \
                 child.get("number")
             # _BRANCH (feature/, fix/, chore/) is never main or master
@@ -246,7 +293,7 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
                     or f"origin/{name}" == default or not _SHA.fullmatch(old):
                 raise ValueError(f"PR #{number} ({name}) is not a ticket branch of this repo: restack it by hand "
                                  "with the owner")
-            if retarget:  # first, while the merged branch still exists
+            if retarget and on_parent:  # first, while the merged branch still exists
                 _run(root, "gh", "pr", "edit", str(number), f"--base={retarget}")
             if _origin_sha(root, name) != old:
                 raise ValueError(f"origin's {name} is not PR #{number}'s head {old[:7]}: not force-pushing")
@@ -265,13 +312,4 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
     if re.fullmatch(gate._BRANCH, head) and _origin_sha(root, head) == tip and not _open_prs_on(root, head):
         _git(root, "push", f"--force-with-lease=refs/heads/{head}:{tip}", "origin", f":refs/heads/{head}")
         print(f"deleted merged branch {head} on origin")
-    registry = root / "docs" / "tasks" / "registry.json"
-    for task in _tasks_named(f"{head} {merged.get('title') or ''}"):
-        try:
-            status = ops.find_task(ops.load_registry(registry), task).get("status")
-        except (ops.RegistryOpError, FileNotFoundError):
-            continue
-        if status in ("in_progress", "pr_pending"):
-            _, unblocked = ops.complete_task(registry, root, task)
-            print(f"completed {task}" + (f"; unblocked: {', '.join(unblocked)}" if unblocked else ""))
     return 0

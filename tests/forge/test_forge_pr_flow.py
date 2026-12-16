@@ -84,8 +84,9 @@ class Project:
         (self.work / "docs" / "tasks" / "registry.json").write_text(json.dumps({"epics": [], "tasks": [
             {"id": t, "epic": "E01", "name": t, "status": "in_progress", "category": ""}
             for t in ("T101", "T102", "T103")]}))
-        (self.work / ".gitignore").write_text("docs/tasks/\n")  # task state stays out of the tree here
         commit(self.work, "README.md", "x\n")
+        git(self.work, "add", "docs")  # tracked, as in a real project: forge's changes to it are uncommitted
+        git(self.work, "commit", "-q", "-m", "registry")
         git(self.work, "remote", "add", "origin", str(self.origin))
         git(self.work, "push", "-q", "-u", "origin", "main")
         git(self.work, "remote", "set-head", "origin", "main")
@@ -174,14 +175,6 @@ def test_pr_open_refuses_anything_but_a_ticket_branch(project, branch):
     assert not any(c[:2] == ["pr", "create"] for c in project.gh_calls())
 
 
-def test_pr_open_refuses_another_branch_named_main(project):
-    git(project.work, "switch", "-q", "-c", T1)
-    commit(project.work, "a.txt", "a\n")
-    proc = project.forge("pr", "open", "--branch", "main", "--base", "main", "--title", "x",
-                         "--body-file", str(project.body))
-    assert proc.returncode != 0 and "not a ticket branch" in proc.stderr
-
-
 def test_pr_open_refuses_an_origin_that_pushes_elsewhere(project):
     git(project.work, "switch", "-q", "-c", T1)
     commit(project.work, "a.txt", "a\n")
@@ -227,10 +220,16 @@ def stack(p: Project) -> dict[str, str]:
 
 
 def squash_merge(p: Project, number: int, branch: str) -> None:
-    """What GitHub does on a squash merge: one new commit on main; PR state MERGED."""
-    git(p.work, "merge", "-q", "--squash", branch)
-    git(p.work, "commit", "-q", "-m", f"squash #{number}")
-    git(p.work, "push", "-q", "origin", "main")
+    """What GitHub does on a squash merge, on its side: one new commit on
+    origin's main (the checkout here is left alone); PR state MERGED."""
+    m = p.base / "github"
+    if not m.exists():
+        git(p.base, "clone", "-q", str(p.origin), str(m))
+    git(m, "fetch", "-q", "origin")
+    git(m, "checkout", "-q", "-B", "main", "origin/main")
+    git(m, "merge", "-q", "--squash", f"origin/{branch}")
+    git(m, "commit", "-q", "-m", f"squash #{number}")
+    git(m, "push", "-q", "origin", "main")
     st = p.gh_state()
     pr = next(x for x in st["prs"] if x["number"] == number)
     pr.update(state="MERGED", headRefOid=p.on_origin(branch))
@@ -450,4 +449,58 @@ def test_a_conflict_in_the_checked_out_branch_is_aborted_not_left_mid_rebase(pro
     gitdir = Path(git(project.work, "rev-parse", "--absolute-git-dir"))
     assert not (gitdir / "rebase-merge").exists() and not (gitdir / "rebase-apply").exists()
     assert git(project.work, "rev-parse", "HEAD") == before and git(project.work, "branch", "--show-current") == T2
+
+
+def test_pr_open_opens_a_draft(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    proc = project.forge("pr", "open", "T101", "--base", "main", "--title", "feat: x (T101)", "--body-file",
+                         str(project.body), "--draft")
+    assert proc.returncode == 0, proc.stderr
+    assert "--draft" in next(c for c in project.gh_calls() if c[:2] == ["pr", "create"])
+
+
+def test_pr_open_adopts_its_pr_while_github_still_shows_the_old_head(project):
+    """A review fix (trial 3 #311) right after the push: GitHub can lag."""
+    git(project.work, "switch", "-q", "-c", T1)
+    old = commit(project.work, "a.txt", "a\n")
+    assert open_pr(project, "T101", "main").returncode == 0
+    st = project.gh_state()
+    st["prs"][0]["headRefOid"] = old  # GitHub has not seen the next push yet
+    project.state.write_text(json.dumps(st))
+    commit(project.work, "a.txt", "a2\n")
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode == 0 and "already open" in proc.stdout, proc.stderr
+    assert len(project.gh_state()["prs"]) == 1
+
+
+def test_restack_keeps_uncommitted_task_state_in_the_checked_out_branch(project):
+    """forge pr open and task lock leave the tracked registry changed: normal, not dirty work."""
+    stack(project)
+    git(project.work, "switch", "-q", T3)
+    assert project.status("T103") == "pr_pending" and git(project.work, "status", "--porcelain")  # changed
+    squash_merge(project, 1, T1)
+    proc = project.forge("restack", "1")
+    assert proc.returncode == 0, proc.stderr
+    assert git(project.work, "rev-parse", "HEAD") == project.on_origin(T3)  # the checkout moved with it
+    assert project.status("T101") == "completed" and project.status("T103") == "pr_pending"
+
+
+def test_a_restack_rerun_after_a_failure_finishes_the_stack(project):
+    stack(project)
+    squash_merge(project, 1, T1)
+    st = project.gh_state()
+    real = st["prs"][1].get("headRefOid")
+    st["prs"][1]["headRefOid"] = "0" * 40  # fails after #2 is retargeted to main
+    project.state.write_text(json.dumps(st))
+    assert project.forge("restack", "1").returncode != 0
+    st = project.gh_state()
+    assert st["prs"][1]["baseRefName"] == "main" and project.on_origin(T1)
+    st["prs"][1].pop("headRefOid") if real is None else st["prs"][1].update(headRefOid=real)
+    project.state.write_text(json.dumps(st))
+    proc = project.forge("restack", "1")
+    assert proc.returncode == 0, proc.stderr
+    assert git(project.work, "rev-parse", f"{project.on_origin(T2)}^") == project.on_origin("main")
+    assert git(project.work, "rev-parse", f"{project.on_origin(T3)}^") == project.on_origin(T2)
+    assert not project.on_origin(T1)
 

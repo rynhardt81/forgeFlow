@@ -751,7 +751,7 @@ def cmd_merge(args, project_root: Path) -> int:
 def cmd_pr_open(args, project_root: Path) -> int:
     from pr_flow import pr_open
 
-    return pr_open(project_root, args.task, args.base, args.title, args.body_file, args.branch)
+    return pr_open(project_root, args.task, args.base, args.title, args.body_file, args.draft)
 
 
 @_cli_errors(transition_exit=2)
@@ -1762,7 +1762,7 @@ def build_parser() -> argparse.ArgumentParser:
     po.add_argument("--base", required=True, help="Target branch, e.g. main or the ticket branch below it")
     po.add_argument("--title", required=True)
     po.add_argument("--body-file", required=True, help="An .md file in the temp folder")
-    po.add_argument("--branch", help="A ticket branch other than the current one")
+    po.add_argument("--draft", action="store_true", help="Open it as a draft")
     po.set_defaults(func=cmd_pr_open)
     rs = sub.add_parser(
         "restack",
