@@ -83,7 +83,7 @@ def body(head: str, second: bool = False, extra: str = "") -> str:
 def run_merge(tmp_path, repo, *, head, pr_body, checks=None, state="OPEN", draft=False,
               base="main", merge_code=0, view_code=0, extra_args=(), pr="12", branch="feature/T101-x",
               title="T101: write the guide", files=None, changed=None, base_oid=None, after_state="OPEN",
-              pre_args=()):
+              pre_args=(), cross=False):
     checks = [{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}] \
         if checks is None else checks
     if files is None:  # what GitHub would list: the PR's own diff
@@ -91,7 +91,8 @@ def run_merge(tmp_path, repo, *, head, pr_body, checks=None, state="OPEN", draft
     view = {"number": 12, "state": state, "isDraft": draft, "baseRefName": base,
             "baseRefOid": base_oid or git(repo, "rev-parse", "main"), "headRefOid": head,
             "headRefName": branch, "title": title, "body": pr_body, "files": [{"path": f} for f in files],
-            "changedFiles": len(files) if changed is None else changed, "statusCheckRollup": checks}
+            "changedFiles": len(files) if changed is None else changed, "statusCheckRollup": checks,
+            "isCrossRepository": cross}
     spec = {
         "pr view": {"stdout": json.dumps(view), "code": view_code},
         "pr view state": {"stdout": json.dumps({"state": after_state})},
@@ -503,3 +504,12 @@ def test_a_greenfield_branch_on_a_live_base_stays_tier_3(tmp_path, repo):
     head = change(repo, "db/migrations/001.sql", "create table t (id int);\n")
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
     assert proc.returncode == 1 and "tier 3" in proc.stderr and not merged(calls)
+
+
+def test_a_pr_from_another_repository_is_refused(tmp_path, repo):
+    """T1024: forge merge then restacks and deletes the head branch, which is
+    only ever this repo's own."""
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), cross=True)
+    assert proc.returncode != 0 and "another repository" in proc.stderr
+    assert not merged(calls)

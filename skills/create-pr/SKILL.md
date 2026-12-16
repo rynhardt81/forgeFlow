@@ -109,11 +109,10 @@ Size-matched template from TEMPLATES.md; see Output rules.
 
 ## Step 5: Create PR
 
-Push, then create, each its own call, in these forms (names unquoted, as the push gate allows):
+One call, from the project root on the ticket branch (T1024). It pushes the branch if origin lacks its head, checks origin holds it, opens the PR (or finds the open one, so a review fix reruns it), records `forge task pr` and prints the PR URL, number and head. A hand-written `gh pr create`, or a push chained with other commands, is denied by the push gate; if this command fails, stop and tell the owner:
 
 ```bash
-git push -u origin <branch>
-gh pr create --base <target> --head <branch> --title "<title>" --body-file /tmp/<name>.md
+python3 .claude/scripts/forge/forge.py pr open <T###> --base <target> --title "<title>" --body-file /tmp/<name>.md
 ```
 
 1. **`forge.reviewBot` set:** the body ends with its line before the attribution; verify `gh pr view <N> --json body --jq .body | tail -8` shows it (no `$(…)`: damage-control asks on it). Missing → `gh pr edit --body-file`.

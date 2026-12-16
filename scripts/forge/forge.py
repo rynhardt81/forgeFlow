@@ -663,11 +663,13 @@ def cmd_merge(args, project_root: Path) -> int:
     try:
         pr = json.loads(gh("pr", "view", pr_id, "--json",
                            "number,state,isDraft,baseRefName,baseRefOid,headRefName,headRefOid,title,body,"
-                           "files,changedFiles,statusCheckRollup"))
+                           "files,changedFiles,statusCheckRollup,isCrossRepository"))
     except ValueError as exc:  # also a reply that is not JSON
         return refuse(str(exc))
     if not isinstance(pr, dict) or pr.get("state") != "OPEN" or pr.get("isDraft"):
         return refuse("it is not an open, ready PR")
+    if pr.get("isCrossRepository"):  # T1024: a fork's branch is not restacked or deleted from here
+        return refuse("it comes from another repository: a person merges")
     if pr.get("baseRefName") != args.base:
         return refuse(f"it targets {pr.get('baseRefName')!r}, not {args.base!r}")
     # A ticket's words can only raise the tier, so a caller naming a harmless
@@ -742,7 +744,7 @@ def cmd_merge(args, project_root: Path) -> int:
     print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}); squashed.")
     from pr_flow import restack
 
-    return restack(project_root, pr_id, {**pr, "state": "MERGED", "isCrossRepository": False})
+    return restack(project_root, pr_id, {**pr, "state": "MERGED"})
 
 
 @_cli_errors(transition_exit=2)

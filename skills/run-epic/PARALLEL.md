@@ -62,7 +62,7 @@ plus the heartbeat per active agent branch. Completed → integrate (their auto-
 
 ## Merge conflict: rebase and re-run
 
-Parallel branches land one after another, so a later one can conflict with, or silently break against, an earlier merge. When a PR from a parallel branch conflicts at merge time (or its base has moved since its last green run): rebase the branch onto the current default branch, resolve the conflict, and **re-run the full suite on the rebased head** before it merges. A green run from before the rebase never counts. A rebase that changes code the reviewers saw gets the fix-diff re-review (the loop's Review step). Each step is its own Bash call.
+Parallel branches land one after another, so a later one can conflict with, or silently break against, an earlier merge. When a PR from a parallel branch conflicts at merge time (or its base has moved since its last green run): rebase the branch onto the current default branch, resolve the conflict, and **re-run the full suite on the rebased head** before it merges. The force push of the rebased branch is the owner's (T1024: the push gate denies a hand-written force push and `forge restack` handles only stacks after a merge): announce it with the branch and its old head, and wait. A green run from before the rebase never counts. A rebase that changes code the reviewers saw gets the fix-diff re-review (the loop's Review step). Each step is its own Bash call.
 
 ## When to use / when to skip
 

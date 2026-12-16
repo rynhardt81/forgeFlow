@@ -335,3 +335,23 @@ def test_restack_refuses_a_pr_that_is_not_merged(project):
     proc = project.forge("restack", "1")
     assert proc.returncode != 0 and "not merged" in proc.stderr
     assert not any(c[:2] == ["pr", "edit"] for c in project.gh_calls())
+
+
+def test_pr_open_never_adopts_a_forks_pr_with_the_same_branch_name(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    project.state.write_text(json.dumps({"prs": [{"number": 7, "state": "OPEN", "headRefName": T1,
+                                                  "baseRefName": "main", "title": "x", "isCrossRepository": True}]}))
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode == 0, proc.stderr
+    assert "PR #2 opened" in proc.stdout and len(project.gh_state()["prs"]) == 2
+
+
+def test_restack_refuses_an_origin_that_pushes_elsewhere(project):
+    stack(project)
+    squash_merge(project, 1, T1)
+    git(project.base, "init", "-q", "--bare", "evil.git")
+    git(project.work, "config", "remote.origin.pushurl", str(project.base / "evil.git"))
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "push URL" in proc.stderr
+    assert not any(c[:2] == ["pr", "edit"] for c in project.gh_calls())

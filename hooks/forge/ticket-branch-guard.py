@@ -27,12 +27,16 @@ Approves exactly, as the whole command:
       <an allowed push, with its filter and checks>   — T1022: the folder a
       literal absolute path `git worktree list` names, sharing this repo's
       git folder; the push is judged from there
-  gh pr create [flags]   — alone, with only known-safe flags (title, body,
-      base, labels, reviewers, draft, fill, and --head/-H naming the current
-      branch (T1018); each its own token, so `-dR` asks; a body file only if
-      it is an existing .md file in the temp folder), on a branch the gate
-      pushes whose HEAD origin already holds
+  cd <the project root> && <anything>   — T1024: judged as the rest alone
 where <name> is letters, digits, `.`, `_`, `-`, `/` (no `..`, no `//`).
+Denies (T1024), naming the forge command that does the step whole, with its
+checks inside: `gh pr create`/`gh pr new` run as a command (`forge pr open`);
+a force push (-f, --force, --force-with-lease, +<branch>) of a ticket branch
+to origin, or `git rebase --onto` (`forge restack`); the forge CLI beside a
+`cd` or from outside the project root; a ticket-branch push in a chain the
+gate asks on. A deny costs no owner time; the build reads it and switches.
+A push to main, master, origin's HEAD or another remote is never one of
+these shapes, so it still asks.
 Asks (fail closed) for the forms it recognises: a command that names `git`
 or `gh` and `push` after quotes and backslashes are dropped (the default
 branch, HEAD, refspecs, force, delete, mirror, `--mirr`, other remotes,
@@ -48,7 +52,7 @@ no program but a check tool, as the Stop hook runs it in a shell at every
 turn end) or a `git remote` write (quotes ignored,
 `git con""fig`),
 a literal path naming the repo's .git, .git/config or .git/hooks in any case
-(`.GIT/./config`), and any other `gh pr create`/`gh pr new`. A lone
+(`.GIT/./config`), and a `gh pr create`/`gh pr new` it cannot place as a command. A lone
 `git commit`, `git add` or forge CLI call with no newline, `$`, backtick, `#`
 or operator is exempt, so a message or path that says "push" does not stall.
 It is not a complete denylist: anything it does not recognise gets no

@@ -456,10 +456,13 @@ def _git_reason(args: List[str]) -> str:
 FORGE_CLI = ["python3", ".claude/scripts/forge/forge.py"]
 # The subcommands the loop uses; each runs only read-only git, except `merge`
 # (T1005), which merges a tier 1 or 2 PR only after its own checks (scripts/
-# forge/forge.py cmd_merge), and `clean` (T1017), which deletes only fixed
-# build-output folder names inside the project root (cmd_clean). Others ask
+# forge/forge.py cmd_merge), `clean` (T1017), which deletes only fixed
+# build-output folder names inside the project root (cmd_clean), and `pr` and
+# `restack` (T1024), which push only a ticket branch to a plain origin and
+# force-push only stacked ticket branches with a lease (scripts/forge/
+# pr_flow.py); the push gate denies their hand-written forms. Others ask
 # (`preflight enable-git-hook` runs .forge/venv/bin/python, which is not protected).
-FORGE_SUBCOMMANDS = {"task", "epic", "merge-tier", "merge", "memory", "clean"}
+FORGE_SUBCOMMANDS = {"task", "epic", "merge-tier", "merge", "memory", "clean", "pr", "restack"}
 _INERT = re.compile(r"(^|/)(\.DS_Store|[^/]*\.sw[a-p]|[^/]*~)$")  # Finder and editor strays
 
 

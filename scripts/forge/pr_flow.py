@@ -111,13 +111,20 @@ def pr_open(project_root: Path, task: str | None, base: str, title: str, body_fi
         _git(root, "push", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
     if _origin_sha(root, branch) != head:
         raise ValueError(f"origin does not hold {branch} at {head[:7]} after the push")
-    found = _gh_json(root, "pr", "list", f"--head={branch}", "--state=open", "--json=number,url,baseRefName")
+    # Only this repo's own PR for the head just pushed: a fork's open PR with
+    # the same branch name is not ours to adopt.
+    found = [p for p in _gh_json(root, "pr", "list", f"--head={branch}", "--state=open",
+                                 "--json=number,url,baseRefName,headRefOid,isCrossRepository")
+             if not p.get("isCrossRepository") and str(p.get("headRefOid") or "").lower() == head]
     if found:
         pr, made = found[0], False
     else:
-        _run(root, "gh", "pr", "create", f"--base={base}", f"--head={branch}", f"--title={title}",
-             f"--body-file={body_file}")
-        pr, made = _gh_json(root, "pr", "view", branch, "--json=number,url,baseRefName"), True
+        url = _run(root, "gh", "pr", "create", f"--base={base}", f"--head={branch}", f"--title={title}",
+                   f"--body-file={body_file}").splitlines()
+        number = re.search(r"/([0-9]+)$", url[-1] if url else "")
+        if not number:  # never look it up by branch name: a fork may have one too
+            raise ValueError(f"gh pr create printed no PR URL: {url}")
+        pr, made = _gh_json(root, "pr", "view", number.group(1), "--json=number,url,baseRefName"), True
     status = ""
     if task:
         if ops.find_task(ops.load_registry(registry), task).get("status") == "in_progress":
@@ -190,6 +197,8 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
     root = _repo_root(project_root)
     if not re.fullmatch(r"[1-9][0-9]*", str(pr_id)):
         raise ValueError("the PR must be given by its number")
+    if not gate._origin_is_plain(str(root)):
+        raise ValueError("origin has a second push URL, a URL rewrite or a push setting the push gate does not allow")
     merged = merged or _gh_json(root, "pr", "view", str(pr_id),
                                 "--json=state,baseRefName,headRefName,headRefOid,title,isCrossRepository")
     if merged.get("state") != "MERGED":
