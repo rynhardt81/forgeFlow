@@ -58,7 +58,9 @@ PASSED = [
     "python3 script.py <<EOF\nopen('x','w')\nEOF",                               # stdin is data, not code
     "git commit -m \"$(cat <<'EOF'\nuse sed -i, open(p,'w') and cat > f\nEOF\n)\"",
     "git commit -m 'feat: tee out.txt and sed -i'",
-    f"cat > {TMP}/pr-body.md <<'EOF'\nbody\nEOF", "cat > /tmp/x.md <<'EOF'\nx\nEOF",
+    f"cat > {TMP}/pr-body.md <<'EOF'\nbody\nEOF",
+    "cat > /tmp/x.md <<'EOF'\nx\nEOF",
+    "cat <<'EOF' > /tmp/notes.md\nsed -i s/a/b/ src/a.ts\ncat > src/b.ts\nEOF",   # a body is text, not commands
     "echo x | tee /dev/stderr", "sed -i s/a/b/ /tmp/f", "python3 -c \"open('/tmp/x','w')\"",
     "perl -ne 'print if /x/' f", "perl -Mlib -e 'print 1'", "perl -version", "echo x | tee /dev/tty", "cat <<< 'x'", "git log --oneline > /dev/null",
     "echo 'unterminated", "tee", "python3 -m pytest -q", "python3 .claude/scripts/forge/forge.py clean",
