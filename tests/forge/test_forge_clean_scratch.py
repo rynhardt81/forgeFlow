@@ -1,7 +1,7 @@
 """T1018: `forge clean --scratch <path>...` deletes throwaway files the agent
 wrote (`rm` asks), and nothing else: only untracked, not gitignored regular
-files inside the project root, outside dot-folders, node_modules, docs/tasks
-and security. Any refusal deletes nothing."""
+source or test files inside the project root, outside dot-folders,
+node_modules, docs/tasks and security. Any refusal deletes nothing."""
 
 from __future__ import annotations
 
@@ -37,8 +37,10 @@ def project(tmp_path):
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "base")
     # Untracked, not ignored: the agent's probes, and files in protected places.
-    for f in ("tests/envprobe.test.ts", "src/lint-probe.ts", ".claude/skills/probe.md", "docs/tasks/probe.json",
-              "node_modules/x/probe.js", "security/probe.md", ".github/probe.yml"):
+    # Code files throughout, so each refusal below is for its place, not its type.
+    for f in ("tests/envprobe.test.ts", "src/lint-probe.ts", ".claude/skills/probe.ts", "docs/tasks/probe.ts",
+              "node_modules/x/probe.js", "security/probe.ts", ".github/probe.ts",
+              "server.key", "dump.sql", "creds.json", "notes.md", "Dockerfile", "infra.tfstate"):
         (root / f).write_text("probe")
     (root / ".env.local").write_text("SECRET=1")
     (root / "ignored").mkdir()
@@ -58,8 +60,9 @@ def test_an_untracked_probe_is_removed(project):
     "src/app.ts",                      # tracked
     ".env.local", "ignored/probe.ts",  # gitignored
     "src", "tests",                    # folders
-    ".claude/skills/probe.md", ".CLAUDE/skills/probe.md", "docs/tasks/probe.json", "DOCS/tasks/probe.json",
-    "node_modules/x/probe.js", "security/probe.md", ".github/probe.yml", ".git/HEAD", ".git/config",
+    ".claude/skills/probe.ts", ".CLAUDE/skills/probe.ts", "docs/tasks/probe.ts", "DOCS/tasks/probe.ts",
+    "node_modules/x/probe.js", "security/probe.ts", ".github/probe.ts", ".git/HEAD", ".git/config",
+    "server.key", "dump.sql", "creds.json", "notes.md", "Dockerfile", "infra.tfstate",  # untracked, not code
     "../outside.ts", "/etc/hosts", "missing.ts", ".", "",
 ])
 def test_refused_paths_delete_nothing(project, bad):
@@ -70,8 +73,8 @@ def test_refused_paths_delete_nothing(project, bad):
     proc = scratch(project, "tests/envprobe.test.ts", bad)
     assert proc.returncode == 1 and "deleted nothing" in proc.stderr, (bad, proc.stdout, proc.stderr)
     assert (project / "tests/envprobe.test.ts").exists()
-    for f in ("src/app.ts", ".env.local", ".claude/skills/probe.md", "docs/tasks/probe.json",
-              "node_modules/x/probe.js", "security/probe.md", ".github/probe.yml"):
+    for f in ("src/app.ts", ".env.local", ".claude/skills/probe.ts", "docs/tasks/probe.ts", "ignored/probe.ts",
+              "node_modules/x/probe.js", "security/probe.ts", ".github/probe.ts", "server.key", "dump.sql"):
         assert (project / f).exists(), f
     assert (project.parent / "outside.ts").exists()
 
@@ -79,12 +82,17 @@ def test_refused_paths_delete_nothing(project, bad):
 def test_symlinks_are_refused(project):
     (project / "tests/link.ts").symlink_to(project / "src/app.ts")         # a link to a tracked file
     (project / "tests/claude").symlink_to(project / ".claude/skills")      # a folder leading into .claude
+    (project / "tests/probe-link.ts").symlink_to(project / "tests/envprobe.test.ts")  # a link to a probe
+    (project.parent / "ext").mkdir()
+    (project.parent / "ext/secret.ts").write_text("x")
+    (project / "tests/ext").symlink_to(project.parent / "ext")             # a folder leading out
     (project.parent / "secret.ts").write_text("x")
     (project / "tests/out.ts").symlink_to(project.parent / "secret.ts")    # a link out of the root
-    for path in ("tests/link.ts", "tests/claude/probe.md", "tests/out.ts"):
+    for path in ("tests/link.ts", "tests/claude/probe.ts", "tests/out.ts", "tests/probe-link.ts", "tests/ext/secret.ts"):
         proc = scratch(project, path)
         assert proc.returncode == 1 and "deleted nothing" in proc.stderr, (path, proc.stderr)
-    assert (project / "src/app.ts").exists() and (project / ".claude/skills/probe.md").exists()
+    assert (project / "src/app.ts").exists() and (project / ".claude/skills/probe.ts").exists()
+    assert (project / "tests/envprobe.test.ts").exists() and (project.parent / "ext/secret.ts").exists()
     assert (project.parent / "secret.ts").exists() and (project / "tests/link.ts").is_symlink()
 
 
