@@ -425,6 +425,12 @@ def test_permission_rules_match_as_claude_code_documents(command, rule, hit):
     assert bool(replay.rule_verdicts(command, {"ask": [rule]})) is hit, (command, rule)
 
 
+def test_the_splitter_keeps_quoted_text_and_redirections_whole():
+    assert replay.subcommands("echo 'a; rm x' && git status 2>&1 | tail -1 >&2") == \
+        ["echo 'a; rm x'", "git status 2>&1", "tail -1 >&2"]
+    assert not replay.rule_verdicts("echo 'a; rm x'", {"ask": ["Bash(rm *)"]})
+
+
 def test_deny_rules_are_reported_as_deny():
     assert replay.rule_verdicts("find . -name x", {"deny": ["Bash(find *)"], "ask": []}) == [("deny", "rule Bash(find *)")]
 
