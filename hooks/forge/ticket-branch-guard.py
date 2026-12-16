@@ -10,11 +10,18 @@ Approves exactly, as the whole command:
         no origin or push setting outside a short known list is set in any
         config file (push.followTags, remote.origin.receivepack, .vcs, .push,
         .pushurl, .mirror all ask)
+  git push [-u | --set-upstream] origin <current branch>   git push
+      — T1017: the current branch, any safe name, when it is not main,
+        master or what origin's HEAD names (and not a tag or symref; with
+        origin's HEAD unknown locally, only a feature|fix/ name), under
+        the same origin checks; a bare push also needs push.default unset,
+        simple or current, no pushRemote / remote.pushDefault but origin,
+        and (for simple) an upstream of the same name on origin
   git checkout -b <feature|fix>/<name>      git switch -c <feature|fix>/<name>
   gh pr create [flags]   — alone, with only known-safe flags (title, body,
       base, labels, reviewers, draft, fill; each its own token, so `-dR`
       asks; a body file only if it is an existing .md file in the temp
-      folder), on such a branch whose HEAD origin already holds
+      folder), on a branch the gate pushes whose HEAD origin already holds
 where <name> is letters, digits, `.`, `_`, `-`, `/` (no `..`, no `//`).
 Asks (fail closed) for the forms it recognises: a command that names `git`
 or `gh` and `push` after quotes and backslashes are dropped (the default
@@ -65,6 +72,13 @@ _ALLOW = re.compile(
     rf"git push (?:-u |--set-upstream )?origin {_BRANCH}"
     rf"|git (?:checkout -b|switch -c) {_BRANCH}"
 )
+# T1017: any current branch name an unattended run may push (no leading `-`).
+_NAME = r"(?!-)(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]*[A-Za-z0-9_-]"
+_PUSH_CURRENT = re.compile(rf"git push(?: -u| --set-upstream)? origin ({_NAME})")
+# Never pushed unprompted, whatever origin's HEAD says (it may not be known locally).
+_DEFAULT_NAMES = {"main", "master"}
+
+
 # Routine single commands whose arguments may say "push" (a commit message, a
 # path like src/push/notify.ts, a task name) without pushing anything. Not
 # git log/diff/show: their --output=<file> writes any text anywhere
@@ -104,6 +118,14 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
                 _origin_is_plain(here) and _is_local_branch(command.split()[-1], here)):
             return "ask"
         return "allow"
+    # T1017: the current branch, whatever its name, unless it is the default.
+    current = _PUSH_CURRENT.fullmatch(command.strip())
+    if current:
+        name = current.group(1)
+        return "allow" if name == _current_branch(here) and _pushable(name, here) \
+            and _origin_is_plain(here) else "ask"
+    if command.strip() == "git push":
+        return "allow" if _bare_push_ok(here) else "ask"
     if _plain(command):
         return None
     # The usual commit shape, in full and nothing else: its message is a
@@ -277,19 +299,74 @@ def _origin_is_plain(cwd: str) -> bool:
 
 
 def _nothing_to_push(command: str, cwd: str) -> bool:
-    """True when `gh pr create` would push nothing: the current branch is a
-    ticket branch and HEAD is what origin/<same name> holds (pushed with or
-    without -u)."""
+    """True when `gh pr create` would push nothing: the current branch is one
+    the gate pushes (_pushable) and HEAD is what origin/<same name> holds
+    (pushed with or without -u)."""
 
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
                               timeout=2, check=True).stdout.strip()
     try:
         branch = git("symbolic-ref", "--short", "HEAD")
-        return bool(re.fullmatch(_BRANCH, branch)) \
+        return _pushable(branch, cwd) \
             and git("rev-parse", "HEAD") == git("rev-parse", f"refs/remotes/origin/{branch}")
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def _current_branch(cwd: str) -> str | None:
+    try:
+        out = subprocess.run(["git", "symbolic-ref", "--short", "-q", "HEAD"], cwd=cwd,
+                             capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None if out.returncode == 0 else None
+
+
+def _pushable(name: str, cwd: str) -> bool:
+    """A branch the gate may push: a safe name, a local branch (not a tag or a
+    symref), not main or master, and not what origin's HEAD names. With
+    origin's HEAD unknown locally (a repo pushed, never cloned) the default
+    could be any name (`develop`), so only a feature/ or fix/ name passes."""
+    if not re.fullmatch(_NAME, name) or name in _DEFAULT_NAMES:
+        return False
+    try:
+        head = subprocess.run(["git", "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], cwd=cwd,
+                              capture_output=True, text=True, timeout=2).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if not head and not re.fullmatch(_BRANCH, name):
+        return False
+    return head != f"origin/{name}" and _is_local_branch(name, cwd)
+
+
+def _bare_push_ok(cwd: str) -> bool:
+    """`git push` with no arguments sends exactly the current branch to the
+    same name on origin: a pushable current branch, a plain origin, push.default
+    unset, simple or current (matching would push main too), no pushRemote
+    or remote.pushDefault but origin, and for simple an upstream of the same
+    name on origin."""
+    branch = _current_branch(cwd)
+    if not branch or not _pushable(branch, cwd) or not _origin_is_plain(cwd):
+        return False
+    try:
+        found = subprocess.run(["git", "config", "--get-regexp", r"^(branch\.|remote\.pushdefault$|push\.default$)"],
+                               cwd=cwd, capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if found.returncode not in (0, 1):
+        return False
+    config = {}
+    for line in found.stdout.splitlines():
+        key, _, value = line.partition(" ")
+        config[key.lower()] = value.strip()
+    mine = f"branch.{branch}.".lower()
+    mode = config.get("push.default", "simple").lower()
+    if mode not in ("simple", "current") or config.get("remote.pushdefault", "origin") != "origin" \
+            or config.get(mine + "pushremote", "origin") != "origin":
+        return False
+    tracks_same = config.get(mine + "remote") == "origin" and config.get(mine + "merge") == f"refs/heads/{branch}"
+    return tracks_same or (mode == "current" and config.get(mine + "remote", "origin") == "origin")
 
 
 _SAFE_EXPANSION = re.compile(r"\$\(git config [\w.-]+\)")

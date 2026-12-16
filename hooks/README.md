@@ -11,7 +11,7 @@ Hooks are **informational**, except three gates. They:
 - Auto-fix registry/task drift on every Write/Edit
 - Clear stale task locks at SessionEnd
 - Never return exit code 2, except the gates: `session/stop-check.py` (a turn cannot end while configured checks fail) and `forge/no-verify-guard.py` (git hooks cannot be skipped)
-- `forge/ticket-branch-guard.py` decides pushes: it allows exactly `git push [-u] origin feature|fix/<name>` and creating such a branch, and asks for any other command naming git and push (`skills/run-epic/AUTONOMY.md` → Runner allowlist)
+- `forge/ticket-branch-guard.py` decides pushes: it allows exactly `git push [-u] origin feature|fix/<name>`, a bare `git push` or `git push [-u] origin <current>` of a current branch that is not main, master or origin's HEAD, and creating a `feature|fix/` branch, and asks for any other command naming git and push (`skills/run-epic/AUTONOMY.md` → Runner allowlist)
 - `forge/script-edit-guard.py` refuses a shell file write (`cat > f`, `cat >> f`, `tee f`, `sed -i`, `perl -pi`, a `python3 -c` or heredoc script that opens a file for writing) outside `/tmp` and the temp folder, with "edit files with the Edit or Write tool": auto mode asks the owner on those, so an unattended build would stall. It fails open (no decision on anything it cannot read) and is not a security boundary
 
 ## Directory Structure
