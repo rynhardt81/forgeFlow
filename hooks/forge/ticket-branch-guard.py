@@ -126,10 +126,10 @@ _FORGE_SET = re.compile(
 # a boundary: a check runs project code the agent can edit (package.json
 # scripts, tests); it keeps owner-gated CLIs off the list.
 _CHECK_TOOLS = {"tsc", "eslint", "biome", "prettier", "vitest", "jest", "pytest", "ruff", "mypy", "pyright"}
-_CHECK_SCRIPTS = {"bun", "npm", "pnpm", "yarn", "deno"}
+_CHECK_SCRIPTS = {"bun", "npm", "pnpm", "yarn"}
 _CHECK_SUBCOMMANDS = {"go": {"test", "vet"}, "cargo": {"test", "check", "clippy"}, "dotnet": {"test", "build"},
                       "mvn": {"test", "verify"}, "gradle": {"test", "check"}, "mix": {"test"},
-                      "rake": {"test", "spec"}, "composer": {"test"}, "make": None}
+                      "rake": {"test", "spec"}, "composer": {"test"}, "deno": {"test", "task"}}
 _CHECK_LAUNCHERS = {("bunx",), ("npx",), ("uvx",), ("bun", "x"), ("uv", "run"), ("python", "-m"), ("python3", "-m"),
                     ("pnpm", "exec"), ("npm", "exec"), ("yarn", "exec")}
 _CHECK_NEVER = {"gh", "git", "rm", "sh", "bash", "zsh", "eval", "exec", "source", "xargs", "curl", "wget",
@@ -148,12 +148,13 @@ def _check_command_ok(words: list[str]) -> bool:
     head, sub = words[0], words[1] if len(words) > 1 else ""
     if head in _CHECK_TOOLS:
         return True
-    if head in _CHECK_SCRIPTS:
-        return sub in ("test", "lint", "typecheck", "check") or (
-            sub in ("run", "task") and len(words) > 2 and bool(re.fullmatch(r"[A-Za-z0-9:_-]+", words[2])))
+    if head in _CHECK_SCRIPTS:  # a package script by name; no `--key=value` (npm reads its config from them)
+        named = sub == "run" and len(words) > 2 and bool(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9:_-]*", words[2]))
+        return (sub in ("test", "lint", "typecheck", "check") or named) and not any("=" in w for w in words)
+    if head == "make":
+        return len(words) == 2 and bool(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", sub))
     if head in _CHECK_SUBCOMMANDS:
-        allowed = _CHECK_SUBCOMMANDS[head]
-        return bool(sub) and not sub.startswith("-") and (allowed is None or sub in allowed)
+        return sub in _CHECK_SUBCOMMANDS[head]
     return False
 
 
@@ -325,15 +326,30 @@ _FORGE_FN = 'forge() { python3 .claude/scripts/forge/forge.py "$@"; }'
 _INERT_PROGRAMS = {"rg", "grep"}
 # What their output may be piped into: programs that only read text.
 _PIPE_READERS = {"rg", "grep", "head", "tail", "wc", "uniq", "cut", "tr"}
-# Anything that can make `rg` run something else: a function, alias, hash
-# entry or builtin of that name, a changed PATH, or code read from elsewhere
-# (eval, source, `.`). A whole quoted word (a message) is skipped; `'al'ias`
-# and `ev\\al` are read as bash reads them.
-_REBIND = re.compile(r"\b(?:hash|alias|enable|function|eval|source)\b|\w[\w.-]*\s*\(\s*\)|\bPATH\+?="
-                     r"|(?:^|[;&|(\n])\s*\.\s")
+# Anything that can make `rg` run something else: a function definition, a
+# changed PATH, or a simple command that starts with a builtin that rebinds a
+# name or reads code from elsewhere. Judged on each command's first word
+# after assignments and keywords, with quotes, backslashes and line
+# continuations removed as bash removes them (`'al'ias`, `"alias"`, `ali\\<nl>as`).
+_REBINDERS = {"hash", "alias", "enable", "function", "eval", "source", ".", "builtin", "command", "unalias"}
+_LEADERS = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "time"}
 _QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
-# A quoted string that is a whole word (a message), not part of one (`'al'ias`).
-_WHOLE_QUOTED = re.compile(r"(?<![^\s;&|()<>])(?:'[^']*'|\"(?:[^\"\\]|\\.)*\")(?![^\s;&|()<>])")
+
+
+def _rebinds(text: str, starts: list[int], ends: list[int]) -> bool:
+    if re.search(r"\(\s*\)", _QUOTED.sub("", text)):  # name() { ...; }
+        return True
+    for start, end in zip(starts, ends):
+        words = [re.sub(r"['\"\\]", "", w) for w in text[start:end].replace("\\\n", "").split()]
+        if any(re.match(r"PATH\+?=", w) for w in words):
+            return True
+        while words and (words[0] in _LEADERS or re.fullmatch(r"[A-Za-z_]\w*\+?=.*", words[0])):
+            words.pop(0)
+        if words and words[0] in _REBINDERS:
+            return True
+    return False
+
+
 _FD_REDIRECT = re.compile(r"\d?>&\d|\d?>>?/dev/null")
 
 
@@ -363,8 +379,6 @@ def _live_expansion(command: str) -> bool:
     text = command.replace(_FORGE_FN, "").replace("$?", "")
     if not re.search(r"[$`]", text):
         return False
-    if _REBIND.search(re.sub(r"['\"\\]", "", _WHOLE_QUOTED.sub(" ", text))):  # rg may not be rg: every $ counts
-        return True
     starts, ops, inert = [0], [], set()  # each simple command's start; the operator after it
     quote, i = "", 0
     while i < len(text):
@@ -398,6 +412,8 @@ def _live_expansion(command: str) -> bool:
     if quote:
         return True
     ends = [starts[k + 1] - len(ops[k]) for k in range(len(ops))] + [len(text)]
+    if inert and _rebinds(text, starts, ends):  # rg or grep may not be rg or grep: every $ counts
+        return True
     ops.append("")
     for k in inert:
         if not _inert_segment(text[starts[k]:ends[k]], _INERT_PROGRAMS):

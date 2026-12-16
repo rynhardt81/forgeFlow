@@ -162,6 +162,11 @@ def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     "git status; . ./defs.sh; rg 'x$'",
     "git status\n'al'ias rg=eval\nrg 'git $(printf p)ush origin main'",   # a word built from quoted parts
     "git status\nev\\al 'alias rg=eval'\nrg 'x$'",
+    "git status\n\"alias\" rg=eval\nrg 'git $(printf p)ush origin main'",   # a quoted command word
+    "git status\nali\\\nas rg=eval\nrg 'git $(printf p)ush origin main'",    # a line continuation
+    "git status; if true; then alias rg=eval; fi\nrg 'x$'",
+    "git status; X=1 command rg 'x$'",
+    "git status; (builtin alias rg=eval\nrg 'x$')",
 ])
 def test_a_dollar_that_can_expand_still_asks(repo, cmd):
     assert decide(cmd, repo) == "ask", cmd
@@ -241,6 +246,10 @@ def test_setting_a_forge_key_does_not_ask(repo, cmd):
     'git config forge.check.lint "npm install evil"',
     'git config forge.check.lint "bun run x.ts"',
     'git config forge.check.lint "make -f x.mk"',
+    'git config forge.check.lint "deno run npm:some-cli"',                # deno run starts a package
+    'git config forge.check.lint "npm run -c x"',
+    'git config forge.check.test "npm test --script-shell=bash"',
+    'git config forge.check.lint "make test V=1"',
 ])
 def test_every_other_config_write_still_asks(repo, cmd):
     assert decide(cmd, repo) == "ask", cmd
