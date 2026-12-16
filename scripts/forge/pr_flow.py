@@ -154,8 +154,7 @@ def _worktree_of(root: Path, branch: str) -> Path | None:
 def _rebase_onto(cwd: Path, onto: str, upstream: str, what: str) -> None:
     proc = subprocess.run(["git", "rebase", "--quiet", "--onto", onto, upstream], cwd=cwd,
                           capture_output=True, text=True, timeout=300)
-    if proc.returncode:
-        subprocess.run(["git", "rebase", "--abort"], cwd=cwd, capture_output=True, timeout=60)
+    if proc.returncode:  # always a throwaway worktree, removed with its half-done rebase
         raise ValueError(f"rebasing {what} onto {onto[:7]} stopped (a conflict?); aborted, nothing pushed: "
                          "stop and tell the owner")
 
