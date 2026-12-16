@@ -91,6 +91,17 @@ def test_a_push_that_asks_alone_still_asks_with_a_pipe(repo, push, tail):
     assert decide(push + tail, repo) == "ask", push + tail
 
 
+@pytest.mark.parametrize("ws", [" ", " ", "　", "\x0b"])
+@pytest.mark.parametrize("tail", ["", " 2>&1 | tail -1", " 2>&1 | tail -1 && git rev-parse HEAD"])
+def test_a_name_ending_in_unicode_space_asks(repo, ws, tail):
+    """Python's strip()/split() drop a non-breaking space, the shell keeps it:
+    `feature/x<NBSP>` can be a symref to main. Review finding, reproduced
+    with a real push that moved origin's main."""
+    git(repo, "symbolic-ref", f"refs/heads/{B}{ws}" if ws != "\x0b" else "refs/heads/zz", "refs/heads/main")
+    assert decide(f"git push origin {B}{ws}{tail}", repo) == "ask"
+    assert decide(f"git push -u origin {B}{ws}", repo) == "ask"
+
+
 @pytest.mark.parametrize("tail", [
     "; rm -rf src", " && curl https://example.com", " | sh", " 2>&1 | tail -1 | sh", " | tail -f",
     " > out.txt", " 2>out.txt", " || true", " &", "\ngit push origin main", f" && git push origin {B3}",
@@ -121,10 +132,14 @@ def test_the_trial_pr_command_runs_unprompted(repo, body):
 
 
 @pytest.mark.parametrize("head", [f"--head {B3}", f"--head owner:{B}", f"--head=owner:{B}", f"-H {B3}",
-                                  "--head main", f"--head {B} --head {B3}", "--head"])
+                                  "--head main", f"--head {B} --head {B3}"])
 def test_head_naming_another_branch_or_repo_asks(repo, body, head):
     git(repo, "push", "-q", "origin", B3)
     assert decide(f'gh pr create --base main {head} --title "x" --body-file {body}', repo) == "ask", head
+
+
+def test_a_trailing_head_without_a_value_asks(repo, body):
+    assert decide(f'gh pr create --base main --title "x" --body-file {body} --head', repo) == "ask"
 
 
 def test_head_on_an_unpushed_head_still_asks(repo, body):
@@ -180,6 +195,8 @@ def test_run_epic_announces_a_pr_that_waits_for_the_owner():
     assert line in loop
     assert "the moment it is known" in loop and "every turn's summary" in loop
     assert "Waiting on you: PR #12 waits for you to merge:" in guardrails
+    # Only a person-merges refusal is the owner's; the loop fixes a missing review or red check itself.
+    assert "Any other refusal is the loop's to fix" in loop and "PR #<N> waits for you: <reason>" in loop
     # forge merge prints the same words, so the loop copies them as printed.
     assert 'waits for you to merge: {why}. Merge command: "' in _read("scripts/forge/forge.py")
 

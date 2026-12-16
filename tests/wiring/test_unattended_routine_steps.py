@@ -96,9 +96,10 @@ def test_refresh_carries_all_four_into_an_existing_consumer(tmp_path):
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(proj)}
     probe = subprocess.run([*run, "probe.test.ts"], cwd=proj, capture_output=True, text=True, env=env)
     assert probe.returncode == 0 and not (proj / "probe.test.ts").exists(), probe.stderr
-    subprocess.run(["git", "add", ".claude/VERSION"], cwd=proj, check=True)
-    kept = subprocess.run([*run, ".claude/VERSION"], cwd=proj, capture_output=True, text=True, env=env)
-    assert kept.returncode == 1 and (proj / ".claude" / "VERSION").exists()
+    (proj / "app.ts").write_text("x")  # a code file at the root, so only git can refuse it
+    subprocess.run(["git", "add", "app.ts"], cwd=proj, check=True)
+    kept = subprocess.run([*run, "app.ts"], cwd=proj, capture_output=True, text=True, env=env)
+    assert kept.returncode == 1 and "tracked" in kept.stderr and (proj / "app.ts").exists()
 
 
 def test_install_ps1_copies_every_new_file():
