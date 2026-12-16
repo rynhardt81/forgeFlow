@@ -88,7 +88,7 @@ Slice the spec into **tracer-bullet tickets**:
 
 ## Phase 5 — Summary
 
-Commit everything (`chore: plan <name> — spec, tickets`) and print: spec path, epics and tickets (ready count), rules count, the Stop-hook checks set, and **Next:** `/run-epic E01`.
+Commit everything (`chore: plan <name> — spec, tickets`) on the first ticket's branch (`git checkout -b feature/<T###>-<slug>`), not main and not a branch of its own: the plan rides that ticket's PR, so the owner merges once. A plan PR alone touches `.claude/` or `.github/`, which is tier 3, a second owner gate before the first ticket (T1022). `/run-epic` builds that ticket on the same branch. Then print: spec path, epics and tickets (ready count), rules count, the Stop-hook checks set, and **Next:** `/run-epic E01`.
 
 When the build will run unattended, offer independent acceptance first: before `/run-epic`, open a separate session outside this repo and run `/acceptance-judge write` — it writes hidden pass/fail scenarios from the spec's requirements, which the build never sees and which are judged after it says done.
 
