@@ -316,7 +316,9 @@ def test_any_other_cd_before_a_push_still_asks(repo, make):
     git(repo.parent, "init", "-q", "-b", B, str(nested))
     (repo.parent / "wt" / "child").mkdir()
     (repo.parent / "link").symlink_to(repo.parent / "wt" / "child")
-    assert decide(make(repo), repo) == "ask", make(repo)
+    # T1024: a force push or chained push of a ticket branch is denied (forge
+    # restack, or the push alone); none of them is ever allowed
+    assert decide(make(repo), repo) in ("ask", "deny"), make(repo)
 
 
 def test_a_stale_worktree_entry_whose_folder_is_another_repo_asks(repo, tmp_path):
@@ -354,7 +356,9 @@ def test_a_read_only_check_before_a_push_runs_unprompted(repo, cmd):
     f"git rev-parse HEAD && git commit -qam x && git push origin {B}",
 ])
 def test_anything_else_before_a_push_still_asks(repo, cmd):
-    assert decide(cmd, repo) == "ask", cmd
+    # T1024: denied when the only push is a ticket branch's (push alone, forge
+    # pr open, forge restack); a push to main still asks
+    assert decide(cmd, repo) == ("ask" if "main" in cmd else "deny"), cmd
 
 
 # --- 4. chore/ branches ------------------------------------------------------------------
@@ -365,7 +369,8 @@ def test_a_chore_branch_pushes_and_opens_its_pr(repo, tmp_path):
     body.write_text("x")
     assert decide(f"git push -u origin {CHORE}", repo) == "allow"
     assert decide(f"git checkout -b {CHORE}-2", repo) == "allow"
-    assert decide(f"gh pr create --base main --head {CHORE} --title t --body-file {body}", wt) == "allow"
+    # T1024: was allowed; forge pr open replaces the hand-written form
+    assert decide(f"gh pr create --base main --head {CHORE} --title t --body-file {body}", wt) == "deny"
 
 
 @pytest.mark.parametrize("cmd", [
@@ -374,7 +379,9 @@ def test_a_chore_branch_pushes_and_opens_its_pr(repo, tmp_path):
     "git push origin chore/../main",
 ])
 def test_chore_does_not_open_main_force_or_other_remotes(repo, cmd):
-    assert decide(cmd, repo) == "ask", cmd
+    # T1024: a force push of the chore branch is denied (forge restack); the rest ask
+    forced = CHORE in cmd and ("-f" in cmd.split() or "--force" in cmd.split() or f"+{CHORE}" in cmd)
+    assert decide(cmd, repo) == ("deny" if forced else "ask"), cmd
 
 
 # --- the hook as Claude Code calls it ----------------------------------------------------
@@ -460,16 +467,17 @@ def sandbox(base: Path) -> tuple[Path, Path]:
 
 
 # What still stops in the trial, and why. Everything else in its 158 commands runs.
+# T1024: the hand-written PR and push steps are denied, naming the forge command.
 EXPECTED = {
-    13: "push gate: a push the gate does not allow: chained",      # a push at the end of checkout, add, commit, merge-tier
-    14: "push gate: gh pr create with something besides",          # gh pr create chained after checks, inline body
-    64: "push gate: gh pr create --head naming a branch other",     # branch state: replayed from T004's checkout
-    92: "push gate: gh pr create --head naming a branch other",     # (each passes from its own branch, below)
-    123: "push gate: gh pr create --head naming a branch other",
-    138: "rule Bash(gh pr merge *)",                                # merging is the owner's
+    13: "push gate: a ticket-branch push chained with other commands",  # checkout, add, commit, push, merge-tier
+    14: "push gate: hand-written gh pr create",                         # forge pr open
+    64: "push gate: hand-written gh pr create",
+    92: "push gate: hand-written gh pr create",
+    123: "push gate: hand-written gh pr create",
+    138: "rule Bash(gh pr merge *)",                                    # merging is the owner's
     146: "rule Bash(gh pr merge *)",
-    148: "push gate: a $ or backtick that can expand",              # files=$(git diff ...) | xargs git checkout
-    155: "push gate: a $ or backtick that can expand",              # the same, plus git branch -D
+    148: "push gate: a $ or backtick that can expand",                  # files=$(git diff ...) | xargs git checkout
+    155: "push gate: a $ or backtick that can expand",                  # the same, plus git branch -D
 }
 
 
@@ -483,10 +491,11 @@ def test_the_trial_replays_with_only_real_risk_asks(tmp_path):
     assert set(got) == set(EXPECTED), sorted(got)
     for n, why in EXPECTED.items():
         assert why in got[n], (n, got[n])
-    # The three gh pr create asks are branch state: from the branch each names, they pass.
+    # T1024: the three gh pr create steps passed from their own branches; now
+    # they are denied there too (before T1024 these asserted "allow").
     calls = list(replay.bash_calls(tmp_path / "t.jsonl"))
     for n, wt in ((64, "t001-wt"), (92, "t002-wt"), (123, "t003-wt")):
-        assert decide(calls[n - 1][2], scratch / wt) == "allow", n
+        assert decide(calls[n - 1][2], scratch / wt) == "deny", n
 
 
 def test_counts_mode_prints_no_command(tmp_path):
@@ -508,5 +517,5 @@ def test_new_project_commits_the_plan_on_the_first_tickets_branch():
 def test_a_relative_cd_asks_even_where_it_resolves_to_the_worktree(repo, monkeypatch):
     """A relative `cd` goes through CDPATH, so only a literal absolute path counts."""
     monkeypatch.chdir(repo.parent)
-    assert decide(f"cd wt && git push origin {CHORE}", repo) == "ask"
+    assert decide(f"cd wt && git push origin {CHORE}", repo) == "deny"  # T1024: was ask; the push alone
     assert decide(f"cd {repo.parent / 'wt'} && git push origin {CHORE}", repo) == "allow"

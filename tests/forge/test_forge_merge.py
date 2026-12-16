@@ -55,6 +55,10 @@ def repo(tmp_path):
         {"id": "T101", "epic": "E01", "name": "Write the guide", "status": "pr_pending", "category": ""}]}))
     git(r, "add", ".")
     git(r, "commit", "-q", "-m", "base")
+    # T1024: forge merge runs forge restack, which reads origin
+    git(tmp_path, "init", "-q", "--bare", "origin.git")
+    git(r, "remote", "add", "origin", str(tmp_path / "origin.git"))
+    git(r, "push", "-q", "origin", "main")
     git(r, "switch", "-q", "-c", "feature/T101-x")
     return r
 
@@ -93,6 +97,7 @@ def run_merge(tmp_path, repo, *, head, pr_body, checks=None, state="OPEN", draft
         "pr view state": {"stdout": json.dumps({"state": after_state})},
         "pr merge": {"stdout": "merged\n", "stderr": "" if not merge_code else "merge failed\n",
                      "code": merge_code},
+        "pr list": {"stdout": "[]"},  # T1024: no PR stacked on it
     }
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -120,7 +125,9 @@ def test_tier_1_merges_with_squash_title_and_head_pin(tmp_path, repo):
     assert proc.returncode == 0, proc.stderr
     [m] = merged(calls)
     assert m[:3] == ["pr", "merge", "12"]
-    assert "--squash" in m and "--delete-branch" in m
+    # T1024: no --delete-branch: deleting first closes stacked PRs; restack deletes it after
+    assert "--squash" in m and "--delete-branch" not in m
+    assert "completed T101" in proc.stdout, proc.stdout
     assert m[m.index("--match-head-commit") + 1] == head
     assert m[m.index("--subject") + 1] == "T101: write the guide"
     assert not {"--admin", "--auto", "--merge", "--rebase"} & set(m)
@@ -386,7 +393,7 @@ def test_a_merge_gh_reports_failed_but_github_did_is_reported_merged(tmp_path, r
     """gh merges on GitHub, then its local checkout can fail on a dirty registry."""
     head = change(repo, "docs/guide.md")
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), merge_code=1, after_state="MERGED")
-    assert proc.returncode == 0 and "Merged PR 12" in proc.stdout and "local cleanup failed" in proc.stdout
+    assert proc.returncode == 0 and "Merged PR 12" in proc.stdout and "after GitHub merged it" in proc.stdout
 
 
 def test_a_merge_that_failed_on_github_is_reported_unmerged(tmp_path, repo):

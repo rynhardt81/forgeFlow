@@ -206,20 +206,36 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     """The hook's verdict. Never "allow" for a git command holding a character
     outside printable ASCII, tab and newline: Python's strip()/split() drop a
     non-breaking space the shell keeps in a word, so `feature/x<NBSP>` (a
-    symref to main) would be judged as `feature/x` (T1018 review). Not for
-    `gh pr create`: it splits on ASCII whitespace only (shlex) and compares
-    --head exactly, and a PR title may hold an em dash."""
+    symref to main) would be judged as `feature/x` (T1018 review)."""
     verdict = _decide(command, cwd, root)
-    if verdict == "allow" and re.search(r"[^\x20-\x7e\t\n]", command) \
-            and not re.match(r"gh pr create ", command):
+    if verdict == "allow" and re.search(r"[^\x20-\x7e\t\n]", command):
         return _ask("a character outside printable ASCII in a git command")
+    # T1024: a routine step a forge command does whole is denied, naming the
+    # command: a deny costs no owner time, the build reads it and switches.
+    # Only exact shapes are replaced (a force push of a ticket branch to
+    # origin, not of main), so a real risk with no forge command still asks.
+    replaced = _replaced(command, verdict, cwd or os.getcwd())
+    if replaced:
+        _WHY[0] = f"{replaced}{_DENY_TAIL}"
+        return "deny"
     return verdict
 
 
+_FORGE_CLI = re.compile(r"(^|[\s;&|(])python3?\s+\.claude/scripts/")
+# T1024: `cd <the project root> && …` (trial 3 #12): a literal absolute path,
+# first, then `&&` or `;`; with no other cd the rest runs from the root.
+_CD_ROOT = re.compile(r"cd (/[A-Za-z0-9._/@+-]+) *(?:&&|;) *")
+
+
 def _decide(command: str, cwd: str | None = None, root: str | None = None) -> str | None:
+    at = _CD_ROOT.match(command)
+    if at and root and posixpath.normpath(at.group(1).rstrip("/") or "/") == (at.group(1).rstrip("/") or "/") \
+            and os.path.realpath(at.group(1)) == os.path.realpath(root) \
+            and not re.search(r"\b(cd|pushd|popd)\b", command[at.end():]):
+        return _decide(command[at.end():], root, root)
     # The forge CLI / preflight allow rules name a cwd-relative path; from any
     # folder but the project root it is whatever that folder holds.
-    if re.search(r"(^|[\s;&|(])python3?\s+\.claude/scripts/", command) and (
+    if _FORGE_CLI.search(command) and (
             re.search(r"\b(cd|pushd|popd)\b", command)
             or (cwd and root and os.path.realpath(cwd) != os.path.realpath(root))):
         return _ask("the forge CLI by a relative path from outside the project root")
@@ -250,14 +266,14 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     # alone is judged by the rules above, so the suffix never loosens them.
     chained = _PUSH_THEN_CHECKS.fullmatch(command.strip())
     if chained and chained.group(1).strip() != command.strip():
-        return "allow" if decide(chained.group(1), cwd, root) == "allow" else "ask"
+        return "allow" if _decide(chained.group(1), cwd, root) == "allow" else "ask"
     # T1022: `cd <worktree> && git rev-parse <ref> && <allowed push ...>`.
     before = _BEFORE_PUSH.fullmatch(command.strip())
     if before and (before.group(1) or before.group(2)):
         there = _own_worktree(before.group(1), here) if before.group(1) else here
         if not there:
             return _ask("cd to a folder that is not a worktree of this repo, before a push")
-        return "allow" if decide(before.group(3), there, root) == "allow" else "ask"
+        return "allow" if _decide(before.group(3), there, root) == "allow" else "ask"
     if _plain(command):
         return None
     # The usual commit shape, in full and nothing else: its message is a
@@ -269,15 +285,12 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     m = _COMMIT_HEREDOC.fullmatch(command)
     if m and _inert_body(m.group(2), m.group(1)):
         return None
-    # `gh pr create` has no allow rule: it pushes an unpushed branch itself, to
-    # any name. The hook allows only the lone command with nothing to push.
+    # `gh pr create` pushes an unpushed branch itself, to any name. T1024: run
+    # as a command it is `forge pr open` (decide() denies it); a mention the
+    # parse cannot place (`env gh pr create`, quoted) asks.
     flat = re.sub(r"['\"\\]", "", command)
     if re.search(r"\bgh\b.*\bpr\b.*\b(create|new)\b", flat, re.DOTALL):
-        _WHY[0] = "gh pr create with something besides known-safe flags, or chained"
-        if not _lone_gh_pr_create(command, here):  # may name a narrower cause
-            return "ask"
-        return "allow" if _nothing_to_push(command, here) \
-            else _ask("gh pr create on a branch it would push (not the pushed current branch)")
+        return _ask("gh pr create, not as a command of its own")
     # Fail closed: no guessing which segment runs git (`env git push`,
     # `xargs git push`, `bash -c '...'`). Quotes and backslashes are dropped
     # first (`git pu""sh`), and "push" counts inside a word (`pushInsteadOf`).
@@ -314,6 +327,113 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     return None
 
 
+_FORGE = "python3 .claude/scripts/forge/forge.py"
+_DENY_TAIL = "; if that command fails, stop and tell the owner; don't work around it"
+_OPEN = (f"open or update a PR with `{_FORGE} pr open <T###> --base <target> --title <title> --body-file "
+         "<temp .md>`: it pushes the ticket branch, checks origin holds it, opens the PR (or finds the open "
+         "one) and records forge task pr")
+_RESTACK = (f"after a PR merged, `{_FORGE} restack <merged PR>` retargets, rebases and force-pushes (with a "
+            "lease) every PR stacked on it, then deletes its branch; forge merge runs it itself")
+# Push options a ticket-branch push may carry; anything else (--mirror,
+# --delete, --all, --tags, -o, --repo, ...) is not one of the replaced shapes.
+_PUSH_OPTS = {"-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--porcelain"}
+_FORCE_OPTS = {"-f", "--force", "--force-with-lease", "--force-if-includes"}
+
+
+# A heredoc's start: `<<EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"` (not `<<<`, and
+# not a delimiter with more after its quote, such as `<<'EOF'X`).
+_HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2(?![\w'\"])")
+
+
+def _without_heredoc_bodies(command: str) -> str:
+    """The command with each heredoc's body and end line removed (a PR body
+    written to a file holds any text: apostrophes, `gh pr create`)."""
+    lines, kept, i = command.split("\n"), [], 0
+    while i < len(lines):
+        kept.append(lines[i])
+        starts = _HEREDOC.finditer(lines[i])
+        i += 1
+        for m in starts:
+            while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != m.group(3):
+                i += 1
+            i += 1
+    return "\n".join(kept)
+
+
+def _segments(command: str) -> list[list[str]] | None:
+    """The command's simple commands as bash splits them (`;`, `&`, `|`,
+    newline, parentheses), each a list of words with redirections and
+    heredoc bodies removed; None when it does not parse."""
+    try:
+        lexer = shlex.shlex(_without_heredoc_bodies(command.replace("\\\n", "")), posix=True,
+                            punctuation_chars=";&|<>()\n")
+        lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    segments, words, target = [], [], False
+    for t in tokens:
+        if target:  # a redirection's file or descriptor
+            target = False
+        elif re.fullmatch(r"[;&|<>()\n]+", t):
+            if "<" in t or ">" in t:
+                target = True
+                if words and words[-1].isdigit():  # `2>&1`: the 2 is the descriptor
+                    words.pop()
+                continue
+            segments.append(words)
+            words = []
+        else:
+            words.append(t)
+    return [w for w in segments + [words] if w]
+
+
+def _push_shape(words: list[str], default: str) -> str | None:
+    """"force" or "plain" for `git push [options] origin <ticket branch>...`
+    with only the options above, never the branch origin's HEAD names
+    (`default`); None for any other push."""
+    refs, forced = [], False
+    for word in words[2:]:
+        if word in _FORCE_OPTS or word.startswith("--force-with-lease="):
+            forced = True
+        elif word.startswith("-"):
+            if word not in _PUSH_OPTS:
+                return None
+        else:
+            refs.append(word)
+    if len(refs) < 2 or refs[0] != "origin":
+        return None
+    for ref in refs[1:]:
+        forced = forced or ref.startswith("+")
+        if not re.fullmatch(_BRANCH, ref.removeprefix("+")) or ref.removeprefix("+") == default:
+            return None
+    return "force" if forced else "plain"
+
+
+def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
+    """T1024: the deny reason when the command hand-writes a step a forge
+    command does: `gh pr create`/`gh pr new`; a force push or `git rebase
+    --onto` of a ticket branch; the forge CLI beside a `cd` (or from outside
+    the project root); a ticket-branch push in a chain the gate asks on."""
+    segments = _segments(command) or []
+    if any(w[:2] == ["gh", "pr"] and w[2:3] in (["create"], ["new"]) for w in segments):
+        return f"hand-written gh pr create: {_OPEN}"
+    pushes = [_push_shape(w, _origin_head(cwd)) for w in segments if w[:2] == ["git", "push"]] \
+        if any(w[:2] == ["git", "push"] for w in segments) else []
+    if "force" in pushes:
+        return f"a hand-written force push of a ticket branch: {_RESTACK}"
+    if any(w[0] == "git" and "rebase" in w and any(x.split("=")[0] == "--onto" for x in w) for w in segments):
+        return f"hand-written git rebase --onto: {_RESTACK}"
+    if verdict == "ask" and _WHY[0].startswith("the forge CLI by a relative path"):
+        return ("the forge CLI beside a cd or outside the project root: run it from the project root as a "
+                f"command of its own (`cd <project root> && {_FORGE} …` is fine); {_RESTACK}")
+    if verdict == "ask" and _WHY[0].startswith("a push the gate does not allow: chained") \
+            and pushes and all(p == "plain" for p in pushes):
+        return ("a ticket-branch push chained with other commands: run `git push -u origin <ticket branch>` "
+                f"as a command of its own, or {_OPEN}")
+    return None
+
+
 # The documented forge shorthand (CLAUDE.md): its "$@" passes the function's
 # own arguments to the forge CLI, the same as calling it directly.
 _FORGE_FN = 'forge() { python3 .claude/scripts/forge/forge.py "$@"; }'
@@ -338,16 +458,23 @@ def _rebinds(text: str) -> bool:
     if re.search(r"\(\s*\)", _QUOTED.sub("", text)):  # name() { ...; }
         return True
     try:
-        lexer = shlex.shlex(text.replace("\\\n", ""), posix=True, punctuation_chars=";&|<>()")
-        lexer.whitespace_split = True
-        lexer.commenters = ""
+        lexer = shlex.shlex(text.replace("\\\n", ""), posix=True, punctuation_chars=";&|<>()\n")
+        lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
         words = list(lexer)
     except ValueError:
         return True
+    first = None  # the first word of the current simple command
     for k, word in enumerate(words):
+        if re.fullmatch(r"[;&|<>()\n]+", word):
+            first = None
+            continue
+        first = first or word
         if word in _REBINDERS or re.match(r"PATH\+?=", word):
             return True
-        if word == "." and k + 1 < len(words) and not re.fullmatch(r"[;&|<>()]+", words[k + 1]):
+        # T1024: `git diff -- . ':!docs/'` (trial 3 #116): a `.` git reads as a
+        # path. Anywhere else, `.` followed by a word may read a file.
+        if word == "." and first != "git" and k + 1 < len(words) \
+                and not re.fullmatch(r"[;&|<>()\n]+", words[k + 1]):
             return True
     return False
 
@@ -460,59 +587,6 @@ def _remote_writes(text: str) -> bool:
     return False
 
 
-# `gh pr create` flags allowed unattended, each as its own token (a short-flag
-# cluster like `-dR` asks): nothing that names another repo, head or editor.
-_GH_BOOL = {"--fill", "-f", "--fill-first", "--fill-verbose", "--draft", "-d",
-            "--no-maintainer-edit", "--dry-run"}
-_GH_VALUED = {"--title", "-t", "--body", "-b", "--body-file", "-F", "--base", "-B", "--label", "-l",
-              "--assignee", "-a", "--reviewer", "-r", "--milestone", "-m", "--project", "-p"}
-
-
-def _lone_gh_pr_create(command: str, cwd: str) -> bool:
-    """`gh pr create` with only known-safe flags, and nothing else: no
-    expansion, operator or newline."""
-    if re.search(r"[\n\r$`]", command) or _unquoted_expansion(command):
-        return False
-    try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()")
-        lexer.whitespace_split = True
-        lexer.commenters = ""  # `#` is checked as a word like any other
-        tokens = list(lexer)
-    except ValueError:
-        return False
-    if tokens[:3] != ["gh", "pr", "create"] or any(re.fullmatch(r"[;&|<>()]+", t) for t in tokens):
-        return False
-    i, rest = 0, tokens[3:]
-    current = _current_branch(cwd)
-    while i < len(rest):
-        t = rest[i]
-        if t in _GH_BOOL:
-            i += 1
-        # T1018: --head only as the current branch (never another branch or
-        # `owner:branch`); _nothing_to_push then checks origin holds its HEAD.
-        elif t in ("--head", "-H") and i + 1 < len(rest):
-            if not current or rest[i + 1] != current:
-                _WHY[0] = "gh pr create --head naming a branch other than the current one"
-                return False
-            i += 2
-        elif t.startswith("--head="):
-            if not current or t.split("=", 1)[1] != current:
-                _WHY[0] = "gh pr create --head naming a branch other than the current one"
-                return False
-            i += 1
-        elif t in _GH_VALUED and i + 1 < len(rest):
-            if t in ("-F", "--body-file") and not _temp_md(os.path.join(cwd, rest[i + 1])):
-                return False
-            i += 2
-        elif t.startswith("--") and "=" in t and t.split("=", 1)[0] in _GH_VALUED:
-            if t.startswith("--body-file=") and not _temp_md(os.path.join(cwd, t.split("=", 1)[1])):
-                return False
-            i += 1
-        else:
-            return False
-    return True
-
-
 def _temp_md(path: str) -> bool:
     """A body file gh posts into a public PR: only an existing .md file in the
     temp folder, where create-pr writes it (`-F .env` or `-F -` asks). Resolved
@@ -529,24 +603,6 @@ _PUSH_CONFIG_OK = {"remote.origin.url", "remote.origin.fetch", "remote.origin.gh
                    "remote.origin.prune", "push.default", "push.autosetupremote"}
 # push.default upstream/tracking sends `<name>` to the branch it tracks (main).
 _PUSH_DEFAULT_OK = {"simple", "current", "matching", "nothing"}
-
-
-def _unquoted_expansion(command: str) -> bool:
-    """A brace, glob or tilde outside quotes: bash expands it after the hook has
-    read the words (`-t {x,-R,evil/r}` runs as `-t x -R evil/r`)."""
-    quote, escaped = "", False
-    for ch in command:
-        if escaped:
-            escaped = False
-        elif ch == "\\" and quote != "'":
-            escaped = True
-        elif quote:
-            quote = "" if ch == quote else quote
-        elif ch in "'\"":
-            quote = ch
-        elif ch in "{}*?[]~":
-            return True
-    return False
 
 
 def _is_local_branch(name: str, cwd: str) -> bool:
@@ -588,20 +644,14 @@ def _origin_is_plain(cwd: str) -> bool:
         return False
 
 
-def _nothing_to_push(command: str, cwd: str) -> bool:
-    """True when `gh pr create` would push nothing: the current branch is one
-    the gate pushes (_pushable) and HEAD is what origin/<same name> holds
-    (pushed with or without -u)."""
-
-    def git(*args: str) -> str:
-        return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
-                              timeout=2, check=True).stdout.strip()
+def _origin_head(cwd: str) -> str:
+    """The branch origin's HEAD names locally (`main`), or ""."""
     try:
-        branch = git("symbolic-ref", "--short", "HEAD")
-        return _pushable(branch, cwd, pushing=False) \
-            and git("rev-parse", "HEAD") == git("rev-parse", f"refs/remotes/origin/{branch}")
+        out = subprocess.run(["git", "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], cwd=cwd,
+                             capture_output=True, text=True, timeout=2).stdout.strip()
     except (OSError, subprocess.SubprocessError):
-        return False
+        return ""
+    return out.removeprefix("origin/")
 
 
 def _current_branch(cwd: str) -> str | None:
@@ -741,7 +791,7 @@ def _decision() -> tuple[str, str] | None:
     verdict = decide(command, cwd=envelope.get("cwd"), root=os.environ.get("CLAUDE_PROJECT_DIR"))
     if verdict == "allow":
         return verdict, "a ticket-branch step an unattended run may take"
-    if verdict == "ask":
+    if verdict in ("ask", "deny"):
         return verdict, f"push gate: {_WHY[0]} (hooks/forge/ticket-branch-guard.py)"
     return None
 

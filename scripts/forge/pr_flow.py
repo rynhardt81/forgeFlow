@@ -1,0 +1,243 @@
+"""`forge pr open` and `forge restack` (T1024): the routine git and PR steps of
+an unattended run, each one command with its safety checks inside.
+
+The push gate (hooks/forge/ticket-branch-guard.py) denies the hand-written
+forms (`gh pr create`, a force push or `git rebase --onto` of a ticket branch)
+and names these commands. A push made here never reaches that hook, so the
+hook's own checks run first, imported from it: a ticket branch the gate would
+push, an origin that pushes where it fetches. Every git and gh call is an
+argv list, never a shell; every ref is spelled in full.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import registry_ops as ops
+
+# .claude/scripts/forge/ -> .claude/hooks/forge/ (an install); scripts/forge/ -> hooks/forge/ (this repo)
+_GUARD = Path(__file__).resolve().parents[2] / "hooks" / "forge" / "ticket-branch-guard.py"
+_TASK_ID = re.compile(r"(?<![A-Za-z0-9])[Tt][0-9]+")  # as forge merge reads it
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _gate():
+    spec = importlib.util.spec_from_file_location("forge_push_gate", _GUARD)
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    return gate
+
+
+def _run(cwd: Path, *argv: str, check: bool = True) -> str:
+    try:
+        proc = subprocess.run(list(argv), cwd=cwd, capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"{' '.join(argv[:3])} failed: {exc}") from exc
+    if check and proc.returncode:
+        raise ValueError(f"{' '.join(argv[:3])} failed: {(proc.stderr or proc.stdout).strip()[-500:]}")
+    return proc.stdout.strip()
+
+
+def _git(cwd: Path, *a: str, check: bool = True) -> str:
+    return _run(cwd, "git", *a, check=check)
+
+
+def _gh_json(cwd: Path, *a: str):
+    try:
+        return json.loads(_run(cwd, "gh", *a))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"gh {' '.join(a[:2])} did not return JSON") from exc
+
+
+def _origin_sha(cwd: Path, branch: str) -> str:
+    """The commit origin holds for refs/heads/<branch>, asked of origin itself
+    (never a local tracking ref the caller can move); "" when it has none."""
+    for line in _git(cwd, "ls-remote", "origin", f"refs/heads/{branch}").splitlines():
+        sha, _, ref = line.partition("\t")
+        if ref == f"refs/heads/{branch}":
+            return sha.lower()
+    return ""
+
+
+def _repo_root(project_root: Path) -> Path:
+    top = _git(project_root, "rev-parse", "--show-toplevel", check=False)
+    if not top or Path(top).resolve() != project_root.resolve():
+        raise ValueError("run it from the project's own repo root")
+    return project_root
+
+
+def _ticket_branch(gate, name: str, root: Path) -> None:
+    """A branch the push gate itself would push: feature/, fix/ or chore/, a
+    local branch (not a tag or symref), not main, master or origin's HEAD."""
+    if not re.fullmatch(gate._BRANCH, name) or not gate._pushable(name, str(root)):
+        raise ValueError(f"{name!r} is not a ticket branch the push gate pushes (feature/, fix/ or chore/; "
+                         "a local branch; not main, master or origin's default)")
+
+
+def _tasks_named(text: str) -> list[str]:
+    return sorted({t.upper() for t in _TASK_ID.findall(text)})
+
+
+def pr_open(project_root: Path, task: str | None, base: str, title: str, body_file: str,
+            branch: str | None = None) -> int:
+    """Push the ticket branch to origin if origin lacks its head, check origin
+    holds it, open its PR (or find the one already open), record
+    `forge task pr`, and print what the build would otherwise look up."""
+    gate = _gate()
+    root = _repo_root(project_root)
+    branch = branch or gate._current_branch(str(root)) or ""
+    _ticket_branch(gate, branch, root)
+    if not gate._origin_is_plain(str(root)):
+        raise ValueError("origin has a second push URL, a URL rewrite or a push setting the push gate does not allow")
+    if not re.fullmatch(gate._NAME, base) or base == branch or not _origin_sha(root, base):
+        raise ValueError(f"base {base!r} is not another branch on origin")
+    if not gate._temp_md(body_file):
+        raise ValueError("the body file must be an existing .md file in the temp folder (create-pr writes it there)")
+    registry = root / "docs" / "tasks" / "registry.json"
+    if task:
+        task = task.upper()
+        if task not in _tasks_named(f"{branch} {title}"):
+            raise ValueError(f"{task} is not in the PR title or branch name (forge merge reads it there)")
+        ops.find_task(ops.load_registry(registry), task)  # exists, or raises
+    head = _git(root, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}").lower()
+    if _origin_sha(root, branch) != head:
+        # Never a force push: origin moving on means someone else pushed.
+        _git(root, "push", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
+    if _origin_sha(root, branch) != head:
+        raise ValueError(f"origin does not hold {branch} at {head[:7]} after the push")
+    found = _gh_json(root, "pr", "list", f"--head={branch}", "--state=open", "--json=number,url,baseRefName")
+    if found:
+        pr, made = found[0], False
+    else:
+        _run(root, "gh", "pr", "create", f"--base={base}", f"--head={branch}", f"--title={title}",
+             f"--body-file={body_file}")
+        pr, made = _gh_json(root, "pr", "view", branch, "--json=number,url,baseRefName"), True
+    status = ""
+    if task:
+        if ops.find_task(ops.load_registry(registry), task).get("status") == "in_progress":
+            ops.pr_task(registry, root, task)
+        status = f"; {task} {ops.find_task(ops.load_registry(registry), task).get('status')}"
+    note = "opened" if made else f"already open (base {pr.get('baseRefName')}; not changed)"
+    print(f"PR #{pr.get('number')} {note}: {pr.get('url')}")
+    print(f"origin {branch} = {head[:7]} (pushed head){status}")
+    return 0
+
+
+def _open_prs_on(root: Path, branch: str) -> list[dict]:
+    return _gh_json(root, "pr", "list", f"--base={branch}", "--state=open", "--limit=100",
+                    "--json=number,headRefName,headRefOid,isCrossRepository")
+
+
+def _worktree_of(root: Path, branch: str) -> Path | None:
+    path = None
+    for line in _git(root, "worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            path = Path(line[9:])
+        elif line == f"branch refs/heads/{branch}":
+            return path
+    return None
+
+
+def _rebase_onto(cwd: Path, onto: str, upstream: str, what: str) -> None:
+    proc = subprocess.run(["git", "rebase", "--quiet", "--onto", onto, upstream], cwd=cwd,
+                          capture_output=True, text=True, timeout=300)
+    if proc.returncode:
+        subprocess.run(["git", "rebase", "--abort"], cwd=cwd, capture_output=True, timeout=60)
+        raise ValueError(f"rebasing {what} onto {onto[:7]} stopped (a conflict?); aborted, nothing pushed: "
+                         "stop and tell the owner")
+
+
+def _rebase(root: Path, name: str, old: str, upstream: str, onto: str) -> str:
+    """`name`'s commits after `upstream`, replayed onto `onto`: in the worktree
+    that has it checked out (which must be clean), else in a throwaway one.
+    Returns the new tip."""
+    local = _git(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}^{{commit}}", check=False).lower()
+    if local and local != old:
+        raise ValueError(f"local {name} is at {local[:7]}, not the PR's head {old[:7]}: push or reset it first")
+    where = _worktree_of(root, name)
+    if where:
+        if _git(where, "status", "--porcelain", "--untracked-files=no"):
+            raise ValueError(f"{where} has {name} checked out with uncommitted changes: commit or stash them first")
+        _rebase_onto(where, onto, upstream, name)
+        return _git(where, "rev-parse", "HEAD").lower()
+    scratch = Path(tempfile.mkdtemp(prefix="forge-restack-"))
+    try:
+        _git(root, "worktree", "add", "-q", "--detach", str(scratch / "wt"), old)
+        _rebase_onto(scratch / "wt", onto, upstream, name)
+        new = _git(scratch / "wt", "rev-parse", "HEAD").lower()
+    finally:
+        _git(root, "worktree", "remove", "--force", str(scratch / "wt"), check=False)
+        shutil.rmtree(scratch, ignore_errors=True)
+        _git(root, "worktree", "prune", check=False)
+    if local:
+        _git(root, "update-ref", f"refs/heads/{name}", new, old)
+    return new
+
+
+def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
+    """After PR `pr_id` merged: retarget every open PR based on its branch to
+    its base (before that branch is deleted, so GitHub does not close them),
+    rebase each onto the new base and force-push it with a lease on the exact
+    commit origin holds, then the PRs stacked on those, in order; delete the
+    merged branch; complete the merged tickets. Stops at the first problem."""
+    gate = _gate()
+    root = _repo_root(project_root)
+    if not re.fullmatch(r"[1-9][0-9]*", str(pr_id)):
+        raise ValueError("the PR must be given by its number")
+    merged = merged or _gh_json(root, "pr", "view", str(pr_id),
+                                "--json=state,baseRefName,headRefName,headRefOid,title,isCrossRepository")
+    if merged.get("state") != "MERGED":
+        raise ValueError(f"PR {pr_id} is not merged")
+    head, base = str(merged.get("headRefName") or ""), str(merged.get("baseRefName") or "")
+    tip = str(merged.get("headRefOid") or "").lower()
+    if not _SHA.fullmatch(tip) or merged.get("isCrossRepository") or not re.fullmatch(gate._NAME, head):
+        raise ValueError(f"PR {pr_id} is not a branch of this repo with a full head commit id")
+    default = _git(root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD", check=False)
+    _git(root, "fetch", "-q", "origin")
+    onto = _origin_sha(root, base)
+    if not onto:
+        raise ValueError(f"origin has no {base}")
+    # (branch the PRs are based on, its old tip, its new tip, base to retarget them to or None)
+    queue = [(head, tip, onto, base)]
+    while queue:
+        parent, parent_old, parent_new, retarget = queue.pop(0)
+        for child in _open_prs_on(root, parent):
+            name, old, number = str(child.get("headRefName") or ""), str(child.get("headRefOid") or "").lower(), \
+                child.get("number")
+            if child.get("isCrossRepository") or not re.fullmatch(gate._BRANCH, name) \
+                    or name in gate._DEFAULT_NAMES or f"origin/{name}" == default or not _SHA.fullmatch(old):
+                raise ValueError(f"PR #{number} ({name}) is not a ticket branch of this repo: restack it by hand "
+                                 "with the owner")
+            if retarget:  # first, while the merged branch still exists
+                _run(root, "gh", "pr", "edit", str(number), f"--base={retarget}")
+            if _origin_sha(root, name) != old:
+                raise ValueError(f"origin's {name} is not PR #{number}'s head {old[:7]}: not force-pushing")
+            new = _rebase(root, name, old, parent_old, parent_new)
+            if new != old:
+                _git(root, "push", f"--force-with-lease=refs/heads/{name}:{old}", "origin",
+                     f"{new}:refs/heads/{name}")
+                if _origin_sha(root, name) != new:
+                    raise ValueError(f"origin does not hold {name} at {new[:7]} after the push")
+            diff = _git(root, "diff", "--shortstat", old, new) or "tree identical"
+            print(f"PR #{number} {name}: {old[:7]} -> {new[:7]}" + (f", based on {retarget}" if retarget else "")
+                  + f"; vs its reviewed head: {diff}")
+            queue.append((name, old, new, None))
+    if re.fullmatch(gate._BRANCH, head) and _origin_sha(root, head) == tip and not _open_prs_on(root, head):
+        _git(root, "push", f"--force-with-lease=refs/heads/{head}:{tip}", "origin", f":refs/heads/{head}")
+        print(f"deleted merged branch {head} on origin")
+    registry = root / "docs" / "tasks" / "registry.json"
+    for task in _tasks_named(f"{head} {merged.get('title') or ''}"):
+        try:
+            status = ops.find_task(ops.load_registry(registry), task).get("status")
+        except (ops.RegistryOpError, FileNotFoundError):
+            continue
+        if status in ("in_progress", "pr_pending"):
+            _, unblocked = ops.complete_task(registry, root, task)
+            print(f"completed {task}" + (f"; unblocked: {', '.join(unblocked)}" if unblocked else ""))
+    return 0

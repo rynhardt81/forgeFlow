@@ -1,0 +1,337 @@
+"""T1024: `forge pr open` and `forge restack`, the routine PR steps as one
+command each (the push gate denies the hand-written forms).
+
+`gh` is a fake on PATH that keeps the PRs in a JSON file and reads each PR's
+head from a local bare origin, as GitHub does; git is real.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+FORGE = Path(__file__).resolve().parents[2] / "scripts" / "forge" / "forge.py"
+
+FAKE_GH = r'''#!/usr/bin/env python3
+import json, os, subprocess, sys
+path, origin = os.environ["FAKE_GH_STATE"], os.environ["FAKE_GH_ORIGIN"]
+st = json.load(open(path))
+args = sys.argv[1:]
+with open(os.environ["FAKE_GH_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\n")
+def opt(name):
+    for a in args:
+        if a.startswith(f"--{name}="):
+            return a.split("=", 1)[1]
+    return args[args.index(f"--{name}") + 1] if f"--{name}" in args else None
+def tip(branch):
+    return subprocess.run(["git", "--git-dir", origin, "rev-parse", "-q", "--verify", f"refs/heads/{branch}"],
+                          capture_output=True, text=True).stdout.strip()
+def full(pr):
+    return {"isCrossRepository": False, **pr, "headRefOid": pr.get("headRefOid") or tip(pr["headRefName"]),
+            "url": f"https://example.invalid/pr/{pr['number']}"}
+def save():
+    json.dump(st, open(path, "w"))
+if args[:2] == ["pr", "list"]:
+    print(json.dumps([full(p) for p in st["prs"] if p["state"] == "OPEN"
+                      and opt("head") in (None, p["headRefName"]) and opt("base") in (None, p["baseRefName"])]))
+elif args[:2] == ["pr", "create"]:
+    n = len(st["prs"]) + 1
+    st["prs"].append({"number": n, "state": "OPEN", "headRefName": opt("head"), "baseRefName": opt("base"),
+                      "title": opt("title")})
+    save()
+    print(f"https://example.invalid/pr/{n}")
+elif args[:2] == ["pr", "view"]:
+    print(json.dumps(full(next(p for p in st["prs"] if args[2] in (str(p["number"]), p["headRefName"])))))
+elif args[:2] == ["pr", "edit"]:
+    pr = next(p for p in st["prs"] if str(p["number"]) == args[2])
+    st.setdefault("edits", []).append({"pr": pr["number"], "from": pr["baseRefName"], "to": opt("base"),
+                                       "old_base_on_origin": bool(tip(pr["baseRefName"]))})
+    pr["baseRefName"] = opt("base")
+    save()
+else:
+    sys.exit(4)
+'''
+
+T1, T2, T3 = "feature/T101-sign-in", "feature/T102-sign-out", "feature/T103-audit"
+
+
+def git(cwd: Path, *a: str) -> str:
+    return subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", *a], cwd=cwd, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def commit(repo: Path, path: str, text: str) -> str:
+    (repo / path).write_text(text)
+    git(repo, "add", path)
+    git(repo, "commit", "-q", "-m", f"change {path}")
+    return git(repo, "rev-parse", "HEAD")
+
+
+class Project:
+    def __init__(self, base: Path):
+        base = Path(os.path.realpath(base))
+        self.base, self.origin, self.work = base, base / "origin.git", base / "work"
+        git(base, "init", "-q", "--bare", str(self.origin))
+        git(base, "init", "-q", "-b", "main", str(self.work))
+        (self.work / "docs" / "tasks").mkdir(parents=True)
+        (self.work / "docs" / "tasks" / "registry.json").write_text(json.dumps({"epics": [], "tasks": [
+            {"id": t, "epic": "E01", "name": t, "status": "in_progress", "category": ""}
+            for t in ("T101", "T102", "T103")]}))
+        (self.work / ".gitignore").write_text("docs/tasks/\n")  # task state stays out of the tree here
+        commit(self.work, "README.md", "x\n")
+        git(self.work, "remote", "add", "origin", str(self.origin))
+        git(self.work, "push", "-q", "-u", "origin", "main")
+        git(self.work, "remote", "set-head", "origin", "main")
+        bin_dir = base / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "gh").write_text(FAKE_GH)
+        (bin_dir / "gh").chmod((bin_dir / "gh").stat().st_mode | stat.S_IEXEC)
+        self.state, self.log = base / "gh.json", base / "gh.log"
+        self.state.write_text(json.dumps({"prs": []}))
+        self.log.write_text("")
+        self.body = base / "pr.md"  # pytest's tmp_path is in the temp folder, where create-pr writes it
+        self.body.write_text("body\n")
+        self.env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                    "CLAUDE_PROJECT_DIR": str(self.work), "FAKE_GH_STATE": str(self.state),
+                    "FAKE_GH_ORIGIN": str(self.origin), "FAKE_GH_LOG": str(self.log),
+                    "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@b", "GIT_COMMITTER_NAME": "a",
+                    "GIT_COMMITTER_EMAIL": "a@b"}
+
+    def forge(self, *a: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(FORGE), *a], cwd=self.work, env=self.env, capture_output=True,
+                              text=True, timeout=120)
+
+    def gh_state(self) -> dict:
+        return json.loads(self.state.read_text())
+
+    def gh_calls(self) -> list[list[str]]:
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def on_origin(self, branch: str) -> str:
+        return subprocess.run(["git", "--git-dir", str(self.origin), "rev-parse", "-q", "--verify",
+                               f"refs/heads/{branch}"], capture_output=True, text=True).stdout.strip()
+
+    def status(self, task: str) -> str:
+        reg = json.loads((self.work / "docs" / "tasks" / "registry.json").read_text())
+        return next(t for t in reg["tasks"] if t["id"] == task)["status"]
+
+
+@pytest.fixture
+def project(tmp_path):
+    return Project(tmp_path)
+
+
+def open_pr(p: Project, task: str, base: str) -> subprocess.CompletedProcess:
+    return p.forge("pr", "open", task, "--base", base, "--title", f"feat: x ({task})", "--body-file", str(p.body))
+
+
+# --- forge pr open -------------------------------------------------------------------------
+
+def test_pr_open_pushes_opens_and_records(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    head = commit(project.work, "a.txt", "a\n")
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode == 0, proc.stderr
+    assert project.on_origin(T1) == head
+    [pr] = project.gh_state()["prs"]
+    assert (pr["headRefName"], pr["baseRefName"]) == (T1, "main")
+    assert "PR #1 opened: https://example.invalid/pr/1" in proc.stdout and head[:7] in proc.stdout
+    assert project.status("T101") == "pr_pending" and "T101 pr_pending" in proc.stdout
+
+
+def test_pr_open_again_pushes_the_fix_and_opens_no_second_pr(project):
+    """A review fix (trial 3 #311): push it, keep the one PR."""
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    assert open_pr(project, "T101", "main").returncode == 0
+    fix = commit(project.work, "a.txt", "a2\n")
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode == 0, proc.stderr
+    assert project.on_origin(T1) == fix and "already open" in proc.stdout
+    assert len(project.gh_state()["prs"]) == 1
+
+
+@pytest.mark.parametrize("branch", ["main", "release/1.2", "T101-no-prefix"])
+def test_pr_open_refuses_anything_but_a_ticket_branch(project, branch):
+    if branch != "main":
+        git(project.work, "switch", "-q", "-c", branch)
+    commit(project.work, "a.txt", "a\n")
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode != 0 and "not a ticket branch" in proc.stderr, proc.stderr
+    assert project.on_origin("main") != git(project.work, "rev-parse", "HEAD")  # nothing pushed
+    assert not project.on_origin(branch) or branch == "main"
+    assert not any(c[:2] == ["pr", "create"] for c in project.gh_calls())
+
+
+def test_pr_open_refuses_another_branch_named_main(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    proc = project.forge("pr", "open", "--branch", "main", "--base", "main", "--title", "x",
+                         "--body-file", str(project.body))
+    assert proc.returncode != 0 and "not a ticket branch" in proc.stderr
+
+
+def test_pr_open_refuses_an_origin_that_pushes_elsewhere(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    git(project.base, "init", "-q", "--bare", "evil.git")
+    git(project.work, "config", "remote.origin.pushurl", str(project.base / "evil.git"))
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode != 0 and "push URL" in proc.stderr
+    assert not project.on_origin(T1)
+    assert not subprocess.run(["git", "--git-dir", str(project.base / "evil.git"), "for-each-ref"],
+                              capture_output=True, text=True).stdout
+
+
+@pytest.mark.parametrize("body", [".env", "notes.txt"])
+def test_pr_open_posts_only_a_temp_md_body(project, body):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    (project.work / body).write_text("SECRET=1\n")
+    proc = project.forge("pr", "open", "T101", "--base", "main", "--title", "feat: x (T101)",
+                         "--body-file", str(project.work / body))
+    assert proc.returncode != 0 and "body file" in proc.stderr and not project.on_origin(T1)
+
+
+def test_pr_open_needs_the_task_in_the_title_or_branch(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    proc = project.forge("pr", "open", "T102", "--base", "main", "--title", "feat: x", "--body-file",
+                         str(project.body))
+    assert proc.returncode != 0 and "T102 is not in the PR title" in proc.stderr and not project.on_origin(T1)
+
+
+# --- forge restack ---------------------------------------------------------------------------
+
+def stack(p: Project) -> dict[str, str]:
+    """main <- T101 <- T102 <- T103, each pushed with an open PR (#1, #2, #3)."""
+    tips = {}
+    for branch, task, base, f in ((T1, "T101", "main", "a.txt"), (T2, "T102", T1, "b.txt"),
+                                  (T3, "T103", T2, "c.txt")):
+        git(p.work, "switch", "-q", "-c", branch)
+        tips[branch] = commit(p.work, f, f"{f}\n")
+        assert open_pr(p, task, base).returncode == 0
+    git(p.work, "switch", "-q", "main")
+    return tips
+
+
+def squash_merge(p: Project, number: int, branch: str) -> None:
+    """What GitHub does on a squash merge: one new commit on main; PR state MERGED."""
+    git(p.work, "merge", "-q", "--squash", branch)
+    git(p.work, "commit", "-q", "-m", f"squash #{number}")
+    git(p.work, "push", "-q", "origin", "main")
+    st = p.gh_state()
+    pr = next(x for x in st["prs"] if x["number"] == number)
+    pr.update(state="MERGED", headRefOid=p.on_origin(branch))
+    p.state.write_text(json.dumps(st))
+
+
+def test_restack_retargets_before_deleting_and_rebases_the_stack(project):
+    tips = stack(project)
+    squash_merge(project, 1, T1)
+    proc = project.forge("restack", "1")
+    assert proc.returncode == 0, proc.stderr
+    st = project.gh_state()
+    assert [(e["pr"], e["to"], e["old_base_on_origin"]) for e in st["edits"]] == [(2, "main", True)]
+    assert [p["state"] for p in st["prs"]] == ["MERGED", "OPEN", "OPEN"]
+    assert not project.on_origin(T1)                                   # deleted after the retarget
+    new2, new3 = project.on_origin(T2), project.on_origin(T3)
+    assert git(project.work, "rev-parse", f"{new2}^") == project.on_origin("main")
+    assert git(project.work, "rev-parse", f"{new3}^") == new2
+    assert new2 != tips[T2] and new3 != tips[T3]
+    assert git(project.work, "rev-parse", T2) == new2                  # the local branch follows
+    assert "tree identical" in proc.stdout and "deleted merged branch" in proc.stdout
+    assert project.status("T101") == "completed"
+
+
+def test_restack_force_pushes_only_with_a_lease_on_origins_commit(project):
+    """Someone pushes T102 while it is rebased: the lease keeps their commit."""
+    stack(project)
+    squash_merge(project, 1, T1)
+    racer = project.base / "racer"
+    git(project.base, "clone", "-q", str(project.origin), str(racer))
+    git(racer, "switch", "-q", T2)
+    hook = project.work / ".git" / "hooks" / "post-rewrite"
+    hook.write_text(f"#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\ncd {racer} && echo r > r.txt && git add r.txt && "
+                    "git -c user.email=a@b -c user.name=a commit -qm race && git push -q origin HEAD\n")
+    hook.chmod(0o755)
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "push" in proc.stderr, proc.stdout + proc.stderr
+    assert project.on_origin(T2) == git(racer, "rev-parse", "HEAD")    # their push stands
+    assert "r.txt" in git(racer, "show", "--stat", "HEAD")
+
+
+def test_restack_refuses_when_origin_is_not_the_reviewed_head(project):
+    stack(project)
+    squash_merge(project, 1, T1)
+    st = project.gh_state()
+    st["prs"][1]["headRefOid"] = "0" * 40  # GitHub's head is not what origin holds
+    project.state.write_text(json.dumps(st))
+    before = project.on_origin(T2)
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "is not PR #2's head" in proc.stderr
+    assert project.on_origin(T2) == before
+
+
+@pytest.mark.parametrize("head", ["main", "release/1.2"])
+def test_restack_never_force_pushes_main_or_a_non_ticket_branch(project, head):
+    stack(project)
+    squash_merge(project, 1, T1)
+    git(project.work, "push", "-q", "origin", f"{T1}:refs/heads/{head}") if head != "main" else None
+    st = project.gh_state()
+    st["prs"].append({"number": 9, "state": "OPEN", "headRefName": head, "baseRefName": T1, "title": "x"})
+    st["prs"][1]["baseRefName"] = "other"  # keep #2 out of the way
+    project.state.write_text(json.dumps(st))
+    before = project.on_origin(head)
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "not a ticket branch" in proc.stderr
+    assert project.on_origin(head) == before and project.on_origin(T1)  # nothing pushed or deleted
+
+
+def test_restack_leaves_a_branch_without_an_open_pr(project):
+    stack(project)
+    st = project.gh_state()
+    st["prs"][2]["state"] = "CLOSED"  # T103's PR closed: its branch is not touched
+    project.state.write_text(json.dumps(st))
+    t3 = project.on_origin(T3)
+    squash_merge(project, 1, T1)
+    assert project.forge("restack", "1").returncode == 0
+    assert project.on_origin(T3) == t3
+
+
+def test_restack_refuses_a_dirty_worktree(project):
+    stack(project)
+    squash_merge(project, 1, T1)
+    git(project.work, "switch", "-q", T2)
+    (project.work / "b.txt").write_text("unsaved\n")
+    before = project.on_origin(T2)
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "uncommitted changes" in proc.stderr
+    assert project.on_origin(T2) == before and (project.work / "b.txt").read_text() == "unsaved\n"
+
+
+def test_restack_stops_on_a_conflict_and_pushes_nothing(project):
+    stack(project)
+    git(project.work, "switch", "-q", "main")
+    commit(project.work, "b.txt", "main's own b\n")  # T102 adds b.txt too: a conflict
+    git(project.work, "push", "-q", "origin", "main")
+    squash_merge(project, 1, T1)
+    before = project.on_origin(T2)
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "aborted, nothing pushed" in proc.stderr
+    assert project.on_origin(T2) == before
+    assert not git(project.work, "worktree", "list", "--porcelain").count("forge-restack")
+
+
+def test_restack_refuses_a_pr_that_is_not_merged(project):
+    stack(project)
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "not merged" in proc.stderr
+    assert not any(c[:2] == ["pr", "edit"] for c in project.gh_calls())
