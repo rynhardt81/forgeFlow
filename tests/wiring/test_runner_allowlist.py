@@ -149,7 +149,7 @@ def decide(cmd: str) -> str:
     for v in ("deny", "ask"):
         if v in verdicts:
             return v
-    if edit_guard.decide(cmd, _pushed_ticket_branch()):  # T1017: shell file writes are refused
+    if edit_guard.decide(cmd, "/srv/forge-project"):  # T1017: shell writes refused (a non-temp cwd)
         return "deny"
     hook = guard.decide(cmd, cwd=_pushed_ticket_branch())
     if hook:

@@ -731,3 +731,15 @@ def test_forge_cli_exemption_reads_the_raw_words_and_known_subcommands(tmp_path,
 def test_forge_cli_loop_subcommands_and_real_redirects_stay_allowed(tmp_path, args):
     _forge_repo(tmp_path)
     assert verdict(f"{FORGE_CLI} {args}") == "allow", args
+
+
+@pytest.mark.parametrize("cmd", ["git push", "git push -u origin", "git push -u origin feature/T1-x",
+                                 "git push origin T104-x", "gh pr create --fill"])
+def test_the_push_gates_routine_forms_pass_damage_control(cmd):
+    """T1017: the push gate decides these; damage-control must not ask on them too."""
+    assert verdict(cmd) == "allow", cmd
+
+
+@pytest.mark.parametrize("cmd", ["git push --force origin feature/x", "git push -f"])
+def test_force_pushes_still_stop_in_damage_control(cmd):
+    assert verdict(cmd) != "allow", cmd

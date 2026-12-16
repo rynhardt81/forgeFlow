@@ -20,6 +20,9 @@ _spec = importlib.util.spec_from_file_location("script_edit_guard", HOOK)
 guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guard)
 TMP = tempfile.gettempdir()
+# A fixed project folder outside every temp folder: a checkout under /tmp (a
+# mutation worktree) would make every relative write a temp write.
+PROJECT = "/srv/forge-project"
 
 REFUSED = [
     "cat > src/a.ts <<'EOF'\nx\nEOF", "cat <<EOF > src/a.ts\nx\nEOF", "cat >> notes.md", "cat a b > c",
@@ -57,25 +60,25 @@ PASSED = [
     "git commit -m 'feat: tee out.txt and sed -i'",
     f"cat > {TMP}/pr-body.md <<'EOF'\nbody\nEOF", "cat > /tmp/x.md <<'EOF'\nx\nEOF",
     "echo x | tee /dev/stderr", "sed -i s/a/b/ /tmp/f", "python3 -c \"open('/tmp/x','w')\"",
-    "perl -ne 'print if /x/' f", "perl -Mlib -e 'print 1'", "cat <<< 'x'", "git log --oneline > /dev/null",
+    "perl -ne 'print if /x/' f", "perl -Mlib -e 'print 1'", "perl -version", "echo x | tee /dev/tty", "cat <<< 'x'", "git log --oneline > /dev/null",
     "echo 'unterminated", "tee", "python3 -m pytest -q", "python3 .claude/scripts/forge/forge.py clean",
 ]
 
 
 @pytest.mark.parametrize("cmd", REFUSED)
 def test_shell_writes_are_refused_with_the_message(cmd):
-    reason = guard.decide(cmd, str(ROOT))
+    reason = guard.decide(cmd, PROJECT)
     assert reason and "edit files with the Edit or Write tool" in reason, cmd
 
 
 @pytest.mark.parametrize("cmd", PASSED)
 def test_reads_and_temp_writes_pass(cmd):
-    assert guard.decide(cmd, str(ROOT)) is None, cmd
+    assert guard.decide(cmd, PROJECT) is None, cmd
 
 
 def test_a_relative_target_counts_from_the_call_cwd():
     assert guard.decide("cat > x.md", TMP) is None
-    assert guard.decide("cat > x.md", str(ROOT))
+    assert guard.decide("cat > x.md", PROJECT)
 
 
 def run(stdin: str) -> subprocess.CompletedProcess:
@@ -83,14 +86,14 @@ def run(stdin: str) -> subprocess.CompletedProcess:
 
 
 def test_the_hook_denies_through_the_envelope():
-    proc = run(json.dumps({"tool_name": "Bash", "cwd": str(ROOT), "tool_input": {"command": "sed -i s/a/b/ f"}}))
+    proc = run(json.dumps({"tool_name": "Bash", "cwd": PROJECT, "tool_input": {"command": "sed -i s/a/b/ f"}}))
     out = json.loads(proc.stdout)["hookSpecificOutput"]
     assert proc.returncode == 0 and out["permissionDecision"] == "deny"
     assert "Edit or Write tool" in out["permissionDecisionReason"]
 
 
 @pytest.mark.parametrize("stdin", ["", "not json", json.dumps({"tool_input": {"command": 7}}),
-                                   json.dumps({"tool_input": {"command": "cat f"}, "cwd": str(ROOT)})])
+                                   json.dumps({"tool_input": {"command": "cat f"}, "cwd": PROJECT})])
 def test_it_fails_open(stdin):
     proc = run(stdin)
     assert proc.returncode == 0 and proc.stdout == ""
@@ -111,7 +114,7 @@ def test_the_loop_documents_no_shell_write():
             if line.lstrip().startswith("```"):
                 fence = not fence
             elif fence:
-                assert guard.decide(line.strip(), str(ROOT)) is None, (f, line)
+                assert guard.decide(line.strip(), PROJECT) is None, (f, line)
 
 
 if os.name == "nt":  # pragma: no cover
