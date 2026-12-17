@@ -10,7 +10,7 @@ commands only, paths and names neutral. Every prompt the owner answered in
 that run now passes (2), is a deny naming a forge command (23) or one of the
 owner's merges (3), or is one of two `$( )` commands beside git (`$` asks: it
 can spell a hidden push). T1027: the owner's merges are denies naming `forge
-merge` now (it merges a tier-3 PR only on the owner's own go-ahead).
+merge` now (a tier-3 PR stays the owner's, with the command forge merge prints).
 """
 
 from __future__ import annotations

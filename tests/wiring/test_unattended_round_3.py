@@ -177,10 +177,7 @@ def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     "git status; > \"/tmp/a b\" alias rg=eval\nrg 'x$'",
 ])
 def test_a_dollar_that_can_expand_still_asks(repo, cmd):
-    # T1027: a forge call carrying "$@" outside the exact shorthand denies (its
-    # subcommand is not written out), which is stricter than the ask.
-    want = "deny" if 'forge.py "$@" $X' in cmd else "ask"
-    assert decide(cmd, repo) == want, cmd
+    assert decide(cmd, repo) == "ask", cmd
 
 
 @pytest.mark.parametrize("shell", ["bash", "zsh"])

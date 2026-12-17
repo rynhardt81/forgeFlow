@@ -34,12 +34,10 @@ checks inside: `gh pr create`/`gh pr new` run as a command (`forge pr open`);
 a force push (-f, --force, --force-with-lease, +<branch>) of a ticket branch
 to origin, or `git rebase --onto` (`forge restack`); the forge CLI beside a
 `cd` or from outside the project root; a ticket-branch push in a chain the
-gate asks on. T1027: `gh pr merge` in any form (`forge merge`); `rm
-AGENTS.md` (`forge clean --scratch`); and `go-ahead` as a word or in a
-command running forge or an interpreter, a forge subcommand not written
-out, or a path into `.git/forge…`: the owner's go-ahead is
-theirs alone (`!` or their own terminal, which no hook sees). A deny costs
-no owner time; the build reads it and switches.
+gate asks on. T1027: `gh pr merge` in any form (`forge merge` for tier 1–2;
+a PR a person merges is the owner's, with the command forge merge prints);
+`rm AGENTS.md` (`forge clean --scratch`). A deny costs no owner time; the
+build reads it and switches.
 A push to main, master, origin's HEAD or another remote is never one of
 these shapes, so it still asks.
 Asks (fail closed) for the forms it recognises: a command that names `git`
@@ -343,13 +341,11 @@ _OPEN = (f"open or update a PR with `{_FORGE} pr open <T###> --base <target> --t
          "one) and records forge task pr")
 _RESTACK = (f"after a PR merged, `{_FORGE} restack <merged PR>` retargets, rebases and force-pushes (with a "
             "lease) every PR stacked on it, then deletes its branch; forge merge runs it itself")
-# T1027: the merge, and the owner's go-ahead it needs when a person merges.
-_MERGE = (f"merge with `{_FORGE} merge <N> --task <T###> --base <target>`: it looks up the full head, merges "
-          "only at it once the checks pass, and restacks; a PR a person merges needs the owner's own go-ahead "
-          "first, which only the owner gives (forge merge prints it for them)")
-_GO_AHEAD = (f"the build never runs `forge go-ahead` or touches its record: it is the owner's, typed by them (with ! "
-             f"or in their own terminal); tell the owner the PR waits for them, and once they have given it, "
-             f"{_MERGE}")
+# T1027: the build never merges by hand; a PR a person merges is the owner's.
+_MERGE = (f"merge a tier 1 or 2 PR with `{_FORGE} merge <N> --task <T###> --base <target>`: it looks up the full "
+          "head, merges only at it once the checks pass, and restacks; a PR a person merges (tier 3, a one-way "
+          "door, an override) is the owner's: announce the waiting line forge merge prints, with the command "
+          "they run, and leave it to them")
 _CLEAN = (f"remove the AGENTS.md a tool wrote into the project root with `{_FORGE} clean --scratch AGENTS.md` "
           "(only while git lists it as untracked)")
 # Push options a ticket-branch push may carry; anything else (--mirror,
@@ -428,38 +424,6 @@ def _push_shape(words: list[str], default: str) -> str | None:
     return "force" if forced else "plain"
 
 
-_RUNS_CODE = re.compile(r"forge\.py|\.claude/scripts|\b(python[0-9.]*|node|deno|bun|perl|ruby|php|bash|sh|zsh|dash"
-                        r"|eval|exec|source|xargs|env)\b")
-
-
-def _forge_sub_hidden(command: str) -> bool:
-    """A forge CLI call (by its path, or a helper defined in the command
-    under any name) with an expansion, glob or brace in its subcommand or any
-    word before it (options and their values too), or a subcommand that is
-    not lowercase letters and hyphens.
-    Only the exact documented shorthand's own "$@" passes: its definition is
-    dropped first, so a "$@" anywhere else (`set -- …; f "$@"`) counts."""
-    helpers = set(re.findall(r"([A-Za-z_]\w*)\s*\(\)\s*\{[^}]*forge\.py", command))
-    for seg in _segments(_FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED else "", command)) or []:
-        at = next((k for k, w in enumerate(seg) if w.endswith("forge/forge.py")), None)
-        if at is None and seg[0] in helpers:
-            at = 0
-        if at is None:
-            continue
-        value = False  # the word after --project-root is its value
-        for word in seg[at + 1:]:
-            if re.search(r"[$`*?\[\]{}~]", word):
-                return True
-            if not (value or word.startswith("-")):
-                # The subcommand: every one is lowercase letters and hyphens. Fail
-                # closed on anything else, in case bash reads a word as shlex does not.
-                if not re.fullmatch(r"[a-z][a-z-]*", word):
-                    return True
-                break
-            value = word == "--project-root"
-    return False
-
-
 def _gh_pr_sub(words: list[str]) -> str | None:
     """The subcommand of `gh [-R repo] pr [-R repo] <sub>`, or None."""
     rest, seen_pr = iter(words[1:] if words[:1] == ["gh"] else []), False
@@ -482,7 +446,7 @@ def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
     command does: `gh pr create`/`gh pr new`; a force push or `git rebase
     --onto` of a ticket branch; the forge CLI beside a `cd` (or from outside
     the project root); a ticket-branch push in a chain the gate asks on.
-    T1027: `gh pr merge`, `rm AGENTS.md`, and any try at the owner's go-ahead."""
+    T1027: `gh pr merge` and `rm AGENTS.md`."""
     segments = _segments(command) or []
     if any(_gh_pr_sub(w) == "merge" for w in segments):
         return f"hand-written gh pr merge: {_MERGE}"
@@ -504,20 +468,6 @@ def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
             and pushes and all(p == "plain" for p in pushes):
         return ("a ticket-branch push chained with other commands: run `git push -u origin <ticket branch>` "
                 f"as a command of its own, or {_OPEN}")
-    # T1027 (last, so a routine chain gets the routine reason; every return
-    # above denies too): the owner's go-ahead, as any word bash reads (`go-ahea"d"`); in
-    # any command that, outside its heredoc bodies, runs forge, its scripts or
-    # an interpreter (a `python3 -c` string, a heredoc fed to python); a forge
-    # subcommand not written out (`forge.py $a$b`), the one way the forge
-    # CLI's allow rule would run it unseen; or its record's folder named in any
-    # spelling (quotes and backslashes dropped, a redirect's file too; any case:
-    # macOS file systems ignore it). Prose (a PR body via `cat <<EOF`) passes.
-    words = {w for s in segments for w in s}
-    if "go-ahead" in words or re.search(r"\.git/+forge|forge-go-ahead", re.sub(r"[\"'\\]", "", command),
-                                        re.IGNORECASE) \
-            or ("go-ahead" in command and _RUNS_CODE.search(_without_heredoc_bodies(command))) \
-            or _forge_sub_hidden(command):
-        return f"the owner's go-ahead: {_GO_AHEAD}"
     return None
 
 
@@ -596,8 +546,7 @@ def _live_expansion(command: str) -> bool:
     else counts: a backtick, any other `$`, and what the scan does not model:
     an unquoted `<<` (a heredoc), `#` (a comment can hold a quote), `<(`/`>(`
     or an unbalanced quote."""
-    # (a helper named for a program the gate reads is denied whole: _forge_sub_hidden)
-    text = _FORGE_FN.sub("", command).replace("$?", "")
+    text = _FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED else "", command).replace("$?", "")
     if not re.search(r"[$`]", text):
         return False
     starts, ops, inert = [0], [], set()  # each simple command's start; the operator after it

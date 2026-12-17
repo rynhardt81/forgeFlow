@@ -83,7 +83,7 @@ def body(head: str, second: bool = False, extra: str = "") -> str:
 def run_merge(tmp_path, repo, *, head, pr_body, checks=None, state="OPEN", draft=False,
               base="main", merge_code=0, view_code=0, extra_args=(), pr="12", branch="feature/T101-x",
               title="T101: write the guide", files=None, changed=None, base_oid=None, after_state="OPEN",
-              pre_args=(), cross=False, forge_args=None):
+              pre_args=(), cross=False):
     checks = [{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}] \
         if checks is None else checks
     if files is None:  # what GitHub would list: the PR's own diff
@@ -110,9 +110,8 @@ def run_merge(tmp_path, repo, *, head, pr_body, checks=None, state="OPEN", draft
     log.write_text("")
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CLAUDE_PROJECT_DIR": str(repo),
            "FAKE_GH_SPEC": str(tmp_path / "spec.json"), "FAKE_GH_LOG": str(log)}
-    forge_args = forge_args or ["merge", pr, "--task", "T101", "--base", "main", *extra_args]
-    proc = subprocess.run([sys.executable, str(FORGE), *pre_args, *forge_args], cwd=repo, capture_output=True,
-                          text=True, env=env)
+    proc = subprocess.run([sys.executable, str(FORGE), *pre_args, "merge", pr, "--task", "T101", "--base", "main",
+                           *extra_args], cwd=repo, capture_output=True, text=True, env=env)
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     return proc, calls
 
@@ -148,10 +147,9 @@ def test_a_pr_a_person_merges_is_announced_with_its_merge_command(tmp_path, repo
     proc, _ = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
     [line] = [x for x in proc.stdout.splitlines() if "waits for you" in x]
     assert line.startswith("PR #12 waits for you to merge: tier 3 (")
-    # T1027: the owner's go-ahead first (forge looks the head up), then the merge they can run themselves
-    assert line.endswith("a person merges. Go-ahead (run it with ! or in your terminal, and the build merges it "
-                         f"once its checks pass): python3 .claude/scripts/forge/forge.py go-ahead 12 {head}. "
-                         f"Merge command: gh pr merge 12 --squash --match-head-commit {head}")
+    # T1027: one command for the owner, filled in with GitHub's full head: wait for CI, then merge that head
+    assert line.endswith("a person merges. Merge command (in Claude Code type ! before it; in a terminal run it as "
+                         f"is): gh pr checks 12 --watch && gh pr merge 12 --squash --match-head-commit {head}")
 
 
 def test_a_refusal_the_loop_fixes_itself_is_not_announced(tmp_path, repo):
@@ -517,127 +515,3 @@ def test_a_pr_from_another_repository_is_refused(tmp_path, repo):
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), cross=True)
     assert proc.returncode != 0 and "another repository" in proc.stderr
     assert not merged(calls)
-
-
-# --- T1027: the owner's go-ahead for a PR a person merges ----------------------------------
-
-def record(repo: Path, pr: str = "12") -> Path:
-    return repo / ".git" / "forge-go-ahead" / f"pr-{pr}"
-
-
-def give(repo: Path, head: str, pr: str = "12", base: str = "main") -> None:
-    """The record `forge go-ahead` writes (its own test is below)."""
-    record(repo, pr).parent.mkdir(parents=True, exist_ok=True)
-    record(repo, pr).write_text(json.dumps({"pr": int(pr), "head": head, "base": base}) + "\n")
-
-
-def tier_3(repo: Path) -> str:
-    return change(repo, "db/migrations/001.sql", "create table t (id int);\n")
-
-
-def test_go_ahead_records_the_head_github_reports(tmp_path, repo):
-    head = tier_3(repo)
-    proc, calls = run_merge(tmp_path, repo, head=head, pr_body="", forge_args=["go-ahead", "12", head])
-    assert proc.returncode == 0, proc.stderr
-    assert json.loads(record(repo).read_text()) == {"pr": 12, "head": head, "base": "main"}
-    assert f"PR #12 at {head[:7]}" in proc.stdout and not merged(calls)
-
-
-@pytest.mark.parametrize("kw, pr", [({"state": "CLOSED"}, "12"), ({"cross": True}, "12"),
-                                    ({"head": "abc1234"}, "12"), ({}, "12abc"), ({}, "-1")])
-def test_go_ahead_records_nothing_for_a_pr_it_cannot_pin(tmp_path, repo, kw, pr):
-    head = tier_3(repo)
-    kw = {"head": head, **kw}
-    proc, _ = run_merge(tmp_path, repo, pr_body="", forge_args=["go-ahead", pr, head], **kw)
-    assert proc.returncode != 0 and "nothing recorded" in proc.stderr
-    assert not (repo / ".git" / "forge-go-ahead").exists()
-
-
-@pytest.mark.parametrize("shown", ["old", "short", "missing"])
-def test_go_ahead_is_for_the_head_the_owner_was_shown(tmp_path, repo, shown):
-    """A commit pushed after the waiting line is one the owner has not seen."""
-    old = tier_3(repo)
-    head = change(repo, "db/migrations/002.sql", "create table u (id int);\n")
-    given = {"old": [old], "short": [head[:7]], "missing": []}[shown]
-    proc, _ = run_merge(tmp_path, repo, head=head, pr_body="", forge_args=["go-ahead", "12", *given])
-    assert proc.returncode != 0 and not (repo / ".git" / "forge-go-ahead").exists()
-    if shown == "old":
-        assert f"its head is now {head[:7]}, not the {old[:7]} you were shown" in proc.stderr
-
-
-def test_go_ahead_refuses_a_head_github_did_not_report_in_full(tmp_path, repo):
-    tier_3(repo)
-    proc, _ = run_merge(tmp_path, repo, head="abc1234", pr_body="", forge_args=["go-ahead", "12", "abc1234"])
-    assert proc.returncode != 0 and not (repo / ".git" / "forge-go-ahead").exists()
-
-
-def test_go_ahead_from_another_project_root_is_refused(tmp_path, repo):
-    head = tier_3(repo)
-    proc, _ = run_merge(tmp_path, repo, head=head, pr_body="",
-                        forge_args=["--project-root", str(repo), "go-ahead", "12", head])
-    assert proc.returncode != 0 and not (repo / ".git" / "forge-go-ahead").exists()
-
-
-def test_tier_3_merges_on_the_owners_go_ahead_once(tmp_path, repo):
-    head = tier_3(repo)
-    give(repo, head)
-    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
-    assert proc.returncode == 0, proc.stderr
-    [m] = merged(calls)
-    assert m[m.index("--match-head-commit") + 1] == head
-    assert "on the owner go-ahead" in proc.stdout
-    assert not record(repo).exists()  # used once
-
-
-def test_a_commit_after_the_go_ahead_voids_it(tmp_path, repo):
-    old = tier_3(repo)
-    give(repo, old)
-    head = change(repo, "db/migrations/002.sql", "create table u (id int);\n")
-    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
-    assert proc.returncode != 0 and not merged(calls)
-    assert f"go-ahead was for {old[:7]}, the head is now {head[:7]}" in proc.stderr
-    assert "waits for you to merge" in proc.stdout  # announced again for a new go-ahead
-
-
-def test_a_go_ahead_for_another_pr_does_not_count(tmp_path, repo):
-    head = tier_3(repo)
-    give(repo, head, pr="13")
-    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
-    assert proc.returncode != 0 and "tier 3" in proc.stderr and not merged(calls)
-
-
-@pytest.mark.parametrize("rec", ['{"pr": 12, "head": "abc1234", "base": "main"}', "not json", "[]",
-                                 '{"pr": 13, "head": "%s", "base": "main"}', '{"pr": 12, "head": "%s"}',
-                                 '{"pr": 12, "head": "%s", "base": "release"}'])  # retargeted since
-def test_a_go_ahead_record_that_is_not_exact_does_not_count(tmp_path, repo, rec):
-    head = tier_3(repo)
-    record(repo).parent.mkdir(parents=True)
-    record(repo).write_text(rec.replace("%s", head))
-    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
-    assert proc.returncode != 0 and not merged(calls)
-
-
-@pytest.mark.parametrize("kw", [
-    {"checks": [{"name": "test", "status": "IN_PROGRESS", "conclusion": None}]},  # CI not green yet
-    {"pr_body": "no review line\n"},                                               # not reviewed at the head
-    {"second": False},                                                             # tier 3 needs the second review
-    {"cross": True},                                                               # another repository
-    {"draft": True},
-])
-def test_the_go_ahead_lifts_only_the_person_not_the_checks(tmp_path, repo, kw):
-    head = tier_3(repo)
-    give(repo, head)
-    second = kw.pop("second", True)
-    kw.setdefault("pr_body", body(head, second=second))
-    proc, calls = run_merge(tmp_path, repo, head=head, **kw)
-    assert proc.returncode != 0 and not merged(calls), proc.stdout
-    assert record(repo).exists()
-
-
-@pytest.mark.parametrize("extra", ["**Door:** one-way", "**Override:** --proceed-anyway"])
-def test_the_go_ahead_covers_a_one_way_door_or_override(tmp_path, repo, extra):
-    """The owner is the person those refusals wait for."""
-    head = tier_3(repo)
-    give(repo, head)
-    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True, extra=extra))
-    assert proc.returncode == 0 and merged(calls), proc.stderr

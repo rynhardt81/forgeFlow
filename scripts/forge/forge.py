@@ -621,71 +621,6 @@ _TASK_ID = re.compile(r"(?<![A-Za-z0-9])[Tt][0-9]+")  # greedy: T1011 is never T
 # The review set's own call (create-pr/GATES.md → Merge tier): a body that says
 # one-way or tier 3 only ever raises the tier; a lower claim is never read.
 _RAISED = re.compile(r"\*\*Door:\*\*\s*one-way|\*\*Merge tier:\*\*\s*3", re.IGNORECASE)
-# T1027: the owner's go-ahead for a PR only a person may merge. Only the owner
-# runs it (`!` in Claude Code, or their own terminal: no hook sees either); the
-# push gate denies it, and any mention of its folder, from the build's Bash
-# tool, and Claude Code asks before its edit tools write inside `.git/`.
-_GO_AHEAD_CMD = "python3 .claude/scripts/forge/forge.py go-ahead"
-
-
-def _go_ahead_file(project_root: Path, pr_id: str) -> Path:
-    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=project_root,
-                            capture_output=True, text=True, check=True).stdout.strip()
-    return Path(common) / "forge-go-ahead" / f"pr-{pr_id}"
-
-
-def _go_ahead_head(project_root: Path, pr_id: str, base: str) -> str:
-    """The full head the owner's go-ahead names for this PR into `base`, or ''
-    (a PR retargeted since is not the one they allowed)."""
-    try:
-        rec = json.loads(_go_ahead_file(project_root, pr_id).read_text(encoding="utf-8"))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return ""
-    head = rec.get("head") if isinstance(rec, dict) and str(rec.get("pr")) == pr_id \
-        and rec.get("base") == base else ""
-    return head if isinstance(head, str) else ""  # compared with GitHub's full head: anything else never matches
-
-
-@_cli_errors()
-def cmd_go_ahead(args, project_root: Path) -> int:
-    """T1027: record the owner's go-ahead to merge one PR at the head the
-    waiting line showed them (copied from it, never typed), only while GitHub
-    still reports that head: a commit pushed since is one they have not seen.
-    `forge merge` then merges it once every other check passes, at that head
-    only; a new commit voids it."""
-    pr_id, shown = str(args.pr), str(args.head).lower()
-
-    def refuse(why: str) -> int:
-        print(f"forge go-ahead: nothing recorded for PR {pr_id}: {why}", file=sys.stderr)
-        return 1
-
-    if not re.fullmatch(r"[1-9][0-9]*", pr_id):
-        return refuse("give the PR by its number")
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=project_root, capture_output=True, text=True)
-    if args.project_root is not None or top.returncode or \
-            Path(top.stdout.strip()).resolve() != Path(project_root).resolve():
-        return refuse("run it from the project's own repo, without --project-root")
-    proc = subprocess.run(["gh", "pr", "view", pr_id, "--json", "state,headRefOid,baseRefName,isCrossRepository"],
-                          cwd=project_root, capture_output=True, text=True)
-    try:
-        pr = json.loads(proc.stdout) if not proc.returncode else None
-    except ValueError:
-        pr = None
-    if not isinstance(pr, dict):
-        return refuse(f"gh pr view failed: {proc.stderr.strip() or proc.returncode}")
-    head = str(pr.get("headRefOid") or "").lower()
-    if pr.get("state") != "OPEN" or pr.get("isCrossRepository") or not re.fullmatch(r"[0-9a-f]{40}", head):
-        return refuse("it is not an open PR from this repository with a full head commit")
-    if head != shown:
-        return refuse(f"its head is now {head[:7]}, not the {shown[:7]} you were shown: read the new commits, "
-                      "then use the waiting line forge merge prints next")
-    path = _go_ahead_file(project_root, pr_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    base = str(pr.get("baseRefName") or "")
-    path.write_text(json.dumps({"pr": int(pr_id), "head": head, "base": base}) + "\n", encoding="utf-8")
-    print(f"Go-ahead recorded: forge merge may merge PR #{pr_id} at {head[:7]} into {base} once its checks pass "
-          "and its review is recorded. A new commit or another base voids it.")
-    return 0
 
 
 @_cli_errors()
@@ -700,10 +635,13 @@ def cmd_merge(args, project_root: Path) -> int:
     def refuse(why: str) -> int:
         print(f"forge merge: not merging PR {pr_id}: {why}", file=sys.stderr)
         # T1018: a PR only a person may merge is announced on its own line, so
-        # /run-epic can repeat it word for word until it merges.
+        # /run-epic can repeat it word for word until it merges. T1027: the
+        # owner's one command, filled in here with GitHub's full head, waits for
+        # CI and merges only that head. Not `! …` in a terminal: there `!`
+        # negates the checks' exit status, so it would merge on red.
         if why.endswith("a person merges") and head:
-            print(f"PR #{pr_id} waits for you to merge: {why}. Go-ahead (run it with ! or in your terminal, "
-                  f"and the build merges it once its checks pass): {_GO_AHEAD_CMD} {pr_id} {head}. Merge command: "
+            print(f"PR #{pr_id} waits for you to merge: {why}. Merge command (in Claude Code type ! before it; "
+                  f"in a terminal run it as is): gh pr checks {pr_id} --watch && "
                   f"gh pr merge {pr_id} --squash --match-head-commit {head}")
         return 1
 
@@ -751,40 +689,23 @@ def cmd_merge(args, project_root: Path) -> int:
     base = str(pr.get("baseRefOid") or "").lower()
     if not (re.fullmatch(r"[0-9a-f]{40}", head) and re.fullmatch(r"[0-9a-f]{40}", base)):
         return refuse("GitHub did not report full commit ids for the PR's base and head")
-    # T1027: the owner's go-ahead for this exact head stands in for the person
-    # who merges; every other check below still applies.
-    given = _go_ahead_head(project_root, pr_id, str(pr.get("baseRefName")))
-    owner = given == head
-
-    def blocked(why: str) -> bool:
-        """A refusal for a person, unless the owner gave the go-ahead for this head."""
-        if owner:
-            return False
-        if given:
-            why = (f"{why}; the owner's go-ahead was for {given[:7]}, the head is now {head[:7]} "
-                   "(a commit after it voids it): a person merges")
-        refuse(why)
-        return True
     if git("cat-file", "-e", f"{base}^{{commit}}").returncode:
         git("fetch", "--quiet", "origin", f"refs/heads/{args.base}")
     # GitHub's own file list joins the local diff; a list GitHub cut short asks.
     files = [str(f.get("path")) for f in (pr.get("files") or []) if isinstance(f, dict) and f.get("path")]
-    tier, reason = 3, "GitHub's list of the PR's files is empty or incomplete"
     if not isinstance(pr.get("changedFiles"), int) or not files or len(files) < pr["changedFiles"]:
-        if blocked(f"{reason}; that counts as tier 3: a person merges"):
-            return 1
-    else:
-        try:  # a base or head missing from this clone fails the diff, so it refuses here
-            tier, reason, _ = max(_tier_of(project_root, base, head, t, files) for t in tasks)
-        except (ValueError, ops.RegistryOpError) as exc:
-            tier, reason = 3, str(exc)
-            if blocked(f"{exc}; that counts as tier 3: a person merges"):
-                return 1
-    if tier == 3 and blocked(f"tier 3 ({reason}): a person merges"):
-        return 1
+        return refuse("GitHub's list of the PR's files is empty or incomplete; that counts as tier 3: a person merges")
+    try:  # a base or head missing from this clone fails the diff, so it refuses here
+        tier, reason, _ = max(_tier_of(project_root, base, head, t, files) for t in tasks)
+    except ValueError as exc:
+        return refuse(f"{exc}; that counts as tier 3: a person merges")
+    except ops.RegistryOpError as exc:
+        return refuse(f"{exc}; that counts as tier 3: a person merges")
+    if tier == 3:
+        return refuse(f"tier 3 ({reason}): a person merges")
     body = str(pr.get("body") or "")
-    if "**Override:**" in body and blocked("a --proceed-anyway override is recorded: a person merges"):
-        return 1
+    if "**Override:**" in body:
+        return refuse("a --proceed-anyway override is recorded: a person merges")
     # Evidence and calls count only as written text: not inside an HTML comment
     # or a code block (the template's own example sits in one); unclosed ones
     # run to the end.
@@ -792,13 +713,13 @@ def cmd_merge(args, project_root: Path) -> int:
     # Every stage: in a greenfield project the reviewer writes the relaxed
     # areas as two-way (GATES.md → Review set), so a one-way line here is some
     # other door (a release, a removed API) and still waits for a person.
-    if _RAISED.search(body) and blocked("the PR body records a one-way door or tier 3: a person merges"):
-        return 1
+    if _RAISED.search(body):
+        return refuse("the PR body records a one-way door or tier 3: a person merges")
     if not any(head.startswith(sha.lower()) for sha in _REVIEWED.findall(body)):
         return refuse(f"the PR body records no 'Review: clean at <sha>' for its head {head[:7]}"
                       " (a commit after the review needs a new review)")
-    if tier >= 2 and not any(head.startswith(sha.lower()) for sha in _SECOND_REVIEWED.findall(body)):
-        return refuse(f"tier {tier} needs 'Second review: clean at {head[:7]}' in the PR body")
+    if tier == 2 and not any(head.startswith(sha.lower()) for sha in _SECOND_REVIEWED.findall(body)):
+        return refuse(f"tier 2 needs 'Second review: clean at {head[:7]}' in the PR body")
     # The checks GitHub rolled up for this same head (one read, so a push in
     # between cannot swap them): each passed or was skipped, one at least passed.
     checks = pr.get("statusCheckRollup")
@@ -824,10 +745,7 @@ def cmd_merge(args, project_root: Path) -> int:
             print(f"forge merge: PR {pr_id} was not merged: {exc}", file=sys.stderr)
             return 1
         print(f"(gh reported an error after GitHub merged it: {exc})")
-    if owner:  # used once: a later PR with this number never inherits it
-        _go_ahead_file(project_root, pr_id).unlink(missing_ok=True)
-    print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}{'; on the owner go-ahead' if owner else ''}); "
-          "squashed.")
+    print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}); squashed.")
     from pr_flow import restack
 
     return restack(project_root, pr_id, {**pr, "state": "MERGED"})
@@ -1832,23 +1750,12 @@ def build_parser() -> argparse.ArgumentParser:
         "merge",
         help=("Merge a PR the merge tier allows: recomputes the tier from the PR head's diff, needs every "
               "check on the head green and the head reviewed ('Review: clean at <sha>', tier 2 also "
-              "'Second review: clean at <sha>' in the PR body); tier 3 only on the owner's go-ahead"),
+              "'Second review: clean at <sha>' in the PR body); tier 3 is refused"),
     )
     mg.add_argument("pr", help="PR number")
     mg.add_argument("--task", required=True, help="Task ID whose category and name also count, e.g. T042")
     mg.add_argument("--base", required=True, help="Target branch the PR merges into, e.g. main")
     mg.set_defaults(func=cmd_merge)
-
-    # go-ahead — the owner's, never the build's (T1027)
-    ga = sub.add_parser(
-        "go-ahead",
-        help=("The OWNER's go-ahead for a PR a person merges, at the head the waiting line shows (refused if "
-              "GitHub reports another); "
-              "forge merge then merges it once its checks pass, at that head only. Only the owner runs it"),
-    )
-    ga.add_argument("pr", help="PR number")
-    ga.add_argument("head", help="The full head commit the waiting line shows (copy it, never type it)")
-    ga.set_defaults(func=cmd_go_ahead)
 
     # pr open / restack — the routine PR steps, one command each (T1024)
     pr = sub.add_parser("pr", help="Pull-request steps of a run (the push gate denies the hand-written forms)")

@@ -209,16 +209,15 @@ def _read(rel: str) -> str:
 
 def test_run_epic_announces_a_pr_that_waits_for_the_owner():
     loop, guardrails = _read("skills/run-epic/LOOP.md"), _read("skills/run-epic/GUARDRAILS.md")
-    line = ("PR #<N> waits for you to merge: <reason>. Go-ahead (run it with ! or in your terminal, and the build "
-            "merges it once its checks pass): python3 .claude/scripts/forge/forge.py go-ahead <N> <head sha>. Merge command: "
-            "gh pr merge <N> --squash --match-head-commit")  # T1027: the owner's go-ahead first
+    line = ("PR #<N> waits for you to merge: <reason>. Merge command (in Claude Code type ! before it; in a "
+            "terminal run it as is): gh pr checks <N> --watch && gh pr merge <N> --squash --match-head-commit")  # T1027
     assert line in loop
     assert "the moment it is known" in loop and "every turn's summary" in loop
     assert "Waiting on you: PR #12 waits for you to merge:" in guardrails
     # Only a person-merges refusal is the owner's; the loop fixes a missing review or red check itself.
     assert "Any other refusal is the loop's to fix" in loop and "PR #<N> waits for you: <reason>" in loop
     # forge merge prints the same words, so the loop copies them as printed.
-    assert 'waits for you to merge: {why}. Go-ahead (run it with ! or in your terminal, "' in _read("scripts/forge/forge.py")
+    assert 'waits for you to merge: {why}. Merge command (in Claude Code type ! before it; "' in _read("scripts/forge/forge.py")
 
 
 @pytest.mark.parametrize("rel", ["rules/coding-style.md", "skills/run-epic/AUTONOMY.md", "CLAUDE.md"])

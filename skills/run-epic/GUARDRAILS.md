@@ -69,7 +69,7 @@ Run-epic halted.
   Epic close:     simplify done, adversarial 14 rules — 13 held, 1 broken → T320
   Failed:         3 (T315, T316, T317 — see below)
   Open tasks:     T314, T318, T319 (pending deps)
-  Waiting on you: PR #12 waits for you to merge: tier 3 (CI workflow): a person merges. Go-ahead (run it with ! or in your terminal, and the build merges it once its checks pass): python3 .claude/scripts/forge/forge.py go-ahead 12 <head sha>. Merge command: gh pr merge 12 --squash --match-head-commit <head sha>
+  Waiting on you: PR #12 waits for you to merge: tier 3 (CI workflow): a person merges. Merge command (in Claude Code type ! before it; in a terminal run it as is): gh pr checks 12 --watch && gh pr merge 12 --squash --match-head-commit <head sha>
   Next:           [specific suggestion]
 ```
 
