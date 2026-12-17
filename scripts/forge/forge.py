@@ -621,6 +621,20 @@ _TASK_ID = re.compile(r"(?<![A-Za-z0-9])[Tt][0-9]+")  # greedy: T1011 is never T
 # The review set's own call (create-pr/GATES.md → Merge tier): a body that says
 # one-way or tier 3 only ever raises the tier; a lower claim is never read.
 _RAISED = re.compile(r"\*\*Door:\*\*\s*one-way|\*\*Merge tier:\*\*\s*3", re.IGNORECASE)
+# T1030: how the project merges, from `git config forge.mergeMethod` (unset is
+# squash). Any other value refuses, so a typo never silently squashes.
+MERGE_METHODS = ("squash", "merge", "rebase")
+
+
+def _merge_method(project_root: Path) -> str:
+    proc = subprocess.run(["git", "config", "--get", "forge.mergeMethod"], cwd=project_root,
+                          capture_output=True, text=True)
+    if proc.returncode == 1:  # unset
+        return "squash"
+    method = proc.stdout.strip()
+    if proc.returncode or method not in MERGE_METHODS:
+        raise ValueError(f"git config forge.mergeMethod is {method!r}: use one of {', '.join(MERGE_METHODS)}")
+    return method
 
 
 @_cli_errors()
@@ -631,6 +645,7 @@ def cmd_merge(args, project_root: Path) -> int:
     head, and the merge is pinned to it."""
     pr_id = str(args.pr)
     head = ""
+    method = "squash"
 
     def refuse(why: str) -> int:
         print(f"forge merge: not merging PR {pr_id}: {why}", file=sys.stderr)
@@ -642,7 +657,7 @@ def cmd_merge(args, project_root: Path) -> int:
         if why.endswith("a person merges") and head:
             print(f"PR #{pr_id} waits for you to merge: {why}. Merge command (in Claude Code type ! before it; "
                   f"in a terminal run it as is): gh pr checks {pr_id} --watch && "
-                  f"gh pr merge {pr_id} --squash --match-head-commit {head}")
+                  f"gh pr merge {pr_id} --{method} --match-head-commit {head}")
         return 1
 
     def gh(*a: str) -> str:
@@ -664,6 +679,10 @@ def cmd_merge(args, project_root: Path) -> int:
     if args.project_root is not None or top.returncode or \
             Path(top.stdout.strip()).resolve() != Path(project_root).resolve():
         return refuse("run it from the project's own repo, without --project-root")
+    try:
+        method = _merge_method(project_root)
+    except ValueError as exc:
+        return refuse(str(exc))
     try:
         pr = json.loads(gh("pr", "view", pr_id, "--json",
                            "number,state,isDraft,baseRefName,baseRefOid,headRefName,headRefOid,title,body,"
@@ -734,8 +753,9 @@ def cmd_merge(args, project_root: Path) -> int:
         return refuse("no check has passed on its head")
     # T1024: no --delete-branch. Deleting the branch first makes GitHub close
     # every PR stacked on it; forge restack retargets those, then deletes it.
+    subject = ("--subject", str(pr.get("title") or "")) if method == "squash" else ()
     try:
-        gh("pr", "merge", pr_id, "--squash", "--match-head-commit", head, "--subject", str(pr.get("title") or ""))
+        gh("pr", "merge", pr_id, f"--{method}", "--match-head-commit", head, *subject)
     except ValueError as exc:
         try:  # a failure after GitHub merged it must not report it as unmerged
             after = json.loads(gh("pr", "view", pr_id, "--json", "state")).get("state")
@@ -745,7 +765,7 @@ def cmd_merge(args, project_root: Path) -> int:
             print(f"forge merge: PR {pr_id} was not merged: {exc}", file=sys.stderr)
             return 1
         print(f"(gh reported an error after GitHub merged it: {exc})")
-    print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}); squashed.")
+    print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}); method {method}.")
     from pr_flow import restack
 
     return restack(project_root, pr_id, {**pr, "state": "MERGED"})
