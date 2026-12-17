@@ -66,6 +66,7 @@ def r4_repo(tmp_path):
     "gh pr merge 1 --squash --match-head-commit 3fdc753a 2>&1 | tail -2; gh pr view 1 --json state",
     "gh pr -R o/r merge 1 --squash",
     "gh pr --repo o/r merge 1",
+    "gh pr --repo=o/r merge 1",
     "full=$(git rev-parse HEAD) && gh pr merge 1 --squash --match-head-commit \"$full\"",
     "echo $(gh pr merge 1 --admin)",
     "gh pr merge --auto --squash 1",
