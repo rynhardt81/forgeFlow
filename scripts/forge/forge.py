@@ -635,9 +635,13 @@ def cmd_merge(args, project_root: Path) -> int:
     def refuse(why: str) -> int:
         print(f"forge merge: not merging PR {pr_id}: {why}", file=sys.stderr)
         # T1018: a PR only a person may merge is announced on its own line, so
-        # /run-epic can repeat it word for word until it merges.
+        # /run-epic can repeat it word for word until it merges. T1027: the
+        # owner's one command, filled in here with GitHub's full head, waits for
+        # CI and merges only that head. Not `! …` in a terminal: there `!`
+        # negates the checks' exit status, so it would merge on red.
         if why.endswith("a person merges") and head:
-            print(f"PR #{pr_id} waits for you to merge: {why}. Merge command: "
+            print(f"PR #{pr_id} waits for you to merge: {why}. Merge command (in Claude Code type ! before it; "
+                  f"in a terminal run it as is): gh pr checks {pr_id} --watch && "
                   f"gh pr merge {pr_id} --squash --match-head-commit {head}")
         return 1
 
@@ -1206,7 +1210,8 @@ SCRATCH_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", 
 def _clean_scratch(paths: list[str], root: Path, refuse) -> int:
     """T1018: delete throwaway files the agent wrote (`tests/envprobe.test.ts`)
     without `rm`. Each must be a source or test file (SCRATCH_SUFFIXES: never
-    a key, dump or data file) inside the root, not a symlink,
+    a key, dump or data file), or the root's AGENTS.md (T1027), inside the
+    root, not a symlink,
     outside every dot-folder (.git, .claude, .env*), node_modules,
     docs/tasks and security (damage-control's no-delete folders), and one
     git lists as untracked and not ignored, so nothing tracked or gitignored
@@ -1233,7 +1238,9 @@ def _clean_scratch(paths: list[str], root: Path, refuse) -> int:
             return refuse(f"{raw!r} is not a regular file")
         # A probe is code. An untracked key, dump, state or data file nobody
         # gitignored yet (server.key, dump.sql, *.tfstate) is not scratch.
-        if real.suffix.casefold() not in SCRATCH_SUFFIXES:
+        # T1027: and the AGENTS.md a tool writes into the project root unasked
+        # (Next 16 on dev start), still only while git lists it as untracked.
+        if real.suffix.casefold() not in SCRATCH_SUFFIXES and parts != ["agents.md"]:
             return refuse(f"{raw!r}: only a source or test file ({', '.join(sorted(SCRATCH_SUFFIXES))}) is scratch; "
                           "write other probes in the session scratchpad")
         rel_real = real.relative_to(root).as_posix()
@@ -1723,7 +1730,7 @@ def build_parser() -> argparse.ArgumentParser:
                      "e.g. apps/web (default: the root); with --scratch, the files to delete")
     cln.add_argument("--scratch", action="store_true",
                      help="T1018: delete the given throwaway files instead (a probe test the agent wrote): "
-                          "only untracked, not gitignored source or test files inside the root, outside dot-folders, "
+                          "only untracked, not gitignored source or test files (or the root AGENTS.md a tool wrote) inside the root, outside dot-folders, "
                           "node_modules and docs/tasks; any refusal deletes nothing")
     cln.set_defaults(func=cmd_clean)
 

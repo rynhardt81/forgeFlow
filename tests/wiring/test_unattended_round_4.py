@@ -9,7 +9,8 @@ the owner nothing) the hand-written forms. The fixture is trial 3's Bash
 commands only, paths and names neutral. Every prompt the owner answered in
 that run now passes (2), is a deny naming a forge command (23) or one of the
 owner's merges (3), or is one of two `$( )` commands beside git (`$` asks: it
-can spell a hidden push).
+can spell a hidden push). T1027: the owner's merges are denies naming `forge
+merge` now (a tier-3 PR stays the owner's, with the command forge merge prints).
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ def git(cwd: Path, *a: str) -> str:
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
-def sandbox(base: Path) -> tuple[Path, Path]:
+def sandbox(base: Path, branches: list[str] = BRANCHES) -> tuple[Path, Path]:
     """The trial's repo as it stood: its ticket branches (each pushed live
     before it was replayed here), a plain origin, the scratch worktree the
     build rebased in, and the subfolder one command ran from."""
@@ -56,7 +57,7 @@ def sandbox(base: Path) -> tuple[Path, Path]:
     git(work, "remote", "add", "origin", str(base / "origin.git"))
     git(work, "push", "-q", "-u", "origin", "main")
     git(work, "remote", "set-head", "origin", "main")
-    for b in BRANCHES:
+    for b in branches:
         git(work, "branch", b)
         git(work, "push", "-q", "origin", b)
     git(work, "worktree", "add", "-q", "--detach", str(scratch / "wt"), "main")
@@ -64,9 +65,9 @@ def sandbox(base: Path) -> tuple[Path, Path]:
     return work, scratch
 
 
-def replayed(tmp_path) -> tuple[int, dict[int, str]]:
-    work, scratch = sandbox(tmp_path)
-    text = FIXTURE.read_text(encoding="utf-8").replace("@REPO@", str(work)).replace("@SCRATCH@", str(scratch))
+def replayed(tmp_path, fixture: Path = FIXTURE, branches: list[str] = BRANCHES) -> tuple[int, dict[int, str]]:
+    work, scratch = sandbox(tmp_path, branches)
+    text = fixture.read_text(encoding="utf-8").replace("@REPO@", str(work)).replace("@SCRATCH@", str(scratch))
     (tmp_path / "t.jsonl").write_text(text, encoding="utf-8")
     total, records = replay.replay([tmp_path / "t.jsonl"], [ROOT / "hooks" / "settings.json"], project=str(work))
     return total, {r["n"]: " ".join(f"{v['decision']}: {v['cause']} {v['reason']}" for v in r["verdicts"])
@@ -79,7 +80,7 @@ ONTO = "deny: hook ticket-branch-guard.py push gate: hand-written git rebase --o
 CD = "deny: hook ticket-branch-guard.py push gate: the forge CLI beside a cd"
 CHAIN = "deny: hook ticket-branch-guard.py push gate: a ticket-branch push chained with other commands"
 WRITE = "deny: hook script-edit-guard.py"
-MERGE = "ask: rule Bash(gh pr merge *)"
+MERGE = "deny: hook ticket-branch-guard.py push gate: hand-written gh pr merge"  # T1027: forge merge
 DOLLAR = "ask: hook ticket-branch-guard.py push gate: a $ or backtick that can expand"
 # Every stop in trial 3's 317 commands, and why. Of the 30 the owner answered
 # live, 28 are here: 23 as denies naming a forge command (or the push alone), the
@@ -103,15 +104,15 @@ def test_trial_3_replays_to_denies_the_owners_merges_and_two_dollar_asks(tmp_pat
     assert set(got) == set(EXPECTED), sorted(set(got) ^ set(EXPECTED))
     for n, why in EXPECTED.items():
         assert why in got[n], (n, got[n])
-    asks = [n for n, v in got.items() if "ask:" in v]
-    assert len(asks) < 18, asks  # v4.11.2, before the push gate, asked once per push: 18
+    asks = [n for n, v in got.items() if "ask:" in v and "deny:" not in v]  # a hook's deny wins over an ask rule
+    assert asks == [185, 317], asks  # v4.11.2, before the push gate, asked once per push: 18
 
 
 def test_every_push_gate_deny_names_the_command_to_use(tmp_path):
     _, got = replayed(tmp_path)
     for n, v in got.items():
         if "deny: hook ticket-branch-guard.py" in v:
-            assert "forge.py pr open" in v or "forge.py restack" in v, (n, v)
+            assert "forge.py pr open" in v or "forge.py restack" in v or "forge.py merge" in v, (n, v)
             assert "stop and tell the owner" in v, (n, v)
 
 

@@ -119,3 +119,29 @@ def test_one_file_named_twice_is_removed_once(project):
     proc = scratch(project, "tests/envprobe.test.ts", "./tests/envprobe.test.ts")
     assert proc.returncode == 0, proc.stderr
     assert not (project / "tests/envprobe.test.ts").exists()
+
+
+# --- T1027: the AGENTS.md a tool writes into the project root (Next 16 on dev start) ------
+
+def test_an_untracked_root_agents_md_is_scratch(project):
+    (project / "AGENTS.md").write_text("generated")
+    proc = scratch(project, "AGENTS.md")
+    assert proc.returncode == 0 and not (project / "AGENTS.md").exists(), proc.stderr
+
+
+@pytest.mark.parametrize("setup, path", [
+    ("tracked", "AGENTS.md"),          # the owner's, committed
+    ("ignored", "AGENTS.md"),          # gitignored
+    ("nested", "docs/AGENTS.md"),      # not the root's
+    ("other", "CLAUDE.md"),            # only AGENTS.md
+])
+def test_any_other_agents_md_or_markdown_is_not(project, setup, path):
+    (project / "docs").mkdir(exist_ok=True)
+    (project / path).write_text("hand-written")
+    if setup == "tracked":
+        git(project, "add", path)
+        git(project, "commit", "-q", "-m", "agents")
+    if setup == "ignored":
+        (project / ".gitignore").write_text(".env*\nignored/\nAGENTS.md\n")
+    proc = scratch(project, path)
+    assert proc.returncode == 1 and (project / path).exists(), (setup, proc.stdout)

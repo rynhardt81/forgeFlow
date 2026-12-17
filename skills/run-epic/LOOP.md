@@ -43,7 +43,7 @@ Read the task body (run `forge task show <T###> --json` on its own and read its 
 - `feature` → `skills/new-feature/SKILL.md`
 - `refactor` → `skills/refactor/SKILL.md`
 
-Inline means: read the discipline file and follow it here, never `Skill(...)` (a sub-skill loses the epic context). The skills' user-confirmation stops are replaced by this loop's guardrails — the trade the user accepted by invoking `/run-epic`. Run typecheck and the touched test file often; the full suite once, at the end of the task.
+Inline means: read the discipline file and follow it here, never `Skill(...)` (a sub-skill loses the epic context). A branch is `feature/`, `fix/` or `chore/<name>`, never another prefix (a refactor is `chore/`): the push gate allows only those (T1027). The skills' user-confirmation stops are replaced by this loop's guardrails — the trade the user accepted by invoking `/run-epic`. Run typecheck and the touched test file often; the full suite once, at the end of the task.
 
 **Orchestrated (only with `--orchestrate`, or when the context is near full):** dispatch the task to one implementer per `_shared/orchestrated-development.md`.
 
@@ -68,10 +68,10 @@ Unless `--no-pr`: invoke `Skill("create-pr")`. It runs its own pre-flight gates 
 **Announce a PR that waits for the owner (T1018).** A PR at merge tier 3 (`forge merge-tier`, run in create-pr Step 3.7) or one `forge merge` refuses for a person is announced the moment it is known, on its own line, before any other work:
 
 ```text
-PR #<N> waits for you to merge: <reason>. Merge command: gh pr merge <N> --squash --match-head-commit <head sha>
+PR #<N> waits for you to merge: <reason>. Merge command (in Claude Code type ! before it; in a terminal run it as is): gh pr checks <N> --watch && gh pr merge <N> --squash --match-head-commit <head sha>
 ```
 
-`forge merge` prints this line itself when it refuses; copy it as printed. Once the owner has merged it, run `python3 .claude/scripts/forge/forge.py restack <N>` before the next build step (Merge, below). Then, while it is open, end **every turn's summary** with the same line (one per waiting PR) and list each in the halt summary's `Waiting on you:` row. A PR nobody was told about waits unseen while later tasks build on it.
+`forge merge` prints this line itself when it refuses; copy it as printed. **The merge command is the owner's (T1027):** one command, filled in by `forge merge` with the full head GitHub reports, that waits for CI and then merges that head only. The owner types `!` before it in Claude Code, or runs it as is in their own terminal (there a leading `!` would negate the checks and merge on red). Never run it or any `gh pr merge` yourself: the push gate denies it. A go-ahead in chat ("merge it when CI is green") is answered with the waiting line, not a merge. Once the owner has merged it, run `python3 .claude/scripts/forge/forge.py restack <N>` before the next build step (Merge, below). Then, while it is open, end **every turn's summary** with the same line (one per waiting PR) and list each in the halt summary's `Waiting on you:` row. A PR nobody was told about waits unseen while later tasks build on it.
 
 ## Merge (only on `--auto-merge`)
 

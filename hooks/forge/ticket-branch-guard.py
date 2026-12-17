@@ -34,14 +34,18 @@ checks inside: `gh pr create`/`gh pr new` run as a command (`forge pr open`);
 a force push (-f, --force, --force-with-lease, +<branch>) of a ticket branch
 to origin, or `git rebase --onto` (`forge restack`); the forge CLI beside a
 `cd` or from outside the project root; a ticket-branch push in a chain the
-gate asks on. A deny costs no owner time; the build reads it and switches.
+gate asks on. T1027: `gh pr merge` in any form (`forge merge` for tier 1–2;
+a PR a person merges is the owner's, with the command forge merge prints);
+`rm AGENTS.md` (`forge clean --scratch`). A deny costs no owner time; the
+build reads it and switches.
 A push to main, master, origin's HEAD or another remote is never one of
 these shapes, so it still asks.
 Asks (fail closed) for the forms it recognises: a command that names `git`
 or `gh` and `push` after quotes and backslashes are dropped (the default
 branch, HEAD, refspecs, force, delete, mirror, `--mirr`, other remotes,
 chains, `env git push`, `gh repo create --push`), an expansion next to push, or one next
-to git that can expand (T1022: not a bare `$?`, the forge() shorthand, or a
+to git that can expand (T1022: not a bare `$?`, the forge() shorthand under
+any name but a program the gate reads (T1027), or a
 `$` in single quotes or before `|` or the closing quote of a double-quoted
 string when it is an argument of rg or grep whose output reaches only
 programs that read text; every other `$` counts, since git -c alias, rebase
@@ -337,6 +341,13 @@ _OPEN = (f"open or update a PR with `{_FORGE} pr open <T###> --base <target> --t
          "one) and records forge task pr")
 _RESTACK = (f"after a PR merged, `{_FORGE} restack <merged PR>` retargets, rebases and force-pushes (with a "
             "lease) every PR stacked on it, then deletes its branch; forge merge runs it itself")
+# T1027: the build never merges by hand; a PR a person merges is the owner's.
+_MERGE = (f"merge a tier 1 or 2 PR with `{_FORGE} merge <N> --task <T###> --base <target>`: it looks up the full "
+          "head, merges only at it once the checks pass, and restacks; a PR a person merges (tier 3, a one-way "
+          "door, an override) is the owner's: announce the waiting line forge merge prints, with the command "
+          "they run, and leave it to them")
+_CLEAN = (f"remove the AGENTS.md a tool wrote into the project root with `{_FORGE} clean --scratch AGENTS.md` "
+          "(only while git lists it as untracked)")
 # Push options a ticket-branch push may carry; anything else (--mirror,
 # --delete, --all, --tags, -o, --repo, ...) is not one of the replaced shapes.
 _PUSH_OPTS = {"-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--porcelain"}
@@ -413,12 +424,35 @@ def _push_shape(words: list[str], default: str) -> str | None:
     return "force" if forced else "plain"
 
 
+def _gh_pr_sub(words: list[str]) -> str | None:
+    """The subcommand of `gh [-R repo] pr [-R repo] <sub>`, or None."""
+    rest, seen_pr = iter(words[1:] if words[:1] == ["gh"] else []), False
+    for word in rest:
+        if word in ("-R", "--repo"):
+            next(rest, None)
+        elif word.startswith("-"):
+            continue
+        elif not seen_pr:
+            if word != "pr":
+                return None
+            seen_pr = True
+        else:
+            return word
+    return None
+
+
 def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
     """T1024: the deny reason when the command hand-writes a step a forge
     command does: `gh pr create`/`gh pr new`; a force push or `git rebase
     --onto` of a ticket branch; the forge CLI beside a `cd` (or from outside
-    the project root); a ticket-branch push in a chain the gate asks on."""
+    the project root); a ticket-branch push in a chain the gate asks on.
+    T1027: `gh pr merge` and `rm AGENTS.md`."""
     segments = _segments(command) or []
+    if any(_gh_pr_sub(w) == "merge" for w in segments):
+        return f"hand-written gh pr merge: {_MERGE}"
+    if any(w[0] == "rm" and {x for x in w[1:] if x not in ("-f", "--")} in ({"AGENTS.md"}, {"./AGENTS.md"})
+           for w in segments):
+        return f"rm AGENTS.md: {_CLEAN}"
     if any(w[:2] == ["gh", "pr"] and w[2:3] in (["create"], ["new"]) for w in segments):
         return f"hand-written gh pr create: {_OPEN}"
     pushes = [_push_shape(w, _origin_head(cwd)) for w in segments if w[:2] == ["git", "push"]] \
@@ -438,8 +472,10 @@ def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
 
 
 # The documented forge shorthand (CLAUDE.md): its "$@" passes the function's
-# own arguments to the forge CLI, the same as calling it directly.
-_FORGE_FN = 'forge() { python3 .claude/scripts/forge/forge.py "$@"; }'
+# own arguments to the forge CLI, the same as calling it directly. T1027: under
+# any name (`f() { …; }`, trial 4), but never one the gate reads as a program
+# (`git() { …; }` would make `git push` look like a push it is not).
+_FORGE_FN = re.compile(r'(?<![^\s;&|(])([A-Za-z_][A-Za-z0-9_]*)\(\) \{ python3 \.claude/scripts/forge/forge\.py "\$@"; \}')
 # T1022: the programs whose arguments may hold a `$` that cannot expand
 # (`rg "pass$|fail$"`): they read a pattern and never run it or print it back.
 # A program that might run text as shell code (git -c alias, rebase -x, trap,
@@ -454,6 +490,8 @@ _PIPE_READERS = {"rg", "grep", "head", "tail", "wc", "uniq", "cut", "tr"}
 # backslashes removed (`'al'ias`, `"alias"`, `ev\\al`); a quoted message is one
 # word, so its text never matches. `.` counts when a file name follows it.
 _REBINDERS = {"hash", "alias", "enable", "function", "eval", "source", "builtin", "command", "unalias"}
+_SHADOWED = {"git", "gh", "cd", "pushd", "popd", "python", "python3", "rm"} | _INERT_PROGRAMS \
+    | _PIPE_READERS | _REBINDERS | _CHECK_NEVER
 _QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
 
 
@@ -508,7 +546,7 @@ def _live_expansion(command: str) -> bool:
     else counts: a backtick, any other `$`, and what the scan does not model:
     an unquoted `<<` (a heredoc), `#` (a comment can hold a quote), `<(`/`>(`
     or an unbalanced quote."""
-    text = command.replace(_FORGE_FN, "").replace("$?", "")
+    text = _FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED else "", command).replace("$?", "")
     if not re.search(r"[$`]", text):
         return False
     starts, ops, inert = [0], [], set()  # each simple command's start; the operator after it

@@ -1,0 +1,119 @@
+"""T1027: mini trial 4's last routine prompts.
+
+Trial 4 (17 Dec 2026, Forge 6ef97ae, 267 Bash commands) asked 5 times. Two
+were one merge the owner had already allowed ("if CI is green, merge"),
+hand-written as `gh pr merge` (a short SHA GitHub rejects, then the full
+one); one was `rm` of the AGENTS.md Next 16 writes on dev start; one was the
+forge helper under another name (`f() { … "$@"; }`, read as a `$` beside
+git). The fifth, a commit chained with a script full of `$( )`, rightly asks.
+
+Now the build never merges by hand: the push gate denies `gh pr merge`,
+naming `forge merge` for tier 1–2, and a PR a person merges stays the
+owner's. `forge merge` refuses it and prints the one command the owner runs
+(`gh pr checks <N> --watch && gh pr merge <N> --squash --match-head-commit
+<full head>`, filled in from GitHub). `forge clean --scratch` removes a root
+AGENTS.md git lists as untracked, so `rm AGENTS.md` is denied naming it; and
+the helper passes under any name that is not a program the gate reads.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+import test_unattended_round_4 as r4
+
+guard, git = r4.guard, r4.git
+FIXTURE = Path(__file__).parent / "fixtures" / "trial4-2026-12-17-bash.jsonl"
+BRANCHES = ["feature/T001-walking-skeleton", "feature/T002-visitor-sign-in", "feature/T003-visitor-sign-out",
+            "feature/T004-remove-visitor", "feature/T005-audit-search", "feature/T006-manage-users",
+            "fix/T007-nul-byte-log-leak", "chore/run-close-simplify", "chore/run-close-docs"]
+FORGE = "python3 .claude/scripts/forge/forge.py"
+HELPER = f'{FORGE} "$@"; }}'
+
+MERGE = "deny: hook ticket-branch-guard.py push gate: hand-written gh pr merge"
+CLEAN = "deny: hook ticket-branch-guard.py push gate: rm AGENTS.md"
+DOLLAR = "ask: hook ticket-branch-guard.py push gate: a $ or backtick that can expand"
+# Every stop in trial 4's 267 commands. Live, #32, #59, #61, #248 and #254
+# asked. #254 (`f() { forge … "$@"; } && f task add …`) passes now. The two
+# shell-write denies live do not replay: the sandbox sits in the temp folder.
+EXPECTED = {32: CLEAN, 59: MERGE, 61: MERGE, 248: DOLLAR}
+
+
+def test_trial_4_replays_to_one_ask_the_dollar_chain(tmp_path):
+    total, got = r4.replayed(tmp_path, FIXTURE, BRANCHES)
+    assert total == 267
+    assert set(got) == set(EXPECTED), sorted(set(got) ^ set(EXPECTED))
+    for n, why in EXPECTED.items():
+        assert why in got[n], (n, got[n])
+    asks = [n for n, v in got.items() if "ask:" in v and "deny:" not in v]  # a hook's deny wins over an ask rule
+    assert asks == [248], asks
+    for n in (32, 59, 61):
+        assert "stop and tell the owner" in got[n] and f"{FORGE} " in got[n], got[n]
+
+
+@pytest.fixture
+def r4_repo(tmp_path):
+    work, _ = r4.sandbox(tmp_path, BRANCHES)
+    return work
+
+
+# --- the hand-written merge and rm --------------------------------------------------------
+
+@pytest.mark.parametrize("cmd", [
+    "gh pr merge 1 --squash --match-head-commit 3fdc753a",
+    "gh pr merge 1 --squash --match-head-commit 3fdc753a 2>&1 | tail -2; gh pr view 1 --json state",
+    "gh pr -R o/r merge 1 --squash",
+    "gh pr --repo o/r merge 1",
+    "gh pr --repo=o/r merge 1",
+    "full=$(git rev-parse HEAD) && gh pr merge 1 --squash --match-head-commit \"$full\"",
+    "echo $(gh pr merge 1 --admin)",
+    "gh pr merge --auto --squash 1",
+    # the owner's own command: the build running it is still a hand-written merge
+    "gh pr checks 1 --watch && gh pr merge 1 --squash --match-head-commit " + "a" * 40,
+])
+def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
+    assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
+    why = guard._WHY[0]
+    assert f"{FORGE} merge <N>" in why and "a person merges" in why and "is the owner's" in why, why
+    assert "stop and tell the owner" in why
+
+
+@pytest.mark.parametrize("cmd", [
+    "gh pr view 1 --json mergeCommit",
+    "gh pr list --search merge",
+    "gh pr checks 1 --watch",
+    "git merge --ff-only origin/main",
+    'git commit -m "docs: when to run gh pr merge"',   # a message is one word
+    "rm -rf AGENTS.md docs",                           # more than the one file: rm asks, as before
+    "rm CLAUDE.md",
+])
+def test_neighbours_are_not_denied(r4_repo, cmd):
+    assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) != "deny", (cmd, guard._WHY[0])
+
+
+@pytest.mark.parametrize("cmd", ["rm AGENTS.md", "rm -f ./AGENTS.md", "rm AGENTS.md && git status --short"])
+def test_rm_of_the_root_agents_md_is_denied_naming_forge_clean(r4_repo, cmd):
+    assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
+    assert f"{FORGE} clean --scratch AGENTS.md" in guard._WHY[0]
+
+
+# --- the helper under another name --------------------------------------------------------
+
+def test_the_forge_helper_passes_under_any_name(r4_repo):
+    """Trial 4 #254."""
+    for name in ("f", "forge", "fg", "_forge"):
+        cmd = f'git checkout -q -b chore/x && {name}() {{ {HELPER} && {name} task add T012 --epic E99 --name "x"'
+        assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) is None, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    f'git() {{ {HELPER}; git log | rg "x$"',        # a name the gate reads as a program
+    f'rg() {{ {HELPER}; git log | rg "x$"',
+    f"f() {{ {HELPER} && f task add $(git push origin main)",
+    f'f() {{ {FORGE} "$@" && git push origin main; }}; f x',  # another body
+    f'f() {{ {HELPER}; git log | rg "$HOME"',
+])
+def test_anything_but_the_exact_helper_still_counts_its_dollar(r4_repo, cmd):
+    assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "ask", cmd

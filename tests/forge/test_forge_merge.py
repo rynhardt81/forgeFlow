@@ -147,7 +147,9 @@ def test_a_pr_a_person_merges_is_announced_with_its_merge_command(tmp_path, repo
     proc, _ = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
     [line] = [x for x in proc.stdout.splitlines() if "waits for you" in x]
     assert line.startswith("PR #12 waits for you to merge: tier 3 (")
-    assert line.endswith(f"a person merges. Merge command: gh pr merge 12 --squash --match-head-commit {head}")
+    # T1027: one command for the owner, filled in with GitHub's full head: wait for CI, then merge that head
+    assert line.endswith("a person merges. Merge command (in Claude Code type ! before it; in a terminal run it as "
+                         f"is): gh pr checks 12 --watch && gh pr merge 12 --squash --match-head-commit {head}")
 
 
 def test_a_refusal_the_loop_fixes_itself_is_not_announced(tmp_path, repo):

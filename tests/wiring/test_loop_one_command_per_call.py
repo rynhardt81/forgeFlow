@@ -38,6 +38,10 @@ CHAIN = re.compile(r"&&|\|\||;\s|\|")
 SED_INPLACE = re.compile(r"\bsed\s+(?:-\w*\s+)*-i\S*\s+\S")
 # `python3 - <<EOF`, `cat > f <<EOF`, `tee f <<EOF`: a heredoc that writes a file or runs a script.
 FILE_HEREDOC = re.compile(r"(?:\bpython3?\s+-\s*|>\s*\S+\s*|\btee\s+\S+\s*)<<")
+# T1027: the owner's merge command, which the waiting line prints for the owner to
+# run (the build never does: the push gate denies `gh pr merge`). Only this shape.
+OWNER_MERGE = re.compile(r"gh pr checks (<N>|\d+) --watch && gh pr merge (<N>|\d+) --squash "
+                         r"--match-head-commit (<head sha>|<full head>|[0-9a-f]{40})(?![0-9a-f])")
 
 
 def _lines():
@@ -48,6 +52,7 @@ def _lines():
 
 
 def _offence(cmd: str) -> str | None:
+    cmd = OWNER_MERGE.sub("", cmd)
     if SED_INPLACE.search(cmd):
         return "sed -i (edit with the Edit tool)"
     if FILE_HEREDOC.search(cmd):
@@ -131,3 +136,13 @@ def test_guard_joins_continued_lines_in_a_fence():
 )
 def test_guard_allows_read_only_chains_and_single_writes(cmd):
     assert not find_offenders([(Path("x.md"), 1, f"`{cmd}`")])
+
+
+def test_only_the_owners_merge_command_may_chain_a_merge():
+    """T1027: the exemption is the owner's exact command, not any chained merge."""
+    owner = "gh pr checks <N> --watch && gh pr merge <N> --squash --match-head-commit <head sha>"
+    assert _offence(owner) is None
+    for build in ("gh pr checks 3 --watch && gh pr merge 3 --squash",
+                  "gh pr checks <N> --watch && gh pr merge <N> --squash --match-head-commit <head sha> && git push",
+                  "git add -A && gh pr merge <N> --squash --match-head-commit <head sha>"):
+        assert _offence(build), build
