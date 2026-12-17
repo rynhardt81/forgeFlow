@@ -61,12 +61,12 @@ def test_hard_floors_survive_the_cut():
     assert "forge merge-tier" in step37 and "tier 2–3" in step37
     assert _read("create-pr/TEMPLATES.md").count("**Merge tier:**") == 2
     loop = _read("run-epic/LOOP.md")
-    assert "**Tier 3 is never merged by the loop.**" in loop
+    assert "**Tier 3 is merged only on the owner's go-ahead.**" in loop  # T1027: theirs, never the build's
     assert "create-pr/GATES.md` → Merge tier" in loop
 
 
 def test_auto_merge_merges_on_green_then_completes():
-    merge = _section(_read("run-epic/LOOP.md"), "## Merge (only on `--auto-merge`)", "## Complete")
+    merge = _section(_read("run-epic/LOOP.md"), "## Merge (on `--auto-merge`, or the owner's go-ahead)", "## Complete")
     # T1005: the merge itself is `forge merge`, which applies the tier; the
     # loop never runs gh pr merge (an ask rule it would stall on).
     # T1024: forge merge runs forge restack, which completes the merged ticket

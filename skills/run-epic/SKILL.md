@@ -90,7 +90,7 @@ Print the halt summary (format in [GUARDRAILS.md](GUARDRAILS.md)): completed, PR
 
 - **Never silently mutate registry.json** — all state changes via `forge task ...`.
 - **Build inline.** Subagents only where `_shared/orchestrated-development.md`'s three questions say so: the two reviewers, the end-of-run adversarial check, `--parallel` worktrees, `--orchestrate`.
-- **Never auto-merge without `--auto-merge` confirmed at Step 1**, and never a one-way or tier 3 PR even with it.
+- **Never auto-merge without `--auto-merge` confirmed at Step 1**, and a one-way or tier 3 PR only on the owner's go-ahead.
 - **Never skip `/create-pr` failures** — a PR failure halts on that task; don't move on with uncommitted work.
 - **Never run forever** — `--max-iter` is the ceiling; consecutive-failure is the circuit breaker.
 - **Never spawn into a refusal** — with `--parallel`, check spawn-budget headroom before each batch and degrade to serial rather than failing mid-epic (GUARDRAILS.md §5).
