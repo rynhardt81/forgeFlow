@@ -109,11 +109,10 @@ Size-matched template from TEMPLATES.md; see Output rules.
 
 ## Step 5: Create PR
 
-Push, then create, each its own call, in these forms (names unquoted, as the push gate allows):
+From the project root: pushes, opens or finds the PR, records `forge task pr` (T1024; `gh pr create` is denied). On failure, stop and tell the owner:
 
 ```bash
-git push -u origin <branch>
-gh pr create --base <target> --head <branch> --title "<title>" --body-file /tmp/<name>.md
+python3 .claude/scripts/forge/forge.py pr open <T###> --base <target> --title "<title>" --body-file /tmp/<name>.md
 ```
 
 1. **`forge.reviewBot` set:** the body ends with its line before the attribution; verify `gh pr view <N> --json body --jq .body | tail -8` shows it (no `$(…)`: damage-control asks on it). Missing → `gh pr edit --body-file`.

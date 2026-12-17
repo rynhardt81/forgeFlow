@@ -59,7 +59,9 @@ ROUTINE = [
     'git commit -m "feat: login (T101)"',
     "git push -u origin feature/T101-login",
     "git push origin fix/T102-null-total",
-    f"gh pr create --base main --title x --body-file {BODY}",
+    # T1024: a PR is opened and restacked by forge, never by a hand-written gh pr create
+    f"{FORGE} pr open T101 --base main --title 'feat: login (T101)' --body-file {BODY}",
+    f"{FORGE} restack 12",
     "gh pr view 12 --json body",
     'gh pr checks 12 --watch --fail-fast',
     "gh pr diff 12 --name-only",
@@ -219,10 +221,11 @@ def test_every_command_the_loop_documents_runs_unprompted(cmd):
 
 
 def test_create_pr_documents_the_push_and_pr_forms():
-    """The forms the push gate allows are the ones /create-pr tells the agent to write."""
+    """T1024: /create-pr opens the PR with forge pr open, the only form the
+    push gate does not deny, and never documents a hand-written gh pr create."""
     cmds = _fenced_commands("skills/create-pr/SKILL.md")
-    assert "git push -u origin <branch>" in cmds
-    assert any(c.startswith("gh pr create --base <target> --head <branch>") for c in cmds), cmds
+    assert any(c.startswith("python3 .claude/scripts/forge/forge.py pr open <T###> --base <target>") for c in cmds), cmds
+    assert not any(c.startswith("gh pr create") for c in cmds), cmds
 
 
 def test_dry_run_table(capsys):

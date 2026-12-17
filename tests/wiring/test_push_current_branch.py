@@ -46,7 +46,7 @@ def decide(cmd: str, cwd: Path) -> "str | None":
 
 
 @pytest.mark.parametrize("cmd", ["git push", f"git push -u origin {B}", f"git push origin {B}",
-                                 f"git push --set-upstream origin {B}", "gh pr create --fill"])
+                                 f"git push --set-upstream origin {B}"])
 def test_the_current_ticket_branch_pushes_unprompted(repo, cmd):
     assert decide(cmd, repo) == "allow", cmd
 
@@ -58,7 +58,14 @@ def test_the_current_ticket_branch_pushes_unprompted(repo, cmd):
 ])
 def test_anything_else_still_asks(repo, cmd):
     git(repo, "branch", "other")
-    assert decide(cmd, repo) == "ask", cmd
+    # T1024: a force push of the ticket branch is denied (forge restack); the rest ask
+    assert decide(cmd, repo) == ("deny" if cmd in (f"git push origin {B} --force", f"git push origin +{B}")
+                                 else "ask"), cmd
+
+
+def test_gh_pr_create_is_forge_pr_open_now(repo):
+    """T1024: allowed here before; the hand-written form is denied."""
+    assert decide("gh pr create --fill", repo) == "deny"
 
 
 def test_push_to_origin_without_a_branch_name(repo):
@@ -79,7 +86,7 @@ def test_another_name_pushes_only_until_origin_holds_it(repo):
     git(repo, "push", "-q", "-u", "origin", "T104-x")
     assert decide("git push", repo) == "ask"                          # origin holds it now
     assert decide("git push origin T104-x", repo) == "ask"
-    assert decide("gh pr create --fill", repo) == "allow"             # pushes nothing
+    assert decide("gh pr create --fill", repo) == "deny"              # T1024: forge pr open
 
 
 @pytest.mark.parametrize("shared", ["release/1.2", "production", "develop"])
@@ -96,13 +103,14 @@ def test_a_shared_branch_origin_already_holds_asks(repo, tmp_path, shared):
 def test_on_main_a_bare_push_asks(repo):
     git(repo, "switch", "-q", "main")
     assert decide("git push", repo) == "ask"
-    assert decide("gh pr create --fill", repo) == "ask"
+    assert decide("gh pr create --fill", repo) == "deny"  # T1024: was ask
 
 
 def test_the_default_branch_named_by_origin_head_asks(repo):
     git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{B}")
-    for cmd in ("git push", f"git push -u origin {B}", "gh pr create --fill"):
-        assert decide(cmd, repo) == "ask", cmd
+    for cmd in ("git push", f"git push -u origin {B}", f"git push --force origin {B}"):
+        assert decide(cmd, repo) == "ask", cmd  # T1024: a force push of origin's default still asks
+    assert decide("gh pr create --fill", repo) == "deny"  # T1024: was ask
 
 
 @pytest.mark.parametrize("key,value", [
@@ -152,4 +160,4 @@ def test_a_tag_of_the_same_name_asks(repo):
 
 def test_gh_pr_create_with_an_unpushed_head_asks(repo):
     git(repo, "commit", "-q", "--allow-empty", "-m", "y")
-    assert decide("gh pr create --fill", repo) == "ask"
+    assert decide("gh pr create --fill", repo) == "deny"  # T1024: was ask

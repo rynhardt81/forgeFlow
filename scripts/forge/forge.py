@@ -663,11 +663,13 @@ def cmd_merge(args, project_root: Path) -> int:
     try:
         pr = json.loads(gh("pr", "view", pr_id, "--json",
                            "number,state,isDraft,baseRefName,baseRefOid,headRefName,headRefOid,title,body,"
-                           "files,changedFiles,statusCheckRollup"))
+                           "files,changedFiles,statusCheckRollup,isCrossRepository"))
     except ValueError as exc:  # also a reply that is not JSON
         return refuse(str(exc))
     if not isinstance(pr, dict) or pr.get("state") != "OPEN" or pr.get("isDraft"):
         return refuse("it is not an open, ready PR")
+    if pr.get("isCrossRepository"):  # T1024: a fork's branch is not restacked or deleted from here
+        return refuse("it comes from another repository: a person merges")
     if pr.get("baseRefName") != args.base:
         return refuse(f"it targets {pr.get('baseRefName')!r}, not {args.base!r}")
     # A ticket's words can only raise the tier, so a caller naming a harmless
@@ -726,24 +728,37 @@ def cmd_merge(args, project_root: Path) -> int:
         return refuse(f"checks not green on its head: {', '.join(waiting)}")
     if "SUCCESS" not in outcome:
         return refuse("no check has passed on its head")
+    # T1024: no --delete-branch. Deleting the branch first makes GitHub close
+    # every PR stacked on it; forge restack retargets those, then deletes it.
     try:
-        gh("pr", "merge", pr_id, "--squash", "--delete-branch", "--match-head-commit", head,
-           "--subject", str(pr.get("title") or ""))
+        gh("pr", "merge", pr_id, "--squash", "--match-head-commit", head, "--subject", str(pr.get("title") or ""))
     except ValueError as exc:
-        # gh merges on GitHub first, then cleans up locally (checkout, pull,
-        # branch -D); a cleanup failure must not report a merged PR as unmerged.
-        try:
+        try:  # a failure after GitHub merged it must not report it as unmerged
             after = json.loads(gh("pr", "view", pr_id, "--json", "state")).get("state")
         except (ValueError, AttributeError):
             after = None
-        if after == "MERGED":
-            print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}); squashed, remote branch deleted. "
-                  f"gh's local cleanup failed: {exc}")
-            return 0
-        print(f"forge merge: PR {pr_id} was not merged: {exc}", file=sys.stderr)
-        return 1
-    print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}); squashed, branch deleted.")
-    return 0
+        if after != "MERGED":
+            print(f"forge merge: PR {pr_id} was not merged: {exc}", file=sys.stderr)
+            return 1
+        print(f"(gh reported an error after GitHub merged it: {exc})")
+    print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}); squashed.")
+    from pr_flow import restack
+
+    return restack(project_root, pr_id, {**pr, "state": "MERGED"})
+
+
+@_cli_errors(transition_exit=2)
+def cmd_pr_open(args, project_root: Path) -> int:
+    from pr_flow import pr_open
+
+    return pr_open(project_root, args.task, args.base, args.title, args.body_file, args.draft)
+
+
+@_cli_errors(transition_exit=2)
+def cmd_restack(args, project_root: Path) -> int:
+    from pr_flow import restack
+
+    return restack(project_root, args.pr)
 
 
 @_cli_errors()
@@ -1734,6 +1749,29 @@ def build_parser() -> argparse.ArgumentParser:
     mg.add_argument("--task", required=True, help="Task ID whose category and name also count, e.g. T042")
     mg.add_argument("--base", required=True, help="Target branch the PR merges into, e.g. main")
     mg.set_defaults(func=cmd_merge)
+
+    # pr open / restack — the routine PR steps, one command each (T1024)
+    pr = sub.add_parser("pr", help="Pull-request steps of a run (the push gate denies the hand-written forms)")
+    pr_sub = pr.add_subparsers(dest="action", required=True)
+    po = pr_sub.add_parser(
+        "open",
+        help=("Push the current ticket branch to origin if needed, check origin holds its head, open its PR "
+              "(or find the open one) and record `forge task pr`; prints the PR URL and head"),
+    )
+    po.add_argument("task", nargs="?", help="Task ID in the title or branch, e.g. T042 (moved to pr_pending)")
+    po.add_argument("--base", required=True, help="Target branch, e.g. main or the ticket branch below it")
+    po.add_argument("--title", required=True)
+    po.add_argument("--body-file", required=True, help="An .md file in the temp folder")
+    po.add_argument("--draft", action="store_true", help="Open it as a draft")
+    po.set_defaults(func=cmd_pr_open)
+    rs = sub.add_parser(
+        "restack",
+        help=("After a PR merged: retarget the PRs based on its branch, rebase them and the PRs stacked on "
+              "them, force-push each with a lease on the commit origin holds, delete the merged branch, "
+              "complete its ticket (forge merge runs it itself)"),
+    )
+    rs.add_argument("pr", help="The merged PR's number")
+    rs.set_defaults(func=cmd_restack)
 
     # memory — deterministic project-memory maintenance
     mem = sub.add_parser("memory", help="Project-memory maintenance (reindex)")

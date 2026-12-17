@@ -63,7 +63,7 @@ New work discovered (bug found mid-fix, missing prerequisite, oversized sub-task
 
 ## PR
 
-Unless `--no-pr`: invoke `Skill("create-pr")`. It runs its own pre-flight gates; on success it flips the task to `pr_pending` via `forge task pr <T###>`. If PR creation fails, the iteration fails — do not move on with uncommitted work. Without `--auto-merge`, completion happens externally on merge.
+Unless `--no-pr`: invoke `Skill("create-pr")`. It runs its own pre-flight gates and opens the PR with `forge pr open`, which flips the task to `pr_pending`. That command is the only way a run opens a PR (T1024): the push gate denies a hand-written `gh pr create`. If PR creation fails, the iteration fails — do not move on with uncommitted work. Without `--auto-merge`, completion happens externally on merge.
 
 **Announce a PR that waits for the owner (T1018).** A PR at merge tier 3 (`forge merge-tier`, run in create-pr Step 3.7) or one `forge merge` refuses for a person is announced the moment it is known, on its own line, before any other work:
 
@@ -71,7 +71,7 @@ Unless `--no-pr`: invoke `Skill("create-pr")`. It runs its own pre-flight gates;
 PR #<N> waits for you to merge: <reason>. Merge command: gh pr merge <N> --squash --match-head-commit <head sha>
 ```
 
-`forge merge` prints this line itself when it refuses; copy it as printed. Then, while it is open, end **every turn's summary** with the same line (one per waiting PR) and list each in the halt summary's `Waiting on you:` row. A PR nobody was told about waits unseen while later tasks build on it.
+`forge merge` prints this line itself when it refuses; copy it as printed. Once the owner has merged it, run `python3 .claude/scripts/forge/forge.py restack <N>` before the next build step (Merge, below). Then, while it is open, end **every turn's summary** with the same line (one per waiting PR) and list each in the halt summary's `Waiting on you:` row. A PR nobody was told about waits unseen while later tasks build on it.
 
 ## Merge (only on `--auto-merge`)
 
@@ -82,10 +82,9 @@ gh pr checks "<N>" --watch --fail-fast          # wait for CI; red → the itera
 python3 .claude/scripts/forge/forge.py merge "<N>" --task <T###> --base "<target>"
 git checkout "<target>"
 git pull --ff-only
-python3 .claude/scripts/forge/forge.py task complete <T###>
 ```
 
-**Tier 3 is never merged by the loop.** `forge merge` decides, not the loop: it recomputes the tier from the PR head's own diff, refuses tier 3, and merges a tier 1 or 2 PR only when every check on the head is green, the PR body's Pre-flight notes record `Review: clean at <head>` (tier 2 also `Second review: clean at <head>`) and no `--proceed-anyway` override (`create-pr/GATES.md` → Merge tier). **A refusal is not a failure to work around.** When `forge merge` says `a person merges` (tier 3, a one-way door, an override), leave the task `pr_pending` — its body already states the tier and asks the owner to merge — announce it at once with the `waits for you to merge` line `forge merge` printed (PR → Announce), repeat it in every turn's summary while it waits, and name it in the halt summary. Any other refusal is the loop's to fix (no `Review: clean at <head>` line: run the review and record it; a red check: fix it and push), then run `forge merge` again; one it cannot fix is announced the same way, with the reason `forge merge` printed in place of a merge command (`PR #<N> waits for you: <reason>`). Never fall back to `gh pr merge`. Those tasks keep the close pending until they merge.
+**Restack is part of the merge (T1024).** `forge merge` runs `forge restack` itself after the merge: it completes the merged ticket (no separate `task complete`), retargets every open PR based on the merged branch to its base *before* deleting that branch (so GitHub does not close them), rebases each and the PRs stacked on it in its worktree, and force-pushes each with a lease on the exact commit origin holds, printing old and new heads and how far each moved from its reviewed head. After a merge the owner made, run `python3 .claude/scripts/forge/forge.py restack <N>`. These commands are the only way a run restacks: the push gate denies a hand-written force push or `git rebase --onto` of a ticket branch, and the forge CLI beside a `cd`. A rebased head needs its review re-recorded before `forge merge` takes it. If one fails (a conflict, a dirty worktree, origin moved), stop and tell the owner. **Tier 3 is never merged by the loop.** `forge merge` decides, not the loop: it recomputes the tier from the PR head's own diff, refuses tier 3, and merges a tier 1 or 2 PR only when every check on the head is green, the PR body's Pre-flight notes record `Review: clean at <head>` (tier 2 also `Second review: clean at <head>`) and no `--proceed-anyway` override (`create-pr/GATES.md` → Merge tier). **A refusal is not a failure to work around.** When `forge merge` says `a person merges` (tier 3, a one-way door, an override), leave the task `pr_pending` — its body already states the tier and asks the owner to merge — announce it at once with the `waits for you to merge` line `forge merge` printed (PR → Announce), repeat it in every turn's summary while it waits, and name it in the halt summary. Any other refusal is the loop's to fix (no `Review: clean at <head>` line: run the review and record it; a red check: fix it and push), then run `forge merge` again; one it cannot fix is announced the same way, with the reason `forge merge` printed in place of a merge command (`PR #<N> waits for you: <reason>`). Never fall back to `gh pr merge`. Those tasks keep the close pending until they merge.
 
 ## Complete (only on `--no-pr`)
 

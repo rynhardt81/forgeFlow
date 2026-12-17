@@ -88,7 +88,9 @@ def test_a_push_with_its_output_filter_and_checks_runs_unprompted(repo, cmd):
 def test_a_push_that_asks_alone_still_asks_with_a_pipe(repo, push, tail):
     git(repo, "remote", "add", "upstream", str(repo.parent / "origin.git"))
     git(repo, "branch", "other")
-    assert decide(push + tail, repo) == "ask", push + tail
+    # T1024: a force push of the ticket branch is denied (forge restack); the rest ask
+    assert decide(push + tail, repo) == ("deny" if B in push and ("f" in push.split()[2] or "+" in push
+                                                                  or "--force" in push) else "ask"), push + tail
 
 
 @pytest.mark.parametrize("ws", [" ", " ", "　", "\x0b"])
@@ -112,7 +114,9 @@ def test_a_name_ending_in_unicode_space_asks(repo, ws, tail):
 def test_nothing_else_may_follow_a_push(repo, tail):
     """Anti-criterion: a chain never smuggles a second command past the guard."""
     cmd = f"git push -u origin {B}" + tail
-    assert decide(cmd, repo) == "ask", cmd
+    # T1024: a ticket push chained with anything is denied (push alone, or forge
+    # pr open); with a push the gate does not allow (to main) it still asks
+    assert decide(cmd, repo) == ("ask" if "main" in tail else "deny"), cmd
 
 
 # --- gh pr create --head ------------------------------------------------------
@@ -125,39 +129,40 @@ def body(tmp_path):
 
 
 def test_the_trial_pr_command_runs_unprompted(repo, body):
+    """T1024: allowed before; the hand-written form is denied, naming forge pr open."""
     cmd = f'gh pr create --base main --head {B} --title "feat: sign in; list (T002)" --body-file {body}'
-    assert decide(cmd, repo) == "allow"
-    assert decide(cmd.replace("--head ", "-H "), repo) == "allow"
-    assert decide(cmd.replace(f"--head {B}", f"--head={B}"), repo) == "allow"
+    assert decide(cmd, repo) == "deny"
+    assert decide(cmd.replace("--head ", "-H "), repo) == "deny"
+    assert decide(cmd.replace(f"--head {B}", f"--head={B}"), repo) == "deny"
 
 
 @pytest.mark.parametrize("head", [f"--head {B3}", f"--head owner:{B}", f"--head=owner:{B}", f"-H {B3}",
                                   "--head main", f"--head {B} --head {B3}"])
 def test_head_naming_another_branch_or_repo_asks(repo, body, head):
     git(repo, "push", "-q", "origin", B3)
-    assert decide(f'gh pr create --base main {head} --title "x" --body-file {body}', repo) == "ask", head
+    assert decide(f'gh pr create --base main {head} --title "x" --body-file {body}', repo) == "deny", head  # T1024
 
 
 def test_a_title_with_an_em_dash_still_runs_unprompted(repo, body):
     """The Unicode-space rule covers git's paths only; a PR title is prose."""
     assert decide(f'gh pr create --base main --head {B} --title "feat: x — y (T002)" --body-file {body}',
-                  repo) == "allow"
+                  repo) == "deny"  # T1024: forge pr open
 
 
 @pytest.mark.parametrize("ws", [" ", "　"])
 def test_head_ending_in_unicode_space_asks(repo, body, ws):
     git(repo, "symbolic-ref", f"refs/heads/{B}{ws}", "refs/heads/main")
-    assert decide(f'gh pr create --base main --head {B}{ws} --title "x" --body-file {body}', repo) == "ask"
+    assert decide(f'gh pr create --base main --head {B}{ws} --title "x" --body-file {body}', repo) == "deny"  # T1024
     assert decide(f'{ws}gh pr create --base main --title "x" --body-file {body}', repo) != "allow"
 
 
 def test_a_trailing_head_without_a_value_asks(repo, body):
-    assert decide(f'gh pr create --base main --title "x" --body-file {body} --head', repo) == "ask"
+    assert decide(f'gh pr create --base main --title "x" --body-file {body} --head', repo) == "deny"  # T1024
 
 
 def test_head_on_an_unpushed_head_still_asks(repo, body):
     git(repo, "commit", "-q", "--allow-empty", "-m", "unpushed")
-    assert decide(f'gh pr create --base main --head {B} --title "x" --body-file {body}', repo) == "ask"
+    assert decide(f'gh pr create --base main --head {B} --title "x" --body-file {body}', repo) == "deny"  # T1024
 
 
 # --- damage-control agrees -----------------------------------------------------

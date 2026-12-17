@@ -156,7 +156,11 @@ def test_ticket_branch_steps_are_allowed(cmd):
     "cp -r evilhooks .git/hooks",
 ])
 def test_every_other_push_asks(cmd):
-    assert decide(cmd) == "ask", cmd
+    # T1024: a force push or chained push of a ticket branch is denied (forge
+    # restack / forge pr open); every other one asks.
+    denied = {"git commit -m x && git push origin feature/x", "git push -u origin +feature/x",
+              "git push origin 'feature/x' ; true", "git push origin feature/x -f"}
+    assert decide(cmd) == ("deny" if cmd in denied else "ask"), cmd
 
 
 def test_a_guard_whose_library_is_missing_still_stops(tmp_path):
@@ -203,11 +207,12 @@ def test_framework_script_runs_only_from_the_project_root(tmp_path):
     root = str(tmp_path)
     cmd = "python3 .claude/scripts/forge/forge.py task ls"
     assert guard.decide(cmd, cwd=root, root=root) is None
-    assert guard.decide(cmd, cwd=str(tmp_path / "elsewhere"), root=root) == "ask"
+    # T1024: denied, naming the root and forge restack (it was an ask)
+    assert guard.decide(cmd, cwd=str(tmp_path / "elsewhere"), root=root) == "deny"
     assert guard.decide("python3 .claude/scripts/preflight/preflight.py --project-root . --regenerate",
-                        cwd="/tmp", root=root) == "ask"
-    assert guard.decide(f"cd /tmp && {cmd}", cwd=root, root=root) == "ask"
-    assert guard.decide(f"pushd /tmp; {cmd}", cwd=root, root=root) == "ask"
+                        cwd="/tmp", root=root) == "deny"
+    assert guard.decide(f"cd /tmp && {cmd}", cwd=root, root=root) == "deny"
+    assert guard.decide(f"pushd /tmp; {cmd}", cwd=root, root=root) == "deny"
 
 
 def _repo_with_origin(tmp_path, branch):
@@ -221,24 +226,25 @@ def _repo_with_origin(tmp_path, branch):
 
 
 def test_gh_pr_create_only_when_nothing_is_left_to_push(tmp_path):
-    """`gh pr create` pushes an unpushed branch itself, to any name — so the
-    hook allows it only on a ticket branch already on origin."""
+    """`gh pr create` pushes an unpushed branch itself, to any name. T1024: it
+    is `forge pr open` now, so the hand-written form is denied in every state
+    (before, the pushed state was allowed)."""
     work, run = _repo_with_origin(tmp_path, "feature/x")
     body = tmp_path / "b.md"  # pytest's tmp_path is in the temp folder
     body.write_text("b")
     cmd = f"gh pr create --title t --body-file {body}"
-    assert guard.decide(cmd, cwd=str(work), root=str(work)) == "ask"        # not pushed yet
+    assert guard.decide(cmd, cwd=str(work), root=str(work)) == "deny"       # not pushed yet
     run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
-    assert guard.decide(cmd, cwd=str(work), root=str(work)) == "allow"      # nothing to push
+    assert guard.decide(cmd, cwd=str(work), root=str(work)) == "deny"       # nothing to push
     run("git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "y", cwd=work)
-    assert guard.decide(cmd, cwd=str(work), root=str(work)) == "ask"        # ahead of origin
-    assert guard.decide(cmd + " --head other", cwd=str(work), root=str(work)) == "ask"
+    assert guard.decide(cmd, cwd=str(work), root=str(work)) == "deny"       # ahead of origin
+    assert guard.decide(cmd + " --head other", cwd=str(work), root=str(work)) == "deny"
 
 
 def test_gh_pr_create_on_a_non_ticket_branch_asks(tmp_path):
     work, run = _repo_with_origin(tmp_path, "main")
     run("git", "push", "-q", "-u", "origin", "main", cwd=work)
-    assert guard.decide("gh pr create --fill", cwd=str(work), root=str(work)) == "ask"
+    assert guard.decide("gh pr create --fill", cwd=str(work), root=str(work)) == "deny"
 
 
 @pytest.mark.parametrize("cmd", [
@@ -253,7 +259,10 @@ def test_gh_pr_create_on_a_non_ticket_branch_asks(tmp_path):
 def test_gh_pr_create_is_allowed_only_alone(tmp_path, cmd):
     work, run = _repo_with_origin(tmp_path, "feature/x")
     run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
-    assert guard.decide(cmd, cwd=str(work), root=str(work)) == "ask", cmd
+    # T1024: denied where gh runs `pr create` directly; a form the parse
+    # cannot place (a gh option before `pr create`) still asks.
+    placed = not cmd.startswith(("gh --repo", "gh pr -R"))
+    assert guard.decide(cmd, cwd=str(work), root=str(work)) == ("deny" if placed else "ask"), cmd
 
 
 def test_a_commit_message_naming_gh_pr_create_is_not_stopped():
@@ -298,10 +307,11 @@ def test_push_is_allowed_only_while_origin_pushes_where_it_fetches(tmp_path, mon
 def test_gh_pr_create_takes_only_known_safe_flags(tmp_path, flags):
     work, run = _repo_with_origin(tmp_path, "feature/x")
     run("git", "push", "-q", "-u", "origin", "feature/x", cwd=work)
-    assert guard.decide(f"gh pr create {flags}", cwd=str(work)) == "ask", flags
+    assert guard.decide(f"gh pr create {flags}", cwd=str(work)) == "deny", flags  # T1024: was ask
 
 
 def test_gh_pr_create_routine_forms_are_allowed(tmp_path):
+    """T1024: these were allowed; `forge pr open` replaces them, so denied."""
     work, run = _repo_with_origin(tmp_path, "feature/x")
     run("git", "push", "-q", "origin", "feature/x", cwd=work)  # pushed without -u: no @{u}
     body = Path(tempfile.mkdtemp()) / "pr-body.md"  # the temp folder, as create-pr writes it
@@ -310,7 +320,7 @@ def test_gh_pr_create_routine_forms_are_allowed(tmp_path):
                 f"gh pr create -d -B main -t x -F {body}", f"gh pr create --body-file=/tmp/../{body}",
                 "gh pr create --fill --draft --label a,b",
                 "gh pr create -t 'Fix [T1] {a,b} ~x*' --fill"):
-        assert guard.decide(cmd, cwd=str(work)) == "allow", cmd
+        assert guard.decide(cmd, cwd=str(work)) == "deny", cmd
 
 
 @pytest.mark.parametrize("key, value", [
@@ -399,4 +409,4 @@ def test_gh_pr_create_body_file_only_from_a_temp_md(tmp_path, flags):
     (tmp_path / "link.md").symlink_to(work / ".env")
     (tmp_path / "body.txt").write_text("x")
     flags = flags.format(tmp=tmp_path)
-    assert guard.decide(f"gh pr create {flags}", cwd=str(work)) == "ask", flags
+    assert guard.decide(f"gh pr create {flags}", cwd=str(work)) == "deny", flags  # T1024: was ask
