@@ -1614,7 +1614,7 @@ def _files_under(name: str, args: List[str], folder: str, unsure: bool = False) 
         any(a.startswith("--no-ignore") for a in args) or any("u" in s for s in shorts)
     filters = _grep_filters(args) if name == "grep" else {}
     # Only plain filename globs narrow the check; anything else, check every file.
-    if not filters or any(not re.fullmatch(r"[A-Za-z0-9._*-]+", g) for gs in filters.values() for g in gs) \
+    if unsure or not filters or any(not re.fullmatch(r"[A-Za-z0-9._*-]+", g) for gs in filters.values() for g in gs) \
             or (filters["--include"] and filters["--exclude"]):
         filters = {"--include": [], "--exclude": [], "--exclude-dir": []}
 

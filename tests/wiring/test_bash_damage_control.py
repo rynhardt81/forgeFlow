@@ -1002,3 +1002,9 @@ def test_third_review_round(tmp_path):
     assert verdict("grep -rn --include='*.ts' --exclude='*.md' foo .") == "ask"   # both given: not narrowed
     assert verdict("grep -rn --include='*.ts' foo .") == "allow"                  # a plain glob still narrows
     assert verdict("printf -- -%d PATH=0") == "ask"                               # the format after --
+
+
+
+def test_an_unsure_grep_parse_does_not_narrow(tmp_path):
+    (tmp_path / "server.key").write_text("k\n")
+    assert verdict("grep -rn --no-such-flag --include='*.ts' foo .") == "ask"
