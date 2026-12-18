@@ -103,10 +103,27 @@ def _tokens(text: str) -> set[str]:
 
 
 MERGE = {
-    1: "merge on green once the two reviewers are resolved",
+    1: "merge on green once the reviewer is resolved",
     2: "second full review pass, then merge on green",
     3: "wait for a person: never self-merged",
 }
+
+
+# T1033: the Step 3.7 review set, from the same signal (create-pr/GATES.md).
+# A greenfield project's hard-floor reasons are tier 2 but keep the full set:
+# the stage lowers who merges, never how closely a hard floor is read.
+_GREENFIELD = " (greenfield project: tier 2)"
+REVIEW = {
+    1: "light: the Spec axis alone (docs and tests only)",
+    2: "standard: the Spec + Standards axes; security-boss too when the diff is security-sensitive",
+    3: "full: the Spec + Standards axes, security-boss when security-sensitive, a second full pass; "
+       "never reduced",
+}
+
+
+def review_set(tier: int, reason: str) -> str:
+    """The review set for a change of this tier and reason (fails closed to full)."""
+    return REVIEW[3] if tier not in (1, 2) or reason.endswith(_GREENFIELD) else REVIEW[tier]
 
 
 def merge_tier(paths: list[str], *, category: str = "", name: str = "",
@@ -141,7 +158,7 @@ def merge_tier(paths: list[str], *, category: str = "", name: str = "",
     if found:
         if stage != "greenfield":
             return 3, found[0]
-        return 2, f"{found[0]} (greenfield project: tier 2)"
+        return 2, f"{found[0]}{_GREENFIELD}"
     source = [p for p in paths if not _DOC.search(p) and not _TEST.search(p)]
     if not source:
         return 1, "docs and tests only"

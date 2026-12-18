@@ -17,7 +17,7 @@
 - **Standards**: does the code conform to this project's documented coding standards?
 - **Spec**: does the code faithfully implement what the task asked for?
 
-A change can pass one axis and fail the other. Code that follows every standard but implements the wrong thing → **Standards pass, Spec fail.** Code that does exactly what the task asked but breaks the project's conventions → **Spec pass, Standards fail.** Both axes run as **parallel sub-agents** so they don't pollute each other's context, and they are reported separately so one axis can't mask the other.
+A change can pass one axis and fail the other. Code that follows every standard but implements the wrong thing → **Standards pass, Spec fail.** Code that does exactly what the task asked but breaks the project's conventions → **Spec pass, Standards fail.** Both axes run as **parallel sub-agents** so they don't pollute each other's context, and they are reported separately so one axis can't mask the other. A docs-and-tests change (merge tier 1, `Review set: light`) runs the Spec axis alone: no code ships, so there are no project standards for the Standards axis to check (T1033).
 
 ## The fixed point
 
