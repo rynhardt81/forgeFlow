@@ -1593,10 +1593,20 @@ def _git_list(folder: str, *what: str) -> "List[str] | None":
 def _grep_filters(args: List[str]) -> Dict[str, List[str]]:
     """grep's --include, --exclude and --exclude-dir globs."""
     out: Dict[str, List[str]] = {"--include": [], "--exclude": [], "--exclude-dir": []}
-    for i, a in enumerate(args):
+    # A pattern from -e/-f, or `--`, can make any later word a value: no narrowing.
+    if any(a == "--" or re.match(r"-[^-]*[ef]|--(regexp|file)(=|$)", a) for a in args):
+        return {k: [] for k in out}
+    i = 0
+    while i < len(args):
+        a = args[i]
         key, eq, value = a.partition("=")
         if key in out:
             out[key].append(value if eq else (args[i + 1] if i + 1 < len(args) else ""))
+            i += 1 if eq else 2
+            continue
+        # the value of a valued option (-A 3, --context 3) is not a filter
+        i += 2 if re.fullmatch(r"-[^-]*[ABCmdD]", a) or a in ("--max-count", "--context", "--after-context",
+                                                               "--before-context") else 1
     return out
 
 

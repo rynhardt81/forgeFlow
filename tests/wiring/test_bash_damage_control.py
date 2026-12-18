@@ -1008,3 +1008,12 @@ def test_third_review_round(tmp_path):
 def test_an_unsure_grep_parse_does_not_narrow(tmp_path):
     (tmp_path / "server.key").write_text("k\n")
     assert verdict("grep -rn --no-such-flag --include='*.ts' foo .") == "ask"
+
+
+
+def test_a_pattern_or_value_is_never_read_as_a_filter(tmp_path):
+    (tmp_path / "server.key").write_text("k\n")
+    assert verdict("grep -rn -e --include=*.ts foo .") == "ask"
+    assert verdict("grep -rn --regexp=x --include=*.ts .") == "ask"
+    assert verdict("grep -rn --include=*.ts -- foo .") == "ask"
+    assert verdict("grep -rn -A --include=*.ts foo .") == "ask"     # -A's value, not a filter
