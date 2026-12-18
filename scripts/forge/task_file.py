@@ -138,15 +138,29 @@ def rewrite(content: str, field: str, value: str) -> tuple[str, bool]:
 # --- Files on disk ---------------------------------------------------------
 
 
+def under_epics(project_root: Path, rel: str | Path) -> Path | None:
+    """`project_root / rel` when it is a body file Forge may write or delete:
+    inside docs/epics/ (or the legacy docs/tasks/, which holds orphan body
+    files) once resolved, a `.md`, not a symlink (T1021: a registry `file` of
+    `../../.claude/settings.json` or a code file is never touched)."""
+    path = project_root / rel
+    real = path.resolve()
+    if path.suffix != ".md" or path.is_symlink() or not any(
+            real.is_relative_to((project_root / "docs" / d).resolve()) for d in ("epics", "tasks")):
+        return None
+    return path
+
+
 def find(project_root: Path, task: dict[str, Any]) -> Path | None:
     """The task's body file: the registry's `file` (legacy `path`), else discovery.
 
     Discovery globs docs/epics/{epic}-*/tasks/{id}-*.md and returns the first
-    match. Returns None when nothing exists on disk.
+    match. Returns None when nothing exists on disk. Either way the file must
+    pass under_epics(); a recorded path that does not is ignored.
     """
     rel = task.get("file") or task.get("path")
-    if rel and (project_root / rel).exists():
-        return project_root / rel
+    if rel and (path := under_epics(project_root, rel)) is not None and path.exists():
+        return path
     epic_id, task_id = task.get("epic"), task.get("id")
     epics_dir = project_root / "docs" / "epics"
     if not (epic_id and task_id) or not epics_dir.exists():
@@ -154,7 +168,8 @@ def find(project_root: Path, task: dict[str, Any]) -> Path | None:
     for epic_dir in epics_dir.glob(f"{epic_id}-*"):
         if not epic_dir.is_dir():
             continue
-        candidates = list((epic_dir / "tasks").glob(f"{task_id}-*.md"))
+        candidates = [p for p in (epic_dir / "tasks").glob(f"{task_id}-*.md")
+                      if under_epics(project_root, p.relative_to(project_root))]
         if candidates:
             return candidates[0]
     return None

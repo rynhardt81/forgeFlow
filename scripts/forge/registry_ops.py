@@ -1561,6 +1561,11 @@ def set_task_file(
     else:
         rel = file_path
 
+    if task_file.under_epics(project_root, rel) is None:
+        raise ValueError(
+            f"set_task_file: {rel} is not a .md file under docs/epics/ or docs/tasks/ (no symlink, no way out)"
+        )
+
     if require_exists and not (project_root / rel).exists():
         raise FileNotFoundError(
             f"set_task_file: target file does not exist: {project_root / rel}"

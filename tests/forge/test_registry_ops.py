@@ -590,7 +590,7 @@ def test_set_task_file_overwrites_existing_value(tmp_path):
 def test_set_task_file_not_found(tmp_path):
     repo = make_repo(tmp_path, base_registry())
     with pytest.raises(ops.TaskNotFound):
-        ops.set_task_file(_registry_path(repo), repo, "T999", "any/path.md")
+        ops.set_task_file(_registry_path(repo), repo, "T999", "docs/epics/E1-x/tasks/T999-x.md")
 
 
 def test_set_task_file_empty_path_rejected(tmp_path):
@@ -1053,6 +1053,53 @@ def test_move_task_moves_body_file_and_updates_path(tmp_path):
     assert "E99-" in str(new_path)
     # Discovery alone (no recorded `file`) must find it in the new epic dir.
     assert task_file.find(repo, {"id": "T1", "epic": "E99"}) == new_path
+
+
+@pytest.mark.parametrize("rel", [
+    "../../.claude/settings.json", ".claude/settings.json", "docs/epics/../../README.md",
+    "docs/epics/E1-fixture/tasks/T1.txt", "/etc/hosts.md",
+])
+def test_set_task_file_refuses_a_path_outside_docs_epics(tmp_path, rel):
+    """T1021: only a .md under docs/epics/ is ever recorded."""
+    repo = make_repo(tmp_path, base_registry(tasks=[
+        {"id": "T1", "epic": "E1", "status": "ready", "name": "X", "dependencies": [], "lock": None}
+    ]), task_files={"E1/T1": {"id": "T1", "status": "ready", "name": "X"}})
+    with pytest.raises(ValueError):
+        ops.set_task_file(_registry_path(repo), repo, "T1", rel)
+
+
+def test_set_task_file_refuses_a_symlink(tmp_path):
+    repo = make_repo(tmp_path, base_registry(tasks=[
+        {"id": "T1", "epic": "E1", "status": "ready", "name": "X", "dependencies": [], "lock": None}
+    ]), task_files={"E1/T1": {"id": "T1", "status": "ready", "name": "X"}})
+    link = repo / "docs" / "epics" / "E1-fixture" / "tasks" / "T1-link.md"
+    (repo / "outside.md").write_text("x\n")
+    link.symlink_to(repo / "outside.md")
+    with pytest.raises(ValueError):
+        ops.set_task_file(_registry_path(repo), repo, "T1", "docs/epics/E1-fixture/tasks/T1-link.md")
+
+
+@pytest.mark.parametrize("stored", ["../../.claude/settings.json", ".claude/settings.json",
+                                    "docs/epics/E1-x/tasks/T1-link.md"])
+def test_move_task_never_writes_or_deletes_a_stored_path_outside_docs_epics(tmp_path, stored):
+    """T1021 anti-criterion: a registry `file` pointing out is ignored, never moved or unlinked."""
+    repo = _move_repo(tmp_path)
+    victim = repo / ".claude" / "settings.json"
+    victim.parent.mkdir(parents=True, exist_ok=True)
+    victim.write_text('{"keep": true}\n')
+    outer = repo.parent / ".claude" / "settings.json"
+    outer.parent.mkdir(parents=True, exist_ok=True)
+    outer.write_text('{"keep": true}\n')
+    link = repo / "docs" / "epics" / "E1-x" / "tasks" / "T1-link.md"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(victim)
+    reg = ops.load_registry(_registry_path(repo))
+    ops.find_task(reg, "T1")["file"] = stored
+    ops.save_registry(_registry_path(repo), reg)
+    moved = ops.move_task(_registry_path(repo), repo, "T1", "E99")
+    assert victim.read_text() == '{"keep": true}\n' and outer.read_text() == '{"keep": true}\n'
+    assert link.is_symlink()
+    assert "E99-" in moved["file"]  # the real body file, found by discovery, moved instead
 
 
 def test_move_task_rewrites_epic_frontmatter(tmp_path):
