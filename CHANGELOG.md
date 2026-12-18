@@ -68,6 +68,7 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ### Fixed
 
+- **Two push-gate false alarms from a pilot run** (T1035). The words `git stash push` no longer count as a push: stashing saves local changes and sends nothing. The pilot stashed its locked task files, added a worktree, moved there and committed, in one chain, and the gate asked; such a chain is now judged by every other check, and any other "push" in it still asks (a stash message that says "push" too: quotes are dropped before the search). `cd <a worktree of the project> && forge …`, and the forge CLI run with the shell already in one, are no longer denied as "outside the project root" when the worktree's `.claude/scripts/` is the root's committed tree with nothing changed or added (a branch may carry an edited forge CLI); everything after that `cd` is judged as if run there, as after `cd <project root> &&`. Another folder, another repo's worktree or a differing forge CLI is still denied. Six-run replay: identical to main; the pilot's own session: 18 asks to 17 (its worktree is gone, so its forge calls still deny in a replay).
 - **A refresh disarmed `/damage-control`** (T995, install.sh; install.ps1 is T984): the settings merge treated every hook under `.claude/hooks/` as the framework's and re-added only the template's, so damage-control's entries vanished from `.claude/settings.json` on every refresh. `.claude/hooks/damage-control/` is the project's now, and its entries are kept
 
 ### Security

@@ -28,6 +28,8 @@ Approves exactly, as the whole command:
       literal absolute path `git worktree list` names, sharing this repo's
       git folder; the push is judged from there
   cd <the project root> && <anything>   — T1024: judged as the rest alone
+      (T1035: or a worktree of it, as above; the rest is judged from there)
+  `git stash push` is not a push (T1035): those words alone don't ask
 where <name> is letters, digits, `.`, `_`, `-`, `/` (no `..`, no `//`).
 Denies (T1024), naming the forge command that does the step whole, with its
 checks inside: `gh pr create`/`gh pr new` run as a command (`forge pr open`);
@@ -200,6 +202,9 @@ def _plain(command: str) -> bool:
     return tuple(tokens[:2]) in _PLAIN
 
 
+# Three unquoted words, spaces or tabs between, matched on the command as
+# written: a quote, newline or `;` inside them (`git\nstash push`) is not it.
+_STASH_PUSH = re.compile(r"(?<![^\s;&|(])git[ \t]+stash[ \t]+push(?![^\s;&|)])")
 _WHY = ["not a ticket-branch step the gate allows"]
 
 
@@ -237,14 +242,20 @@ _CD_ROOT = re.compile(r"cd (/[A-Za-z0-9._/@+-]+) *(?:&&|;) *")
 
 def _decide(command: str, cwd: str | None = None, root: str | None = None) -> str | None:
     at = _CD_ROOT.match(command)
-    if at and root and posixpath.normpath(at.group(1).rstrip("/") or "/") == (at.group(1).rstrip("/") or "/") \
-            and os.path.realpath(at.group(1)) == os.path.realpath(root):
-        return _decide(command[at.end():], root, root)  # the rest in full: a later cd is judged there
+    if at and root and posixpath.normpath(at.group(1).rstrip("/") or "/") == (at.group(1).rstrip("/") or "/"):
+        # T1035: a linked worktree of the project is a project root too.
+        there = os.path.realpath(root) if os.path.realpath(at.group(1)) == os.path.realpath(root) \
+            else _own_worktree(at.group(1), root)
+        if there and there != os.path.realpath(root) and _FORGE_CLI.search(command) and not _same_forge(there, root):
+            there = None  # a worktree's forge CLI that is not the root's: judged as a cd away
+        if there:
+            return _decide(command[at.end():], there, there)  # the rest in full: a later cd is judged there
     # The forge CLI / preflight allow rules name a cwd-relative path; from any
-    # folder but the project root it is whatever that folder holds.
+    # folder but the project root (or a worktree of it) it is whatever that folder holds.
     if _FORGE_CLI.search(command) and (
             re.search(r"\b(cd|pushd|popd)\b", command)
-            or (cwd and root and os.path.realpath(cwd) != os.path.realpath(root))):
+            or (cwd and root and os.path.realpath(cwd) != os.path.realpath(root)
+                and not ((wt := _own_worktree(cwd, root)) and _same_forge(wt, root)))):
         return _ask("the forge CLI by a relative path from outside the project root")
     here = cwd or os.getcwd()
     if _ALLOW.fullmatch(command.strip()):
@@ -303,7 +314,11 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     # first (`git pu""sh`), and "push" counts inside a word (`pushInsteadOf`).
     # A search for the text (`rg "git push" docs/`) asks too — rare in a build.
     text = re.sub(r"['\"\\]", "", command).lower()
-    has_git, has_push = bool(re.search(r"\bgit\b", text)), "push" in text
+    # T1035: `git stash push` saves local changes and sends nothing (git never
+    # lets an alias shadow a built-in): those words alone are not a push, so a
+    # chain that stashes is judged by every check below; any other "push" asks.
+    has_git = bool(re.search(r"\bgit\b", text))
+    has_push = "push" in re.sub(r"['\"\\]", "", _STASH_PUSH.sub(" ", command)).lower()
     if has_push and (has_git or re.search(r"\bgh\b", text)):  # gh repo create --push
         return _ask("a push the gate does not allow: chained, another remote or branch, or a refspec")
     # Any expansion beside push or git asks: it can spell a hidden push (`${G}t push`,
@@ -511,7 +526,7 @@ def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
         return f"hand-written git rebase --onto: {_RESTACK}"
     if verdict == "ask" and _WHY[0].startswith("the forge CLI by a relative path"):
         return ("the forge CLI beside a cd or outside the project root: run it from the project root as a "
-                f"command of its own (`cd <project root> && {_FORGE} …` is fine); {_RESTACK}")
+                f"command of its own (`cd <project root or a worktree of it> && {_FORGE} …` is fine); {_RESTACK}")
     if verdict == "ask" and _WHY[0].startswith("a push the gate does not allow: chained") \
             and pushes and all(p == "plain" for p in pushes):
         return ("a ticket-branch push chained with other commands: run `git push -u origin <ticket branch>` "
@@ -665,6 +680,25 @@ def _own_worktree(path: str, cwd: str) -> str | None:
     except (OSError, subprocess.SubprocessError):
         pass
     return None
+
+
+def _same_forge(there: str, root: str) -> bool:
+    """T1035: the worktree's `.claude/scripts/` is the root's committed tree
+    and has no change, added file or untracked file, so the allow rule runs
+    the same forge CLI from either folder (a branch may carry an edited one).
+    fsmonitor is off and no file may be marked skip-worktree or
+    assume-unchanged: either would make status call an edited file clean.
+    Ignored files (`__pycache__`) are not compared, as at the project root."""
+    def run(where: str, *args: str) -> str:
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", *args],
+                              cwd=where, capture_output=True, text=True, timeout=2, check=True).stdout.strip()
+    try:
+        flags = run(there, "ls-files", "-v", "--", ".claude/scripts").splitlines()
+        return all(line.startswith("H ") for line in flags) \
+            and not run(there, "status", "--porcelain", "--", ".claude/scripts") \
+            and run(there, "rev-parse", "HEAD:.claude/scripts") == run(root, "rev-parse", "HEAD:.claude/scripts")
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _remote_writes(text: str) -> bool:
