@@ -441,6 +441,54 @@ def _gh_pr_sub(words: list[str]) -> str | None:
     return None
 
 
+# T1029: what a merge can hide behind. A prefix runs the command after it
+# (`env -u X gh …` too); a shell runs its -c string;
+# gh api merges by REST or GraphQL. Programs count by lower-case basename
+# (/usr/bin/gh; macOS runs `GH` as gh). A list over shell text cannot be
+# complete (`G=gh; $G pr merge`, eval, curl): what it misses gets no decision
+# here and is on no allow list, so default mode prompts and auto mode's
+# classifier decides.
+_PREFIXES = {"env", "command", "builtin", "nohup", "exec", "time", "nice", "timeout", "sudo", "xargs"}
+_SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+_API_MERGE = re.compile(r"(^|/)pulls/[^/\s]+/merge(?![\w-])|mergePullRequest|enablePullRequestAutoMerge",
+                        re.IGNORECASE)
+_NAMES_MERGE = re.compile(r"\bgh\b.*\bmerge", re.IGNORECASE | re.DOTALL)
+
+
+def _merges(words: list[str], depth: int = 0) -> bool:
+    """The words merge a PR: `gh pr merge` written plainly, behind a prefix,
+    inside a shell's -c string, or through `gh api` (a PUT on pulls/<N>/merge,
+    or a GraphQL merge mutation). A -c string that does not parse counts when
+    it names gh and merge. A shell counts in command position only (after
+    prefixes, assignments, options and numbers). Not judged here, so no
+    decision: a shell reading a script file or stdin, a GraphQL query read
+    from a file, a GET of pulls/<N>/merge (a deny halts a run; these prompt)."""
+    names = [posixpath.basename(w).lower() for w in words]
+    lead = names[0] if names else ""
+    if not (lead == "gh" or lead in _PREFIXES or lead in _SHELLS or re.fullmatch(r"[A-Za-z_]\w*=.*", words[0])):
+        return False
+    for i, name in enumerate(names):
+        if name == "gh":
+            if _gh_pr_sub(["gh", *words[i + 1:]]) == "merge":
+                return True
+            args = words[i + 2:]
+            graphql = any(posixpath.basename(w).lower() == "graphql" for w in args)
+            put = any(w.upper() in ("PUT", "-XPUT", "--METHOD=PUT") for w in args)
+            if words[i + 1:i + 2] == ["api"] and (graphql or put) and any(_API_MERGE.search(w) for w in args):
+                return True
+        if name in _SHELLS and depth < 3 and all(
+                n in _PREFIXES or n.startswith("-") or n.isdigit() or re.fullmatch(r"[A-Za-z_]\w*=.*", w)
+                for n, w in zip(names[:i], words[:i])):
+            flag = next((j for j in range(i + 1, len(words)) if re.fullmatch(r"-[a-z]*c[a-z]*", words[j])), None)
+            if flag is None or flag + 1 == len(words):  # a script file or stdin: not judged here
+                return False
+            inner = _segments(words[flag + 1])
+            if inner is None:
+                return bool(_NAMES_MERGE.search(words[flag + 1]))
+            return any(_merges(w, depth + 1) for w in inner)
+    return False
+
+
 def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
     """T1024: the deny reason when the command hand-writes a step a forge
     command does: `gh pr create`/`gh pr new`; a force push or `git rebase
@@ -448,7 +496,7 @@ def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
     the project root); a ticket-branch push in a chain the gate asks on.
     T1027: `gh pr merge` and `rm AGENTS.md`."""
     segments = _segments(command) or []
-    if any(_gh_pr_sub(w) == "merge" for w in segments):
+    if any(_merges(w) for w in segments):
         return f"hand-written gh pr merge: {_MERGE}"
     if any(w[0] == "rm" and {x for x in w[1:] if x not in ("-f", "--")} in ({"AGENTS.md"}, {"./AGENTS.md"})
            for w in segments):

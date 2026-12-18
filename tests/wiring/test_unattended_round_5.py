@@ -72,6 +72,29 @@ def r4_repo(tmp_path):
     "gh pr merge --auto --squash 1",
     # the owner's own command: the build running it is still a hand-written merge
     "gh pr checks 1 --watch && gh pr merge 1 --squash --match-head-commit " + "a" * 40,
+    # T1029: wrapped in a prefix, a shell's -c string, or gh api
+    "env gh pr merge 3",
+    "env -u X GH_REPO=o/r gh pr merge 3",
+    "GH_REPO=o/r gh pr merge 3",
+    "time gh pr merge 3",
+    "echo 3 | xargs gh pr merge",
+    "bash -c 'gh pr merge 3'",
+    "sh -ec 'git status; gh pr merge 3 --squash'",
+    "bash -c \"zsh -c 'gh pr merge 3'\"",
+    "gh api -X PUT repos/o/r/pulls/3/merge",
+    "gh api --method PUT repos/{owner}/{repo}/pulls/3/merge -f merge_method=squash",
+    "gh api --method=put repos/o/r/pulls/3/merge",
+    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    # the security review's cases: a path to gh, a piped script, an unparsable -c, a trailing slash, a query file
+    "/opt/homebrew/bin/gh pr merge 3",
+    "env /usr/local/bin/gh pr merge 3",
+    "bash -c 'gh pr merge 3 \"'",
+    "gh api -X PUT repos/o/r/pulls/3/merge/",
+    "gh api -X PUT 'repos/o/r/pulls/3/merge?x=1'",
+    "GH pr merge 3",                                   # macOS runs it as gh
+    "gh api -XPUT repos/o/r/pulls/3/merge",
+    "gh api -fmerge_method=squash -X PUT repos/o/r/pulls/3/merge",
 ])
 def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
@@ -88,6 +111,29 @@ def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     'git commit -m "docs: when to run gh pr merge"',   # a message is one word
     "rm -rf AGENTS.md docs",                           # more than the one file: rm asks, as before
     "rm CLAUDE.md",
+    # T1029: gh api that does not merge
+    "gh api repos/o/r/pulls/3",
+    "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { name } }'",
+    "bash -c 'gh pr view 3'",
+    "env gh pr view 3",
+    "echo gh pr merge 3",                              # a word, not a command
+    "gh api repos/o/r/pulls/3/mergeable",
+    # routine chains beside a shell that does not read a merge (advisor's probes)
+    "bash scripts/x.sh && gh pr view 3 --json mergeCommit",
+    "sh ./check.sh; gh pr checks 3; git merge --ff-only origin/main",
+    "gh pr view 3 --json mergeCommit | xargs rg -l bash",
+    "env bash scripts/build.sh && gh pr view 3 --json mergeable",
+    "timeout 60 bash -c 'bun test' && gh pr view 3 --json mergeStateStatus",
+    # an independent false-deny hunt (126 commands): reads and stdin scripts get no decision
+    "gh api repos/o/r/pulls/3/merge",
+    "gh api -X GET /repos/o/r/pulls/3/merge -i",
+    "gh api repos/o/r/pulls/3/merge 2>/dev/null && echo merged",
+    "gh api graphql -F query=@.github/queries/checks.graphql",
+    "gh api graphql -F number=3 -f query=@scripts/pr-status.graphql --jq .data",
+    "gh api graphql --input q.json",
+    "bash <<'EOF'\ngh pr view 3 --json mergeable\nEOF",
+    "bash -e <<'EOF'\ngh pr checks 3\ngit merge --ff-only origin/main\nEOF",
+    "gh pr view 3 --json mergeable; ls | sh",
 ])
 def test_neighbours_are_not_denied(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) != "deny", (cmd, guard._WHY[0])

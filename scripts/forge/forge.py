@@ -754,17 +754,30 @@ def cmd_merge(args, project_root: Path) -> int:
     # T1024: no --delete-branch. Deleting the branch first makes GitHub close
     # every PR stacked on it; forge restack retargets those, then deletes it.
     subject = ("--subject", str(pr.get("title") or "")) if method == "squash" else ()
+    failed = None
     try:
         gh("pr", "merge", pr_id, f"--{method}", "--match-head-commit", head, *subject)
     except ValueError as exc:
-        try:  # a failure after GitHub merged it must not report it as unmerged
-            after = json.loads(gh("pr", "view", pr_id, "--json", "state")).get("state")
-        except (ValueError, AttributeError):
-            after = None
-        if after != "MERGED":
-            print(f"forge merge: PR {pr_id} was not merged: {exc}", file=sys.stderr)
-            return 1
-        print(f"(gh reported an error after GitHub merged it: {exc})")
+        failed = exc
+    # Only GitHub's own state says merged: a failure after GitHub merged it is
+    # still a merge, and T1031: on a branch with a merge queue gh only queues
+    # the PR and exits 0, so nothing is completed, retargeted or deleted yet.
+    try:
+        after = json.loads(gh("pr", "view", pr_id, "--json", "state")).get("state")
+    except (ValueError, AttributeError):
+        after = None
+    if after != "MERGED":
+        if failed:
+            print(f"forge merge: PR {pr_id} was not merged: {failed}", file=sys.stderr)
+        elif after:
+            print(f"PR #{pr_id} waits for you: gh pr merge took it but GitHub reports it {after}, "
+                  f"not merged (a merge queue holds it); once it merges, run forge restack {pr_id}")
+        else:
+            print(f"PR #{pr_id} waits for you: gh pr merge took it but its state could not be read, so it may "
+                  f"or may not have merged; check it, and once it has, run forge restack {pr_id}")
+        return 1
+    if failed:
+        print(f"(gh reported an error after GitHub merged it: {failed})")
     print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}); method {method}.")
     from pr_flow import restack
 

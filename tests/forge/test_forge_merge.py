@@ -82,7 +82,7 @@ def body(head: str, second: bool = False, extra: str = "") -> str:
 
 def run_merge(tmp_path, repo, *, head, pr_body, checks=None, state="OPEN", draft=False,
               base="main", merge_code=0, view_code=0, extra_args=(), pr="12", branch="feature/T101-x",
-              title="T101: write the guide", files=None, changed=None, base_oid=None, after_state="OPEN",
+              title="T101: write the guide", files=None, changed=None, base_oid=None, after_state=None,
               pre_args=(), cross=False):
     checks = [{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}] \
         if checks is None else checks
@@ -95,7 +95,9 @@ def run_merge(tmp_path, repo, *, head, pr_body, checks=None, state="OPEN", draft
             "isCrossRepository": cross}
     spec = {
         "pr view": {"stdout": json.dumps(view), "code": view_code},
-        "pr view state": {"stdout": json.dumps({"state": after_state})},
+        # what GitHub reports after the merge call: by default, merged unless it failed
+        "pr view state": {"stdout": "not json" if after_state == "<unreadable>" else
+                          json.dumps({"state": after_state or ("OPEN" if merge_code else "MERGED")})},
         "pr merge": {"stdout": "merged\n", "stderr": "" if not merge_code else "merge failed\n",
                      "code": merge_code},
         "pr list": {"stdout": "[]"},  # T1024: no PR stacked on it
@@ -433,6 +435,23 @@ def test_a_merge_that_failed_on_github_is_reported_unmerged(tmp_path, repo):
     head = change(repo, "docs/guide.md")
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), merge_code=1)
     assert proc.returncode == 1 and "was not merged" in proc.stderr
+
+
+def test_a_queued_merge_is_not_reported_merged_or_restacked(tmp_path, repo):
+    """T1031: with a merge queue, gh pr merge exits 0 having only queued the PR."""
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), after_state="OPEN")
+    assert proc.returncode == 1 and merged(calls)
+    assert "Merged PR" not in proc.stdout and "completed T101" not in proc.stdout
+    assert "PR #12 waits for you: gh pr merge took it but GitHub reports it OPEN" in proc.stdout
+    assert not [c for c in calls if c[:2] == ["pr", "list"]]  # no restack
+
+
+def test_an_unreadable_state_after_the_merge_call_is_not_called_a_queue(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), after_state="<unreadable>")
+    assert proc.returncode == 1 and merged(calls) and "Merged PR" not in proc.stdout
+    assert "its state could not be read" in proc.stdout and "merge queue" not in proc.stdout
 
 
 def test_the_body_create_pr_writes_is_accepted(tmp_path, repo):
