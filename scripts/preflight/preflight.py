@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -102,6 +103,9 @@ class PreflightReport:
     drift_removed: list[str]
     jobs_run: list[JobResult] = field(default_factory=list)
     skipped_reason: str | None = None
+    # T973: jobs not run because their workflow's pull_request paths filter
+    # matches no file the PR changes; CI skips them too, so they are not a gap.
+    jobs_filtered: list[str] = field(default_factory=list)
 
     @property
     def all_green(self) -> bool:
@@ -241,7 +245,11 @@ def run_preflight(
         write_lockfile(wf_dir, out / "drift.lock")
 
     selected = jobs if not only else [j for j in jobs if j.name in set(only)]
+    changed = _changed_files(project_root, default_branch)
     for job in selected:
+        if changed is not None and _filtered_out(job, changed):
+            report.jobs_filtered.append(job.name)
+            continue
         script = out / f"{job.name}.sh"
         if not script.exists():
             generate_scripts([job], out, project_root=project_root)
@@ -251,6 +259,63 @@ def run_preflight(
             break
 
     return report
+
+
+# T973: GitHub's path filters. `*` stays inside a folder, `**` crosses them,
+# `!` negates (last match wins). A pattern using anything else is unreadable.
+_UNMODELLED = re.compile(r"[\[\]{}\\+]")
+_GITHUB_DIFF_LIMIT = 300
+
+
+def _changed_files(project_root: Path, default_branch: str) -> list[str] | None:
+    """The files a PR into origin/<default_branch> would hold, or None when that
+    cannot be worked out (no such ref, a git error): then every job runs."""
+    def git(*a: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", *a], cwd=project_root, capture_output=True, text=True)
+
+    base = git("merge-base", f"origin/{default_branch}", "HEAD")
+    if base.returncode:
+        return None
+    diff = git("diff", "--name-only", "--no-renames", "-z", base.stdout.strip(), "HEAD", "--")
+    if diff.returncode:
+        return None
+    return [p for p in diff.stdout.split("\0") if p]
+
+
+def _glob(pattern: str) -> re.Pattern[str]:
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out)
+
+
+def _matches(patterns: list[str], path: str) -> bool:
+    hit = False
+    for p in patterns:
+        negated = p.startswith("!")
+        if _glob(p[1:] if negated else p).fullmatch(path):
+            hit = not negated
+    return hit
+
+
+def _filtered_out(job: Any, changed: list[str]) -> bool:
+    """True only when the job's workflow surely does not run for these files.
+    No filter, an unmodelled pattern, an empty or over-limit diff: it runs."""
+    paths, ignore = job.paths, job.paths_ignore
+    if (paths is None and ignore is None) or not changed or len(changed) >= _GITHUB_DIFF_LIMIT:
+        return False
+    if any(_UNMODELLED.search(p) for p in (paths or []) + (ignore or [])):
+        return False
+    if paths is not None:
+        return not any(_matches(paths, c) for c in changed)
+    return all(_matches(ignore, c) for c in changed)
 
 
 def format_human(report: PreflightReport) -> str:
@@ -268,6 +333,9 @@ def format_human(report: PreflightReport) -> str:
             lines.append(f"   removed:  {', '.join(report.drift_removed)}")
         lines.append("   run: /preflight-ci --regenerate")
         return "\n".join(lines)
+    for name in report.jobs_filtered:
+        lines.append(f"⏭️  {name} — not run: its workflow's paths filter matches no file this PR changes "
+                     "(CI skips it too)")
     for j in report.jobs_run:
         if j.skip_reason is not None:
             lines.append(f"⏭️  {j.name}  ({j.duration_seconds}s) — SKIPPED")
@@ -404,7 +472,9 @@ def main(argv: list[str] | None = None) -> int:
                 clean = len(report.jobs_run) - len(skipped) - len(incomplete)
                 print(f"⚠️  preflight: {'; '.join(bits)}; {clean} fully passed")
             else:
-                print(f"✓ preflight green ({len(report.jobs_run)} jobs)")
+                filtered = f"; {len(report.jobs_filtered)} not run, outside their paths filter" \
+                    if report.jobs_filtered else ""
+                print(f"✓ preflight green ({len(report.jobs_run)} jobs{filtered})")
         else:
             print(text)
 

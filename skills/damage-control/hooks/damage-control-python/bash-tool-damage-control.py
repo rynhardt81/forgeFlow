@@ -1262,32 +1262,28 @@ def validate_curl_command(command_string: str, config: Dict[str, Any]) -> Tuple[
 
 
 # T1020/T988: options whose value curl reads from a file. Data and header
-# values: `@file`. URL-encoded values: `@file` or `name@file`. Form fields:
+# values: `@file`. URL-encoded values and --variable: `@file` or `name@file`.
+# Form fields:
 # `name=@file` or `name=<file`. --data-raw and --form-string never read one.
 _CURL_AT = {"-d", "--data", "--data-ascii", "--data-binary", "--json", "-H", "--header"}
-_CURL_ENCODED = {"--data-urlencode", "--url-query"}
+_CURL_ENCODED = {"--data-urlencode", "--url-query", "--variable"}
 _CURL_FORM = {"-F", "--form"}
 
 
 def _curl_values(tokens: List[str]) -> List[Tuple[str, str]]:
-    """(option, value) for each file-reading option of each curl in the
-    command, in every spelling: `-d x`, `-dx`, `-sSd x`, `--data x`,
-    `--data=x`. Another program's words (`grep -F "$X"`) are not curl's."""
+    """(option, value) for each file-reading option in every spelling: `-d x`,
+    `-dx`, `-sSd x`, `-#d x`, `--data x`, `--data=x`. Every word of a command
+    that runs curl is read, another program's too: separators glued to words
+    (`ls;curl`, `(curl …)`) would hide where curl's words start, so an
+    unrelated `grep -F "$X"` beside a curl is refused as well (errs closed)."""
     found, options = [], _CURL_AT | _CURL_ENCODED | _CURL_FORM
-    # `x|curl` stays one word: with no word that is curl itself, read them all
-    in_curl = not any(os.path.basename(t) == "curl" for t in tokens)
     for i, token in enumerate(tokens):
-        if os.path.basename(token) == "curl" or token in ("&&", "||", "|", ";"):
-            in_curl = token not in ("&&", "||", "|", ";")
-            continue
-        if not in_curl:
-            continue
         nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
         if token.startswith("--"):
             name, eq, value = token.partition("=")
             if name in options:
                 found.append((name, value if eq else nxt))
-        elif m := re.fullmatch(r"-[A-Za-z]*?([dFH])(.*)", token, re.DOTALL):
+        elif m := re.fullmatch(r"-[^-dFH]*([dFH])(.*)", token, re.DOTALL):
             found.append((f"-{m.group(1)}", m.group(2) or nxt))
     return found
 
