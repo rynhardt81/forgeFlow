@@ -981,3 +981,16 @@ def test_second_review_round(tmp_path):
     (tmp_path / "dist").mkdir()
     (tmp_path / "dist" / "server.key").write_text("k\n")
     assert verdict("grep -rn --exclude-dir='{dist,x}' foo .") == "ask"   # a brace glob does not narrow
+
+
+def test_mutation_follow_ups(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    away = tmp_path.parent / f"{tmp_path.name}-away.pem"
+    away.write_text("k\n")
+    (tmp_path / "cfg").symlink_to(away)                              # a committed link to a file
+    subprocess.run(["git", "add", "cfg"], cwd=tmp_path, check=True)
+    assert verdict("rg BEGIN") == "ask"
+    assert verdict("printf -- '%d' PATH=0") == "ask"                 # the format after --
+    (tmp_path / "cfg").unlink()
+    (tmp_path / "server.key").write_text("k\n")
+    assert verdict("grep -rn --include='dist/*' foo .") == "ask"      # a glob with / does not narrow
