@@ -939,3 +939,45 @@ def test_a_nested_repo_is_walked_not_trusted_to_git(tmp_path):
 def test_a_link_above_a_protected_folder_is_caught(tmp_path):
     (tmp_path / "home").symlink_to(os.path.expanduser("~"))
     assert verdict("grep -r BEGIN .") == "ask"
+
+
+def test_a_tracked_submodule_is_walked_not_trusted_to_git(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    inner = tmp_path / "vendor" / "lib"
+    inner.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=inner, check=True)
+    (inner / "README.md").write_text("x\n")
+    subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qam", "x", "--allow-empty"],
+                   cwd=inner, check=True)
+    subprocess.run(["git", "add", "vendor/lib"], cwd=tmp_path, check=True, capture_output=True)
+    (inner / "server.key").write_text("k\n")                       # untracked inside the gitlink
+    assert verdict("rg BEGIN") == "ask"
+
+
+def test_grep_exclude_dir_leaves_the_secret_out(tmp_path):
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "server.key").write_text("k\n")
+    (tmp_path / "a.ts").write_text("x\n")
+    assert verdict("grep -rn foo .") == "ask"
+    assert verdict("grep -rn --exclude-dir=dist foo .") == "allow"
+
+
+def test_past_the_cap_it_asks(tmp_path, monkeypatch):
+    monkeypatch.setattr(bash_dc, "FOLDER_CAP", 3)
+    for i in range(5):
+        (tmp_path / f"f{i}.ts").write_text("x\n")
+    assert "too many files" in bash_dc.check_command("grep -rn foo .", CONFIG)[2]
+
+
+def test_second_review_round(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "keys").symlink_to(os.path.expanduser("~/.ssh"))
+    subprocess.run(["git", "add", "keys"], cwd=tmp_path, check=True)
+    assert verdict("rg BEGIN") == "ask"                                # a committed link is followed
+    assert verdict("printf -v x '%d' PATH=0") == "ask"                 # the format after -v
+    assert verdict("printf '%1$d' PATH=0") == "ask"
+    assert verdict("echo \"${X#'a'\"b\"}\"") == "ask"                  # not a plain default
+    (tmp_path / "keys").unlink()
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "server.key").write_text("k\n")
+    assert verdict("grep -rn --exclude-dir='{dist,x}' foo .") == "ask"   # a brace glob does not narrow

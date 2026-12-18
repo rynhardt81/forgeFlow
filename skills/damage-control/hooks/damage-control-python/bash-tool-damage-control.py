@@ -1612,20 +1612,26 @@ def _files_under(name: str, args: List[str], folder: str, unsure: bool = False) 
         any("." in s or s.count("u") >= 2 for s in shorts)
     no_ignore = name == "grep" or unsure or "--unrestricted" in args or \
         any(a.startswith("--no-ignore") for a in args) or any("u" in s for s in shorts)
-    filters = _grep_filters(args) if name == "grep" else {"--include": [], "--exclude": [], "--exclude-dir": []}
+    filters = _grep_filters(args) if name == "grep" else {}
+    # Only plain filename globs narrow the check; anything else, check every file.
+    if not filters or any(re.search(r"[/{}!]", g) or not g for gs in filters.values() for g in gs):
+        filters = {"--include": [], "--exclude": [], "--exclude-dir": []}
 
     def shown(rel: str) -> bool:
         return hidden or not any(p.startswith(".") for p in rel.split("/"))
 
     tracked = _git_list(folder, "--cached") or []
+    # A committed link still leads somewhere: only plain committed files are skipped.
+    links = [os.path.join(folder, p) for p in tracked if os.path.islink(os.path.join(folder, p))]
     # A nested repo or submodule is one entry in git's lists: its files are not.
     nested = any(os.path.isdir(os.path.join(folder, p)) for p in tracked)
     if not no_ignore and not nested:
         others = _git_list(folder, "--others", "--exclude-standard")
         if others is not None and not any(p.endswith("/") for p in others):
+            yield from links
             yield from (os.path.join(folder, p) for p in others if shown(p))
             return
-    skip = {os.path.join(folder, p) for p in tracked}
+    skip = {os.path.join(folder, p) for p in tracked} - set(links)
     for top, dirs, names in os.walk(folder):
         dirs[:] = [d for d in dirs if d != ".git" and shown(d)
                    and not any(fnmatch.fnmatch(d, g) for g in filters["--exclude-dir"])]
@@ -1863,8 +1869,10 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
     loop -= set(_ASSIGNED.findall(command))  # a loop variable set again is no longer the loop's
     # T1011: bash and zsh pair quotes inside ${…} differently (`"${HOME#'"'}"`),
     # so where a command ends depends on the shell; the scan below is one guess.
-    # Balanced quotes (`${V:-"0.0.0"}`) read the same in both; an odd one does not.
-    if any(body.count("'") % 2 or body.count('"') % 2 for body in re.findall(r"\$\{([^}]*)\}", command)):
+    # A plain quoted default (`${V:-"0.0.0"}`, `${N:-'x'}`) reads the same in both.
+    plain = re.compile(r"""[A-Za-z_]\w*:?[-=+?](?:"[^"'`$\\]*"|'[^'"]*')""")
+    if any(("'" in body or '"' in body) and not plain.fullmatch(body)
+           for body in re.findall(r"\$\{([^}]*)\}", command)):
         asked = "a quote inside ${…}: bash and zsh split the command differently there"
     try:
         segments = _scan(command)
@@ -1984,7 +1992,11 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
                 return "block", "Blocked: rm with recursive or force flags"
         # T1012: zsh evaluates printf's numeric arguments and test's -eq-style
         # operands as arithmetic, so `printf '%d' PATH=0` assigns PATH.
-        numeric = name != "printf" or bool(args and re.search(r"%[-+ #0-9.*]*[diouxXeEfFgGaAc]", args[0]))
+        fmt_i = 0
+        while name == "printf" and fmt_i < len(args) and args[fmt_i].startswith("-"):
+            fmt_i += 2 if args[fmt_i] == "-v" else 1  # -v VAR, --
+        fmt = args[fmt_i] if fmt_i < len(args) else ""
+        numeric = name != "printf" or "$" in fmt or bool(re.search(r"%[-+ #0-9.*]*[diouxXeEfFgGaAc]", fmt))
         if name in ("printf", "test", "[", "[[") and numeric and any(_ASSIGN.match(a) or re.match(
                 r"[A-Za-z_]\w*(\[[^\]]*\])?\s*([-+*/%&|^]|<<|>>|\*\*)=", a) for a in args[1:]):
             asked = asked or f"{name} with an assignment-shaped operand: zsh evaluates it as arithmetic"
