@@ -769,9 +769,12 @@ def cmd_merge(args, project_root: Path) -> int:
     if after != "MERGED":
         if failed:
             print(f"forge merge: PR {pr_id} was not merged: {failed}", file=sys.stderr)
-        else:
-            print(f"PR #{pr_id} waits for you: gh pr merge took it but GitHub reports it {after or 'unreadable'}, "
+        elif after:
+            print(f"PR #{pr_id} waits for you: gh pr merge took it but GitHub reports it {after}, "
                   f"not merged (a merge queue holds it); once it merges, run forge restack {pr_id}")
+        else:
+            print(f"PR #{pr_id} waits for you: gh pr merge took it but its state could not be read, so it may "
+                  f"or may not have merged; check it, and once it has, run forge restack {pr_id}")
         return 1
     if failed:
         print(f"(gh reported an error after GitHub merged it: {failed})")

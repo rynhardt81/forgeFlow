@@ -91,6 +91,7 @@ def r4_repo(tmp_path):
     "env /usr/local/bin/gh pr merge 3",
     "echo 'gh pr merge 3' | bash",
     "printf 'gh pr merge 3\\n' | /bin/sh",
+    "echo 'gh pr merge 3' | timeout 9 bash -s",
     "bash -c 'gh pr merge 3 \"'",
     "gh api -X PUT repos/o/r/pulls/3/merge/",
     "gh api -X PUT 'repos/o/r/pulls/3/merge?x=1'",
@@ -125,6 +126,12 @@ def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     "echo gh pr merge 3",                              # a word, not a command
     "echo 'gh pr view 3' | bash",                      # a piped script that does not merge
     "gh api repos/o/r/pulls/3/mergeable",
+    # routine chains beside a shell that does not read a merge (advisor's probes)
+    "bash scripts/x.sh && gh pr view 3 --json mergeCommit",
+    "sh ./check.sh; gh pr checks 3; git merge --ff-only origin/main",
+    "gh pr view 3 --json mergeCommit | xargs rg -l bash",
+    "env bash scripts/build.sh && gh pr view 3 --json mergeable",
+    "timeout 60 bash -c 'bun test' && gh pr view 3 --json mergeStateStatus",
 ])
 def test_neighbours_are_not_denied(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) != "deny", (cmd, guard._WHY[0])
