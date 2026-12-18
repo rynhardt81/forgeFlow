@@ -31,7 +31,7 @@ import fnmatch
 import glob
 import itertools
 from pathlib import Path
-from typing import Tuple, List, Dict, Any
+from typing import Tuple, List, Dict, Any, Iterator
 
 import yaml
 
@@ -1416,6 +1416,8 @@ def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
     while i < len(toks):
         tok = toks[i]
         if tok and set(tok) <= set("<>&"):
+            if words and words[-1].isdigit() and toks[i - 1] == words[-1]:
+                words.pop()  # `2>&1`: the 2 is the descriptor, not a command (T1014)
             target = toks[i + 1] if i + 1 < len(toks) else ""
             target = target.translate(_RESTORE)
             if "<<" not in tok and not target.isdigit() and target != "-":
@@ -1446,6 +1448,9 @@ def _resolve(word: str, cwd: str, root: str = "") -> List[str]:
             continue
         path = os.path.normpath(os.path.join(cwd, os.path.expanduser(os.path.expandvars(c))))
         out.append(path)
+        real = os.path.realpath(path)  # T990: a symlink (sshlink -> ~/.ssh) is checked where it leads
+        if real != path:
+            out.append(real)
         if _is_glob(path) and root and not _outside(path, root):
             # Only in-project globs are expanded (one outside asks; walking it is slow).
             # recursive=True: zsh (and bash with globstar) read `**/` as any depth.
@@ -1566,6 +1571,120 @@ def _read_operands(name: str, args: List[str]) -> List[str]:
     if not from_option and positionals:
         positionals = positionals[1:]  # the search pattern
     return [f for f in files if f] + positionals
+
+
+# T985/T991: a search given a folder reads what is under it. Past these many
+# files the hook cannot tell, so it asks.
+FOLDER_CAP = 20000
+
+
+def _git_list(folder: str, *what: str) -> "List[str] | None":
+    """`git ls-files` in `folder`, run so the folder's own config runs nothing
+    (core.fsmonitor); None outside a repo or on any failure."""
+    try:
+        proc = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+                               "-C", folder, "ls-files", "-z", *what], capture_output=True, text=True,
+                              timeout=5, env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1"})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return [p for p in proc.stdout.split("\0") if p] if proc.returncode == 0 else None
+
+
+def _grep_filters(args: List[str]) -> Dict[str, List[str]]:
+    """grep's --include, --exclude and --exclude-dir globs."""
+    out: Dict[str, List[str]] = {"--include": [], "--exclude": [], "--exclude-dir": []}
+    # A pattern from -e/-f, or `--`, can make any later word a value: no narrowing.
+    if any(a == "--" or re.match(r"-[^-]*[ef]|--(regexp|file)(=|$)", a) for a in args):
+        return {k: [] for k in out}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        key, eq, value = a.partition("=")
+        if key in out:
+            out[key].append(value if eq else (args[i + 1] if i + 1 < len(args) else ""))
+            i += 1 if eq else 2
+            continue
+        # the value of a valued option (-A 3, --context 3) is not a filter
+        i += 2 if re.fullmatch(r"-[^-]*[ABCmdD]", a) or a in ("--max-count", "--context", "--after-context",
+                                                               "--before-context") else 1
+    return out
+
+
+def _files_under(name: str, args: List[str], folder: str, unsure: bool = False) -> Iterator[str]:
+    """The untracked files `name` would read under `folder` (a file git
+    tracks is in the repo already: a template, a test certificate). grep
+    (Claude Code's is ugrep) reads everything its --include/--exclude allow;
+    rg skips hidden entries unless --hidden/-uu and ignored files unless
+    --no-ignore/-u, for which git's own list stands in (rg here is a shell
+    function, so the hook cannot ask it)."""
+    shorts = [a[1:] for a in args if re.fullmatch(r"-[^-].*", a)]
+    hidden = name == "grep" or unsure or "--hidden" in args or "--unrestricted" in args or \
+        any("." in s or s.count("u") >= 2 for s in shorts)
+    no_ignore = name == "grep" or unsure or "--unrestricted" in args or \
+        any(a.startswith("--no-ignore") for a in args) or any("u" in s for s in shorts)
+    filters = _grep_filters(args) if name == "grep" else {}
+    # Only plain filename globs narrow the check; anything else, check every file.
+    if unsure or not filters or any(not re.fullmatch(r"[A-Za-z0-9._*-]+", g) for gs in filters.values() for g in gs) \
+            or (filters["--include"] and filters["--exclude"]):
+        filters = {"--include": [], "--exclude": [], "--exclude-dir": []}
+
+    def shown(rel: str) -> bool:
+        return hidden or not any(p.startswith(".") for p in rel.split("/"))
+
+    tracked = _git_list(folder, "--cached") or []
+    # A committed link still leads somewhere: only plain committed files are skipped.
+    links = [os.path.join(folder, p) for p in tracked if os.path.islink(os.path.join(folder, p))]
+    # A nested repo or submodule is one entry in git's lists: its files are not.
+    nested = any(os.path.isdir(os.path.join(folder, p)) for p in tracked)
+    if not no_ignore and not nested:
+        others = _git_list(folder, "--others", "--exclude-standard")
+        if others is not None and not any(p.endswith("/") for p in others):
+            yield from links
+            yield from (os.path.join(folder, p) for p in others if shown(p))
+            return
+    skip = {os.path.join(folder, p) for p in tracked} - set(links)
+    for top, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if d != ".git" and shown(d)
+                   and not any(fnmatch.fnmatch(d, g) for g in filters["--exclude-dir"])]
+        yield from (os.path.join(top, d) for d in dirs)
+        for n in names:
+            path = os.path.join(top, n)
+            if path in skip or not shown(n) or any(fnmatch.fnmatch(n, g) for g in filters["--exclude"]):
+                continue
+            if filters["--include"] and not any(fnmatch.fnmatch(n, g) for g in filters["--include"]):
+                continue
+            yield path
+
+
+def _folder_read(name: str, args: List[str], operands: List[str], cwd: str, root: str,
+                 zero: List[str]) -> str:
+    """Why a recursive search reads a zero-access path, or "" (T985/T991)."""
+    if name == "grep":
+        folders = [o for o in operands if os.path.isdir(_resolve(o, cwd)[0])]
+        if not operands and (_short_has(args, "rR") or _long_is(args, "--recursive")):
+            folders = ["."]
+    elif name == "rg":
+        folders = [o for o in operands if os.path.isdir(_resolve(o, cwd)[0])]
+        # No operand, or an unsure parse (the operands are every word) with no
+        # existing path among them: rg searches `.`.
+        if not operands or (operands == args and not any(os.path.exists(_resolve(o, cwd)[0]) for o in operands)):
+            folders = ["."]
+    else:
+        return ""
+    unsure = operands == args  # an option the parse does not know may widen what is read
+    absolute = [os.path.realpath(os.path.expanduser(r.rstrip("/"))) for r in zero if r.startswith(("~", "/"))]
+    for d in folders:
+        for n, full in enumerate(_files_under(name, args, os.path.realpath(_resolve(d, cwd)[0]), unsure)):
+            if n >= FOLDER_CAP:
+                return f"{name} {d}: too many files under it to check for zero-access paths"
+            real = os.path.realpath(full)  # a link under it is read where it leads
+            for p in {full, real}:
+                for rule in zero:
+                    if _protects(p, rule, root):
+                        return f"{name} {d} reads {rule} under it"
+            if real != full and any(a.startswith(real + "/") for a in absolute):
+                return f"{name} {d}: the link {os.path.relpath(full, cwd)} leads above a zero-access path"
+    return ""
 
 
 def _globbed_words(segment: str) -> set:
@@ -1756,7 +1875,16 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
     # check in the same one) that blocks must still block.
     asked = ""
     # Names the command sets itself: the hook's own value of them is stale.
-    assigned = set(_ASSIGNED.findall(command)) | set(re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\b", command))
+    loop = set(re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\b", command))
+    assigned = set(_ASSIGNED.findall(command)) | loop
+    loop -= set(_ASSIGNED.findall(command))  # a loop variable set again is no longer the loop's
+    # T1011: bash and zsh pair quotes inside ${…} differently (`"${HOME#'"'}"`),
+    # so where a command ends depends on the shell; the scan below is one guess.
+    # A plain quoted default (`${V:-"0.0.0"}`, `${N:-'x'}`) reads the same in both.
+    plain = re.compile(r"""[A-Za-z_]\w*:?[-=+?](?:"[^"'`$\\]*"|'[^'"]*')""")
+    if any(("'" in body or '"' in body) and not plain.fullmatch(body)
+           for body in re.findall(r"\$\{([^}]*)\}", command)):
+        asked = "a quote inside ${…}: bash and zsh split the command differently there"
     try:
         segments = _scan(command)
     except ValueError:
@@ -1775,6 +1903,10 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         # The path rules resolve none of them, so any unquoted one asks (T1001).
         if re.search(r"(^|[\s<>&])Q*~[^/\s]", _mask_quotes(seg)):  # Q*: zsh's ""~HOME
             asked = asked or "~NAME, ~user, ~+ or ~- expansion: the hook cannot see the path"
+        # T1009: zsh turns an unquoted `=name` into the path of the program
+        # `name` (`rm =gh`, `> =git` hit the installed binary).
+        if re.search(r"(^|[\s<>&|;(])Q*=[A-Za-z_]", _mask_quotes(seg)):  # Q*: zsh's ""=gh
+            asked = asked or "zsh =name expansion: it names an installed program's path"
         if any("$" in w or _is_glob(w) for w in writes):
             asked = asked or "a redirect target uses a variable or glob the hook cannot resolve"
         for target in reads:
@@ -1818,6 +1950,17 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
                     asked = asked or f"git diff {a}: diffing a folder prints every file in it"
         else:
             operands = []
+            # T989: any other tool's file operands still get the glob and
+            # variable check (`esbuild --loader=text ~/.ss?/id_rsa`).
+            # echo, printf and test open no file; a bare `$` (a regex end) is no variable.
+            if head not in _SEARCH and head not in {"find", "printf"} | _NO_WRITE:
+                # A loop's values are checked in its own `for` segment.
+                for a in (x for x in args if not x.startswith("-") and (_is_glob(x) or (
+                        _VAR_REF.search(x) and not set(_VAR_REF.findall(x)) <= loop))):
+                    why = _unresolved(a, cwd, root, assigned)
+                    if why:
+                        asked = asked or f"{name} {a}: {why}, so the zero-access rules cannot see what it names"
+                        break
         for a in operands:
             why = _unresolved(a, cwd, root, assigned)
             if why:
@@ -1825,6 +1968,8 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         hit = _hit(operands + reads, zero, cwd, root, expand=True)
         if hit:
             return "block", f"Blocked: zero-access path {hit}"
+        if name in ("grep", "rg") and not asked:
+            asked = _folder_read(name, args, operands, cwd, root, zero)
         if name == "cd":
             targets = [a for a in args if not a.startswith("-") or a == "-"]
             target = targets[0] if targets else "~"
@@ -1856,6 +2001,40 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         if sub == "rm":
             if _short_has(sub_args, "rRf") or _long_is(sub_args, "--recursive") or _long_is(sub_args, "--force"):
                 return "block", "Blocked: rm with recursive or force flags"
+        # T1012: zsh evaluates printf's numeric arguments and test's -eq-style
+        # operands as arithmetic, so `printf '%d' PATH=0` assigns PATH.
+        fmt_i = 0
+        while name == "printf" and fmt_i < len(args) and args[fmt_i].startswith("-"):
+            if args[fmt_i] == "--":
+                fmt_i += 1
+                break
+            fmt_i += 2 if args[fmt_i] == "-v" else 1  # -v VAR
+        fmt = args[fmt_i] if fmt_i < len(args) else ""
+        numeric = name != "printf" or "$" in fmt or bool(re.search(r"%[-+ #0-9.*]*[diouxXeEfFgGaAc]", fmt))
+        if name in ("printf", "test", "[", "[[") and numeric and any(_ASSIGN.match(a) or re.match(
+                r"[A-Za-z_]\w*(\[[^\]]*\])?\s*([-+*/%&|^]|<<|>>|\*\*)=", a) for a in args[1:]):
+            asked = asked or f"{name} with an assignment-shaped operand: zsh evaluates it as arithmetic"
+        # T1014: deleting a path outside the project asks (rm, rmdir, unlink,
+        # shred, trash, and mv's sources: the move deletes them there). Temp folders are scratch space, unless
+        # the project itself sits in one.
+        if sub in _DELETERS:
+            temps = _TEMP_ROOTS + (os.path.realpath(os.environ.get("TMPDIR") or "/tmp") + "/",)
+            given_ops = [x for i, x in enumerate(sub_args) if not x.startswith("-")
+                         and (i == 0 or sub_args[i - 1] not in ("-t", "--target-directory"))]
+            moved_to = any(x in ("-t", "--target-directory") or x.startswith(("--target-directory=", "-t"))
+                           and x != "-" for x in sub_args if x.startswith("-"))
+            for a in (given_ops[:-1] if sub == "mv" and not moved_to else given_ops):
+                given = _resolve(a, cwd)[0]  # rm removes a link, not what it names
+                path = os.path.join(os.path.realpath(os.path.dirname(given)), os.path.basename(given))
+                scratch = (path + "/").startswith(temps) and not (root + "/").startswith(temps)
+                if _outside(path, root) and not scratch:
+                    asked = asked or f"{sub} {a}: outside the project"
+                    break
+        # T1010: a hard link to a protected file writes through to it.
+        if sub == "cp" and (_short_has(sub_args, "l") or _long_is(sub_args, "--link")):
+            hit = _hit([a for a in sub_args if not a.startswith("-")], protected, cwd, root)
+            if hit:
+                return "block", f"Blocked: cp --link of protected path {hit} (writes to the link change it)"
         if sub in ("rm", "mv", "git rm", "git mv"):
             hit = _hit(sub_args, no_delete + read_only, cwd, root)
             if hit:

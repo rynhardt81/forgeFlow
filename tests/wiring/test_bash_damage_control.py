@@ -404,9 +404,12 @@ def test_pattern_values_are_not_expanded_as_paths(tmp_path):
     must not turn into a zero-access hit: a block cannot be approved, so an
     unattended run would stop on a routine search."""
     (tmp_path / "gcp-credentials.json").write_text("{}")
-    for cmd in ("rg -g '*.json' version", "grep -r --include='*.json' version .",
-                "find . -maxdepth 1 -name '*.json'", "fd -g '*.json'"):
+    for cmd in ("find . -maxdepth 1 -name '*.json'", "fd -g '*.json'"):
         assert verdict(cmd) == "allow", cmd
+    # T985: these two search the folder that holds the credentials file, so they
+    # really read it: an approvable ask, never a block on the pattern value.
+    for cmd in ("rg -g '*.json' version", "grep -r --include='*.json' version ."):
+        assert verdict(cmd) == "ask", cmd
     assert verdict("cat *.json") == "block"  # a real file operand still expands
     # any other command's words are globbed too: prettier/eslint/tsc read their operands
     assert verdict("prettier gcp-cred*.json") == "block"
@@ -791,3 +794,226 @@ def test_curl_never_sends_a_local_file(cmd):
 def test_curl_without_a_file_upload_is_not_refused_for_it(cmd):
     blocked, _, reason = bash_dc.check_command(cmd, CONFIG)
     assert not (blocked and "sends a local file" in reason), (cmd, reason)
+
+
+# --- T1009-T1012, T1014: shell spellings the path rules did not see ----------------------
+
+@pytest.mark.parametrize("cmd", [
+    "rm ~/Documents/x", "time rm ../x", "2>&1 rm ../x", "rm ../../outside.txt",    # T1014
+    "rm =gh", "echo x > =gh", "cp notes.txt =git",                                # T1009
+    "echo \"${HOME#'\"'}\"; node evil.js; #'", "echo \"${X:-'a}\"",                # T1011: an odd quote
+    "printf '%d' PATH=0; git status", "printf '%d' 'X+=1'", "test 1 -eq PATH=0",  # T1012
+])
+def test_these_spellings_ask(cmd):
+    assert verdict(cmd) == "ask", cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "cp -l .claude/settings.json x.md", "cp -al .claude/settings.json x.md",
+    "cp --link .claude/settings.json x.md",                                       # T1010
+])
+def test_a_hard_link_to_a_protected_file_is_refused(cmd):
+    assert verdict(cmd) == "block", cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "rm notes.txt", "bun test 2>&1 | tail -5", "echo a=b", "git log --format=%H",
+    "[ \"$a\" = b ]", "echo \"${HOME}\"", "printf '%s\\n' done", "printf 'a=%s' b",
+    "cp -l notes.txt b.txt", "echo 2 > out.txt",
+])
+def test_neighbours_stay_as_they_were(cmd):
+    assert verdict(cmd) == "allow", cmd
+
+
+def test_rm_in_the_temp_folder_is_scratch_when_the_project_is_not_there(tmp_path, monkeypatch):
+    project = Path.home() / "nonexistent-forge-project"
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
+    assert verdict("rm /tmp/pr-body.md") == "allow"
+    assert verdict("mv /tmp/gen.ts src/gen.ts") == "allow"          # generated scratch moved in
+    assert verdict("rm ~/Documents/x") == "ask"
+
+
+# --- T990, T989 and review follow-ups ------------------------------------------------------
+
+def test_a_symlink_to_a_protected_folder_is_checked_where_it_leads(tmp_path):
+    """T990: sshlink -> ~/.ssh, then cat sshlink/id_rsa."""
+    (tmp_path / "sshlink").symlink_to(os.path.expanduser("~/.ssh"))
+    assert verdict("cat sshlink/id_rsa") == "block"
+    assert verdict("ls sshlink") == "block"
+
+
+@pytest.mark.parametrize("cmd", [
+    "esbuild --loader=text ~/.ss?/id_rsa",                       # T989: a glob outside the project
+    "prettier ~/.ss?/id_rsa",
+    "node build.js $UNSET_FORGE_TEST_VAR/x",                      # a variable the hook cannot resolve
+    "rm \"\"=gh",                                                 # zsh's ""=gh is =gh
+    "mv ../../outside.txt here.txt",                              # a move deletes the source there
+])
+def test_more_spellings_ask(cmd):
+    assert verdict(cmd) == "ask", cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "for g in a.test.ts b.test.ts; do bun test $g; done",         # a loop's own values are checked
+    "echo exit=$?",
+    "bun test -t 'rate$'",
+    "mv a.txt ../../outside.txt",                                 # the destination is not deleted
+])
+def test_routine_shapes_are_not_stopped_by_these_checks(cmd):
+    blocked, ask, reason = bash_dc.check_command(cmd, CONFIG)
+    assert not blocked, (cmd, reason)
+    assert not ask or not any(x in reason for x in ("cannot see what it names", "outside the project")), (cmd, reason)
+
+
+
+# --- T985/T991: a search of a folder reads what is under it ---------------------------------
+
+def test_a_search_of_a_folder_holding_a_secret_asks(tmp_path):
+    (tmp_path / ".env").write_text("K=1\n")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.ts").write_text("x\n")
+    for cmd in ("grep -r SECRET .", "grep -H K .", "grep -rn x", "rg -uu SECRET .", "rg --hidden SECRET",
+                "grep -r x ~", "rg --hidden x ~"):
+        assert verdict(cmd) == "ask", cmd
+    for cmd in ("rg SECRET", "rg x src", "grep -rn x src", "grep x src/a.ts"):  # rg skips hidden .env
+        assert verdict(cmd) == "allow", cmd
+
+
+def test_rg_skips_what_git_ignores_like_rg_does(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text("*.pem\n.env\n")
+    (tmp_path / "server.pem").write_text("k\n")
+    (tmp_path / ".env").write_text("K=1\n")
+    assert verdict("rg BEGIN") == "allow"
+    assert verdict("rg --hidden BEGIN") == "allow"     # .env is ignored as well as hidden
+    assert verdict("rg -u BEGIN .") == "ask"            # -u reads ignored files: server.pem
+    assert verdict("grep -r BEGIN .") == "ask"          # grep reads everything
+
+
+
+def test_review_follow_ups(tmp_path):
+    """A link under a searched folder, an unsure parse, clustered rg flags, a
+    reassigned loop variable and mv -t."""
+    (tmp_path / "keys").symlink_to(os.path.expanduser("~/.ssh"))
+    assert verdict("grep -r BEGIN .") == "ask"                      # keys -> ~/.ssh under it
+    (tmp_path / "keys").unlink()
+    (tmp_path / ".env").write_text("K=1\n")
+    assert verdict("rg -iuu K") == "ask"                            # hidden + no-ignore in a cluster
+    assert verdict("rg --no-such-flag K") == "ask"                  # unsure parse: rg searches .
+    assert verdict("for g in a.ts; do g=$HOME/.ssh/id_rsa; esbuild $g; done") != "allow"
+    assert verdict("mv -t . ../../outside.txt") == "ask"
+    assert verdict("mv --target-directory=. ../../outside.txt") == "ask"
+
+
+
+def test_hunt_false_asks_are_gone(tmp_path):
+    """An independent hunt over 200 routine commands: committed templates and
+    fixtures, grep's own filters, %s printf and balanced ${…} quotes."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text(".env\nnode_modules/\n")
+    (tmp_path / ".env.example").write_text("K=\n")
+    (tmp_path / "tests" / "fixtures").mkdir(parents=True)
+    (tmp_path / "tests" / "fixtures" / "cert.pem").write_text("test\n")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.ts").write_text("x\n")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    (tmp_path / ".env").write_text("K=1\n")
+    for cmd in ("rg foo", "rg -n TODO src tests", "rg --hidden foo", "grep -rn TODO tests",
+                "grep -rl foo --include='*.ts' .", "printf '%s\\n' FOO=bar",
+                "echo \"${VERSION:-\"0.0.0\"}\"", "echo \"${NAME:-'x'}\""):
+        assert verdict(cmd) == "allow", cmd
+    for cmd in ("rg -uu foo", "grep -rn foo .", "grep -rn --exclude-dir=src foo .",
+                "printf '%d' PATH=0"):
+        assert verdict(cmd) == "ask", cmd                          # the untracked .env is really read
+
+
+def test_a_nested_repo_is_walked_not_trusted_to_git(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    inner = tmp_path / "vendor" / "lib"
+    inner.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=inner, check=True)
+    (inner / "server.key").write_text("k\n")                       # not hidden, untracked, in a nested repo
+    assert verdict("rg BEGIN") == "ask"
+
+
+def test_a_link_above_a_protected_folder_is_caught(tmp_path):
+    (tmp_path / "home").symlink_to(os.path.expanduser("~"))
+    assert verdict("grep -r BEGIN .") == "ask"
+
+
+def test_a_tracked_submodule_is_walked_not_trusted_to_git(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    inner = tmp_path / "vendor" / "lib"
+    inner.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=inner, check=True)
+    (inner / "README.md").write_text("x\n")
+    subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qam", "x", "--allow-empty"],
+                   cwd=inner, check=True)
+    subprocess.run(["git", "add", "vendor/lib"], cwd=tmp_path, check=True, capture_output=True)
+    (inner / "server.key").write_text("k\n")                       # untracked inside the gitlink
+    assert verdict("rg BEGIN") == "ask"
+
+
+def test_grep_exclude_dir_leaves_the_secret_out(tmp_path):
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "server.key").write_text("k\n")
+    (tmp_path / "a.ts").write_text("x\n")
+    assert verdict("grep -rn foo .") == "ask"
+    assert verdict("grep -rn --exclude-dir=dist foo .") == "allow"
+
+
+def test_past_the_cap_it_asks(tmp_path, monkeypatch):
+    monkeypatch.setattr(bash_dc, "FOLDER_CAP", 3)
+    for i in range(5):
+        (tmp_path / f"f{i}.ts").write_text("x\n")
+    assert "too many files" in bash_dc.check_command("grep -rn foo .", CONFIG)[2]
+
+
+def test_second_review_round(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "keys").symlink_to(os.path.expanduser("~/.ssh"))
+    subprocess.run(["git", "add", "keys"], cwd=tmp_path, check=True)
+    assert verdict("rg BEGIN") == "ask"                                # a committed link is followed
+    assert verdict("printf -v x '%d' PATH=0") == "ask"                 # the format after -v
+    assert verdict("printf '%1$d' PATH=0") == "ask"
+    assert verdict("echo \"${X#'a'\"b\"}\"") == "ask"                  # not a plain default
+    (tmp_path / "keys").unlink()
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "server.key").write_text("k\n")
+    assert verdict("grep -rn --exclude-dir='{dist,x}' foo .") == "ask"   # a brace glob does not narrow
+
+
+def test_mutation_follow_ups(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    away = tmp_path.parent / f"{tmp_path.name}-away.pem"
+    away.write_text("k\n")
+    (tmp_path / "cfg").symlink_to(away)                              # a committed link to a file
+    subprocess.run(["git", "add", "cfg"], cwd=tmp_path, check=True)
+    assert verdict("rg BEGIN") == "ask"
+    assert verdict("printf -- '%d' PATH=0") == "ask"                 # the format after --
+    (tmp_path / "cfg").unlink()
+    (tmp_path / "server.key").write_text("k\n")
+    assert verdict("grep -rn --include='dist/*' foo .") == "ask"      # a glob with / does not narrow
+
+
+def test_third_review_round(tmp_path):
+    (tmp_path / "server.key").write_text("k\n")
+    assert verdict("grep -rn --include='[s]*.ts' foo .") == "ask"                 # a bracket glob does not narrow
+    assert verdict("grep -rn --include='*.ts' --exclude='*.md' foo .") == "ask"   # both given: not narrowed
+    assert verdict("grep -rn --include='*.ts' foo .") == "allow"                  # a plain glob still narrows
+    assert verdict("printf -- -%d PATH=0") == "ask"                               # the format after --
+
+
+
+def test_an_unsure_grep_parse_does_not_narrow(tmp_path):
+    (tmp_path / "server.key").write_text("k\n")
+    assert verdict("grep -rn --no-such-flag --include='*.ts' foo .") == "ask"
+
+
+
+def test_a_pattern_or_value_is_never_read_as_a_filter(tmp_path):
+    (tmp_path / "server.key").write_text("k\n")
+    assert verdict("grep -rn -e --include=*.ts foo .") == "ask"
+    assert verdict("grep -rn --regexp=x --include=*.ts .") == "ask"
+    assert verdict("grep -rn --include=*.ts -- foo .") == "ask"
+    assert verdict("grep -rn -A --include=*.ts foo .") == "ask"     # -A's value, not a filter
