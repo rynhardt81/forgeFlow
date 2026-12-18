@@ -99,10 +99,17 @@ def _task(root: Path, epic_dir: str, name: str, text: str = "---\nstatus: ready\
 
 def test_find_prefers_recorded_file_then_discovers(tmp_path):
     discovered = _task(tmp_path, "E1-alpha", "T1-one.md")
-    recorded = tmp_path / "elsewhere.md"
+    recorded = tmp_path / "docs" / "tasks" / "orphan" / "T1-legacy.md"  # the legacy folder
+    recorded.parent.mkdir(parents=True)
     recorded.write_text("x")
-    assert task_file.find(tmp_path, {"id": "T1", "epic": "E1", "file": "elsewhere.md"}) == recorded
-    assert task_file.find(tmp_path, {"id": "T1", "epic": "E1", "path": "elsewhere.md"}) == recorded
+    rel = "docs/tasks/orphan/T1-legacy.md"
+    assert task_file.find(tmp_path, {"id": "T1", "epic": "E1", "file": rel}) == recorded
+    assert task_file.find(tmp_path, {"id": "T1", "epic": "E1", "path": rel}) == recorded
+    # T1021: a recorded file outside docs/epics and docs/tasks is ignored for discovery
+    (tmp_path / "elsewhere.md").write_text("x")
+    (tmp_path / "src.py").write_text("x")
+    for out in ("elsewhere.md", "src.py", "docs/../elsewhere.md"):
+        assert task_file.find(tmp_path, {"id": "T1", "epic": "E1", "file": out}) == discovered
     assert task_file.find(tmp_path, {"id": "T1", "epic": "E1", "file": "gone.md"}) == discovered
     assert task_file.find(tmp_path, {"id": "T2", "epic": "E1"}) is None
 

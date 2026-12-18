@@ -78,11 +78,17 @@ class Job:
     env: dict[str, str] = field(default_factory=dict)
     steps: list[Step] = field(default_factory=list)
     working_directory: str | None = None
+    # T973: the workflow's on.pull_request `paths` / `paths-ignore` (None: no
+    # filter, or one that could not be read, so the job always runs).
+    paths: list[str] | None = None
+    paths_ignore: list[str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "file": self.file,
+            "paths": self.paths,
+            "paths_ignore": self.paths_ignore,
             "runs_on": self.runs_on,
             "env": self.env,
             "working_directory": self.working_directory,
@@ -132,6 +138,20 @@ def _trigger_targets_branch(trigger: Any, default_branch: str) -> bool:
                 return hits if key == "branches" else not hits
         return False
     return False
+
+
+def pull_request_paths(trigger: Any) -> tuple[list[str] | None, list[str] | None]:
+    """(paths, paths-ignore) of `on.pull_request`; None for a filter that is
+    absent or not a list of strings (T973: an unreadable filter never skips)."""
+    pr = trigger.get("pull_request") if isinstance(trigger, dict) else None
+    if not isinstance(pr, dict):
+        return None, None
+
+    def read(key: str) -> list[str] | None:
+        value = pr.get(key)
+        return value if isinstance(value, list) and value and all(isinstance(v, str) for v in value) else None
+
+    return read("paths"), read("paths-ignore")
 
 
 def _branch_pattern_matches(pattern: str, branch: str) -> bool:
@@ -228,7 +248,10 @@ def derive_gating_jobs(
         trigger = raw.get("on") or raw.get(True)  # YAML 'on' can deserialize to True
         if not _trigger_targets_branch(trigger, default_branch):
             continue
-        out.extend(parse_workflow_file(f))
+        paths, paths_ignore = pull_request_paths(trigger)
+        for job in parse_workflow_file(f):
+            job.paths, job.paths_ignore = paths, paths_ignore
+            out.append(job)
 
     if protection_required is not None:
         wanted = set(protection_required)

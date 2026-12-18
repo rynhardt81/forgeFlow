@@ -18,6 +18,8 @@ GitHub Actions monthly minutes cap hard on solo-dev plans. Every push that fails
 
 The mirror is **workflow-derived, not hand-maintained**. Whatever your `.github/workflows/*.yml` declares as `run:` steps for PR-trigger jobs, this skill executes locally. Drift between workflow and mirror is detected and surfaced.
 
+**Path filters (T973).** A workflow whose `on.pull_request` has `paths` or `paths-ignore` is run only when the files the PR changes (the diff from the merge base with `origin/<default branch>`) would make GitHub run it; otherwise its jobs are listed as `not run: its workflow's paths filter matches no file this PR changes (CI skips it too)` and do not affect the exit code. `*` stays inside a folder, `**` crosses folders, `!` negates (last match wins). When it cannot tell (no filter, no `origin/<default branch>`, a pattern using `[…]` or `{…}`, nothing changed, or 300+ changed files, GitHub's own limit), the job runs: preflight fails toward running, never toward skipping.
+
 ### What that means: this skill runs code from the checked-out branch
 
 The mirror is generated from the workflows **on the branch you have checked out**, and executed on your machine with your `.env` files auto-exported into scope (see *Compose-aware rewrites* below). So:

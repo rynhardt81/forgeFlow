@@ -1254,12 +1254,47 @@ def validate_curl_command(command_string: str, config: Dict[str, Any]) -> Tuple[
         if flag in tokens:
             return False, f"curl: {flag} not allowed"
 
-    if "-F" in tokens or "--form" in tokens:
-        for token in tokens:
-            if token.startswith("@"):
-                return False, "curl: file uploads with @ not allowed"
+    for option, value in _curl_values(tokens):
+        if _curl_reads_file(option, value):
+            return False, f"curl: {option} {value} sends a local file; uploads from a file are not allowed"
 
     return True, ""
+
+
+# T1020/T988: options whose value curl reads from a file. Data and header
+# values: `@file`. URL-encoded values and --variable: `@file` or `name@file`.
+# Form fields:
+# `name=@file` or `name=<file`. --data-raw and --form-string never read one.
+_CURL_AT = {"-d", "--data", "--data-ascii", "--data-binary", "--json", "-H", "--header"}
+_CURL_ENCODED = {"--data-urlencode", "--url-query", "--variable"}
+_CURL_FORM = {"-F", "--form"}
+
+
+def _curl_values(tokens: List[str]) -> List[Tuple[str, str]]:
+    """(option, value) for each file-reading option in every spelling: `-d x`,
+    `-dx`, `-sSd x`, `-#d x`, `--data x`, `--data=x`. Every word of a command
+    that runs curl is read, another program's too: separators glued to words
+    (`ls;curl`, `(curl …)`) would hide where curl's words start, so an
+    unrelated `grep -F "$X"` beside a curl is refused as well (errs closed)."""
+    found, options = [], _CURL_AT | _CURL_ENCODED | _CURL_FORM
+    for i, token in enumerate(tokens):
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+        if token.startswith("--"):
+            name, eq, value = token.partition("=")
+            if name in options:
+                found.append((name, value if eq else nxt))
+        elif m := re.fullmatch(r"-[^-dFH]*([dFH])(.*)", token, re.DOTALL):
+            found.append((f"-{m.group(1)}", m.group(2) or nxt))
+    return found
+
+
+def _curl_reads_file(option: str, value: str) -> bool:
+    """The value names a file curl reads, or may once a `$`/backtick expands."""
+    if option in _CURL_ENCODED and re.match(r"[^=@]*@", value):
+        return True
+    starts = ("@", "<", "$", "`") if option in _CURL_FORM else ("@", "$", "`")
+    heads = [value, value.split("=", 1)[1]] if option in _CURL_FORM and "=" in value else [value]
+    return any(h.startswith(starts) for h in heads)
 
 
 # ============================================================================
