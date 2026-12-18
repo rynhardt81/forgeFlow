@@ -887,3 +887,18 @@ def test_rg_skips_what_git_ignores_like_rg_does(tmp_path):
     assert verdict("rg --hidden BEGIN") == "allow"     # .env is ignored as well as hidden
     assert verdict("rg -u BEGIN .") == "ask"            # -u reads ignored files: server.pem
     assert verdict("grep -r BEGIN .") == "ask"          # grep reads everything
+
+
+
+def test_review_follow_ups(tmp_path):
+    """A link under a searched folder, an unsure parse, clustered rg flags, a
+    reassigned loop variable and mv -t."""
+    (tmp_path / "keys").symlink_to(os.path.expanduser("~/.ssh"))
+    assert verdict("grep -r BEGIN .") == "ask"                      # keys -> ~/.ssh under it
+    (tmp_path / "keys").unlink()
+    (tmp_path / ".env").write_text("K=1\n")
+    assert verdict("rg -iuu K") == "ask"                            # hidden + no-ignore in a cluster
+    assert verdict("rg --no-such-flag K") == "ask"                  # unsure parse: rg searches .
+    assert verdict("for g in a.ts; do g=$HOME/.ssh/id_rsa; esbuild $g; done") != "allow"
+    assert verdict("mv -t . ../../outside.txt") == "ask"
+    assert verdict("mv --target-directory=. ../../outside.txt") == "ask"

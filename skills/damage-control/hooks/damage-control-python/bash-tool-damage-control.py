@@ -1579,23 +1579,30 @@ FOLDER_CAP = 20000
 LISTED_CAP = 100000
 
 
-def _files_under(name: str, args: List[str], folder: str) -> "List[str] | None":
+def _files_under(name: str, args: List[str], folder: str, unsure: bool = False) -> "List[str] | None":
     """The files `name` would read under `folder`, or None when too many.
     grep (Claude Code's is ugrep) reads everything. rg skips hidden entries
     unless --hidden/-uu, and ignored files unless --no-ignore/-u: git's own
     list of not-ignored files stands in for that (rg here is a shell
     function, so the hook cannot ask it)."""
-    hidden = name == "grep" or any(a in ("--hidden", "-.", "--unrestricted") or re.fullmatch(r"-u{2,}", a)
-                                   for a in args)
-    no_ignore = name == "grep" or any(a.startswith("--no-ignore") or a == "--unrestricted"
-                                      or re.fullmatch(r"-u+", a) for a in args)
+    shorts = [a[1:] for a in args if re.fullmatch(r"-[^-].*", a)]
+    hidden = name == "grep" or unsure or "--hidden" in args or "--unrestricted" in args or \
+        any("." in s or s.count("u") >= 2 for s in shorts)
+    no_ignore = name == "grep" or unsure or "--unrestricted" in args or any(a.startswith("--no-ignore") for a in args) or \
+        any("u" in s for s in shorts)
 
     def shown(rel: str) -> bool:
         return hidden or not any(p.startswith(".") for p in rel.split("/"))
 
     if not no_ignore:
-        proc = subprocess.run(["git", "-C", folder, "ls-files", "-z", "--cached", "--others",
-                               "--exclude-standard"], capture_output=True, text=True)
+        # The folder's own git config must not run anything (core.fsmonitor).
+        try:
+            proc = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+                                   "-C", folder, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                                  capture_output=True, text=True, timeout=5,
+                                  env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1"})
+        except (OSError, subprocess.SubprocessError):
+            return None
         if proc.returncode == 0:
             listed = [p for p in proc.stdout.split("\0") if p]
             if len(listed) > LISTED_CAP:
@@ -1618,17 +1625,24 @@ def _folder_read(name: str, args: List[str], operands: List[str], cwd: str, root
         if not operands and (_short_has(args, "rR") or _long_is(args, "--recursive")):
             folders = ["."]
     elif name == "rg":
-        folders = [o for o in operands if os.path.isdir(_resolve(o, cwd)[0])] or ([] if operands else ["."])
+        folders = [o for o in operands if os.path.isdir(_resolve(o, cwd)[0])]
+        # No operand, or an unsure parse (the operands are every word) with no
+        # existing path among them: rg searches `.`.
+        if not operands or (operands == args and not any(os.path.exists(_resolve(o, cwd)[0]) for o in operands)):
+            folders = ["."]
     else:
         return ""
+    unsure = operands == args  # an option the parse does not know may widen what is read
     for d in folders:
-        files = _files_under(name, args, os.path.realpath(_resolve(d, cwd)[0]))
+        files = _files_under(name, args, os.path.realpath(_resolve(d, cwd)[0]), unsure)
         if files is None:
             return f"{name} {d}: too many files under it to check for zero-access paths"
         for path in files:
-            for rule in zero:
-                if _protects(os.path.join(cwd, path), rule, root):
-                    return f"{name} {d} reads {rule} under it"
+            full = os.path.join(cwd, path)
+            for p in {full, os.path.realpath(full)}:  # a link under it is read where it leads
+                for rule in zero:
+                    if _protects(p, rule, root):
+                        return f"{name} {d} reads {rule} under it"
     return ""
 
 
@@ -1822,6 +1836,7 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
     # Names the command sets itself: the hook's own value of them is stale.
     loop = set(re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\b", command))
     assigned = set(_ASSIGNED.findall(command)) | loop
+    loop -= set(_ASSIGNED.findall(command))  # a loop variable set again is no longer the loop's
     # T1011: bash and zsh pair quotes inside ${…} differently (`"${HOME#'"'}"`),
     # so where a command ends depends on the shell; the scan below is one guess.
     if re.search(r"\$\{[^}]*['\"]", command):
@@ -1952,8 +1967,11 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         # the project itself sits in one.
         if sub in _DELETERS:
             temps = _TEMP_ROOTS + (os.path.realpath(os.environ.get("TMPDIR") or "/tmp") + "/",)
-            given_ops = [x for x in sub_args if not x.startswith("-")]
-            for a in (given_ops[:-1] if sub == "mv" else given_ops):
+            given_ops = [x for i, x in enumerate(sub_args) if not x.startswith("-")
+                         and (i == 0 or sub_args[i - 1] not in ("-t", "--target-directory"))]
+            moved_to = any(x in ("-t", "--target-directory") or x.startswith(("--target-directory=", "-t"))
+                           and x != "-" for x in sub_args if x.startswith("-"))
+            for a in (given_ops[:-1] if sub == "mv" and not moved_to else given_ops):
                 given = _resolve(a, cwd)[0]  # rm removes a link, not what it names
                 path = os.path.join(os.path.realpath(os.path.dirname(given)), os.path.basename(given))
                 scratch = (path + "/").startswith(temps) and not (root + "/").startswith(temps)
