@@ -84,3 +84,11 @@ def test_another_repos_root_is_not_a_worktree_of_this_one(repo, tmp_path):
     other = tmp_path / "other"
     subprocess.run(["git", "init", "-q", str(other)], check=True)
     assert both(f"cd {os.path.realpath(other)} && git status", work)[1] == "ask"
+
+
+
+def test_a_link_to_the_worktree_is_not_taken_on_trust(repo, tmp_path):
+    work, wt = repo
+    link = tmp_path / "wt-link"
+    link.symlink_to(wt)
+    assert both(f"cd {os.path.realpath(tmp_path)}/wt-link && git status", work)[1] == "ask"

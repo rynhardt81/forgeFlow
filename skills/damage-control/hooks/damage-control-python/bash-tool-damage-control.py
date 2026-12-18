@@ -1877,13 +1877,16 @@ def _own_worktree(target: str, root: str) -> bool:
     def git(where: str, *a: str) -> str:
         return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", where, *a], capture_output=True,
                               text=True, timeout=2, check=True, env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1"}).stdout
+    if os.path.realpath(trimmed) != trimmed:  # the literal path is its real path: no link in it
+        return False
     try:
         listed = git(root, "worktree", "list", "--porcelain")
         roots = {os.path.realpath(line[9:]) for line in listed.splitlines() if line.startswith("worktree ")}
-        real = os.path.realpath(target)
+        if trimmed not in roots or not os.path.isdir(trimmed):
+            return False
         common = [os.path.realpath(os.path.join(w, git(w, "rev-parse", "--git-common-dir").strip()))
-                  for w in (root, real)]
-        return real in roots and os.path.isdir(real) and common[0] == common[1]
+                  for w in (root, trimmed)]
+        return common[0] == common[1]
     except (OSError, subprocess.SubprocessError):
         return False
 
