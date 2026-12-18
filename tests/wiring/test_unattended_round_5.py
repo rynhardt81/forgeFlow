@@ -72,6 +72,20 @@ def r4_repo(tmp_path):
     "gh pr merge --auto --squash 1",
     # the owner's own command: the build running it is still a hand-written merge
     "gh pr checks 1 --watch && gh pr merge 1 --squash --match-head-commit " + "a" * 40,
+    # T1029: wrapped in a prefix, a shell's -c string, or gh api
+    "env gh pr merge 3",
+    "env -u X GH_REPO=o/r gh pr merge 3",
+    "GH_REPO=o/r gh pr merge 3",
+    "time gh pr merge 3",
+    "echo 3 | xargs gh pr merge",
+    "bash -c 'gh pr merge 3'",
+    "sh -ec 'git status; gh pr merge 3 --squash'",
+    "bash -c \"zsh -c 'gh pr merge 3'\"",
+    "gh api -X PUT repos/o/r/pulls/3/merge",
+    "gh api --method PUT repos/{owner}/{repo}/pulls/3/merge -f merge_method=squash",
+    "gh api --method=put repos/o/r/pulls/3/merge",
+    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
 ])
 def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
@@ -88,6 +102,13 @@ def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     'git commit -m "docs: when to run gh pr merge"',   # a message is one word
     "rm -rf AGENTS.md docs",                           # more than the one file: rm asks, as before
     "rm CLAUDE.md",
+    # T1029: gh api that does not merge
+    "gh api repos/o/r/pulls/3",
+    "gh api repos/o/r/pulls/3/merge",                  # GET: is it merged?
+    "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { name } }'",
+    "bash -c 'gh pr view 3'",
+    "env gh pr view 3",
+    "echo gh pr merge 3",                              # a word, not a command
 ])
 def test_neighbours_are_not_denied(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) != "deny", (cmd, guard._WHY[0])

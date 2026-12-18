@@ -441,6 +441,36 @@ def _gh_pr_sub(words: list[str]) -> str | None:
     return None
 
 
+# T1029: what a merge can hide behind. A prefix runs the command after it
+# (`env -u X gh …` too); a shell runs its -c string; gh api merges by REST or
+# GraphQL.
+_PREFIXES = {"env", "command", "builtin", "nohup", "exec", "time", "nice", "timeout", "sudo", "xargs"}
+_SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+_API_MERGE = re.compile(r"(^|/)pulls/\d+/merge$|mergePullRequest|enablePullRequestAutoMerge", re.IGNORECASE)
+
+
+def _merges(words: list[str], depth: int = 0) -> bool:
+    """The words merge a PR: `gh pr merge` written plainly, behind a prefix,
+    inside a shell's -c string, or through `gh api` (a REST PUT on
+    pulls/<N>/merge, or the GraphQL merge mutations)."""
+    lead = words[0] if words else ""
+    if not (lead == "gh" or lead in _PREFIXES or lead in _SHELLS or re.fullmatch(r"[A-Za-z_]\w*=.*", lead)):
+        return False
+    for i, word in enumerate(words):
+        if word == "gh":
+            if _gh_pr_sub(words[i:]) == "merge":
+                return True
+            if words[i + 1:i + 2] == ["api"] and any(_API_MERGE.search(w) for w in words[i + 2:]) and \
+                    ("graphql" in words[i + 2:] or any(w.upper() in ("PUT", "-XPUT", "--METHOD=PUT")
+                                                       for w in words[i + 2:])):
+                return True
+        if word in _SHELLS and depth < 3:
+            flag = next((j for j in range(i + 1, len(words)) if re.fullmatch(r"-[a-z]*c[a-z]*", words[j])), None)
+            if flag is not None and flag + 1 < len(words):
+                return any(_merges(w, depth + 1) for w in _segments(words[flag + 1]) or [])
+    return False
+
+
 def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
     """T1024: the deny reason when the command hand-writes a step a forge
     command does: `gh pr create`/`gh pr new`; a force push or `git rebase
@@ -448,7 +478,7 @@ def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
     the project root); a ticket-branch push in a chain the gate asks on.
     T1027: `gh pr merge` and `rm AGENTS.md`."""
     segments = _segments(command) or []
-    if any(_gh_pr_sub(w) == "merge" for w in segments):
+    if any(_merges(w) for w in segments):
         return f"hand-written gh pr merge: {_MERGE}"
     if any(w[0] == "rm" and {x for x in w[1:] if x not in ("-f", "--")} in ({"AGENTS.md"}, {"./AGENTS.md"})
            for w in segments):
