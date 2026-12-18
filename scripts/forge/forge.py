@@ -590,23 +590,24 @@ def _stage_at(project_root: Path, commit: str) -> str:
 
 @_cli_errors()
 def cmd_merge_tier(args, project_root: Path) -> int:
-    from merge_tier import MERGE
+    from merge_tier import MERGE, REVIEW, review_set
 
     def fail(why: str) -> int:  # fail closed: say tier 3 on stdout too, never a lower tier
         print(f"error: {why} — treat the PR as tier 3", file=sys.stderr)
-        out = {"tier": 3, "reason": why, "merge": MERGE[3], "files": 0}
-        print(json.dumps(out, indent=2) if args.json else f"Merge tier 3 — {why}\n{MERGE[3]}")
+        out = {"tier": 3, "reason": why, "merge": MERGE[3], "review": REVIEW[3], "files": 0}
+        print(json.dumps(out, indent=2) if args.json else f"Merge tier 3 — {why}\n{MERGE[3]}\nReview set: {REVIEW[3]}")
         return 1
 
     try:
         tier, reason, files = _tier_of(project_root, _base_ref(project_root, args.base), "HEAD", args.task)
     except ValueError as exc:
         return fail(str(exc))
-    out = {"tier": tier, "reason": reason, "merge": MERGE[tier], "files": files}
+    review = review_set(tier, reason)
+    out = {"tier": tier, "reason": reason, "merge": MERGE[tier], "review": review, "files": files}
     if args.json:
         print(json.dumps(out, indent=2))
     else:
-        print(f"Merge tier {tier} — {reason}\n{MERGE[tier]}")
+        print(f"Merge tier {tier} — {reason}\n{MERGE[tier]}\nReview set: {review}")
     return 0
 
 

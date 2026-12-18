@@ -115,3 +115,53 @@ def test_cli_ignores_the_working_tree_and_the_branch(tmp_path):
     g(repo, "commit", "-q", "-m", "stage")
     out = tier_cli(repo)                          # committed on the branch: tier 3 for the stage file itself
     assert out["tier"] == 3 and STAGE_FILE in out["reason"]
+
+
+# --- T1033: the review set comes from the same signal ------------------------------------
+
+from merge_tier import REVIEW, review_set  # noqa: E402
+
+HARD_FLOORS = [["db/migrations/001_users.sql"], ["src/auth/session.ts"], ["src/billing/invoice.ts"],
+               ["src/notify/email.ts"], ["src/jobs/purge_old.ts"], ["CLAUDE.md"]]
+
+
+@pytest.mark.parametrize("paths", HARD_FLOORS)
+@pytest.mark.parametrize("stage", ["live", "greenfield"])
+def test_a_hard_floor_gets_the_full_review_set_in_every_stage(paths, stage):
+    tier, reason = merge_tier(paths, stage=stage)
+    assert review_set(tier, reason) == REVIEW[3], (paths, stage, tier, reason)
+
+
+def test_docs_and_tests_get_the_light_set_and_source_the_standard_one():
+    assert review_set(*merge_tier(["docs/guide.md", "tests/test_x.py"])) == REVIEW[1]
+    assert review_set(*merge_tier(["src/ui/button.tsx"])) == REVIEW[2]
+    assert review_set(*merge_tier(["src/ui/button.tsx"], stage="greenfield")) == REVIEW[2]
+    assert review_set(*merge_tier([".github/workflows/ci.yml"], stage="greenfield")) == REVIEW[3]
+
+
+@pytest.mark.parametrize("tier", [0, 3, 4, None])
+def test_an_unknown_tier_fails_closed_to_full(tier):
+    assert review_set(tier, "") == REVIEW[3]
+
+
+def test_merge_tier_prints_the_review_set(tmp_path):
+    def git(*a):
+        subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", *a], cwd=tmp_path, check=True,
+                       capture_output=True)
+    git("init", "-q", "-b", "main")
+    git("commit", "-q", "--allow-empty", "-m", "x")
+    git("checkout", "-q", "-b", "feature/T1-x")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("a\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "doc")
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "CLAUDE_PROJECT_DIR": str(tmp_path)}
+    out = subprocess.run([sys.executable, str(FORGE), "merge-tier", "--base", "main", "--json"], cwd=tmp_path,
+                         capture_output=True, text=True, env=env)
+    assert json.loads(out.stdout)["review"] == REVIEW[1], out.stdout + out.stderr
+    text = subprocess.run([sys.executable, str(FORGE), "merge-tier", "--base", "main"], cwd=tmp_path,
+                          capture_output=True, text=True, env=env).stdout
+    assert f"Review set: {REVIEW[1]}" in text
+    bad = subprocess.run([sys.executable, str(FORGE), "merge-tier", "--base", "nope", "--json"], cwd=tmp_path,
+                         capture_output=True, text=True, env=env)
+    assert json.loads(bad.stdout)["review"] == REVIEW[3]
