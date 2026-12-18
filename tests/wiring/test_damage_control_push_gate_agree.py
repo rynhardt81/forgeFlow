@@ -77,3 +77,10 @@ def test_anti_criteria_never_pass_damage_control(repo, cmd):
 def test_a_path_to_the_worktree_spelled_with_dots_asks(repo):
     work, wt = repo
     assert both(f"cd {wt}/../{wt.name} && git status", work)[1] == "ask"
+
+
+def test_another_repos_root_is_not_a_worktree_of_this_one(repo, tmp_path):
+    work, _ = repo
+    other = tmp_path / "other"
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    assert both(f"cd {os.path.realpath(other)} && git status", work)[1] == "ask"
