@@ -1079,6 +1079,16 @@ def test_set_task_file_refuses_a_symlink(tmp_path):
         ops.set_task_file(_registry_path(repo), repo, "T1", "docs/epics/E1-fixture/tasks/T1-link.md")
 
 
+def test_a_symlink_is_refused_even_inside_docs_epics(tmp_path):
+    """Writing through a link changes the file it names, wherever that is."""
+    tasks = tmp_path / "docs" / "epics" / "E1-x" / "tasks"
+    tasks.mkdir(parents=True)
+    (tasks / "T2-real.md").write_text("x\n")
+    (tasks / "T1-link.md").symlink_to(tasks / "T2-real.md")
+    assert task_file.under_epics(tmp_path, "docs/epics/E1-x/tasks/T2-real.md") is not None
+    assert task_file.under_epics(tmp_path, "docs/epics/E1-x/tasks/T1-link.md") is None
+
+
 def test_a_docs_epics_symlinked_out_of_the_project_is_no_root(tmp_path):
     repo = tmp_path / "repo"
     (repo / "docs").mkdir(parents=True)
