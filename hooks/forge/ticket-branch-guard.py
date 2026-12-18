@@ -28,6 +28,8 @@ Approves exactly, as the whole command:
       literal absolute path `git worktree list` names, sharing this repo's
       git folder; the push is judged from there
   cd <the project root> && <anything>   — T1024: judged as the rest alone
+      (T1035: or a worktree of it, as above; the rest is judged from there)
+  git stash push [<options>] [-- <paths>]   — T1035: alone, it sends nothing
 where <name> is letters, digits, `.`, `_`, `-`, `/` (no `..`, no `//`).
 Denies (T1024), naming the forge command that does the step whole, with its
 checks inside: `gh pr create`/`gh pr new` run as a command (`forge pr open`);
@@ -197,7 +199,10 @@ def _plain(command: str) -> bool:
         return False
     if any(re.fullmatch(r"[;&|<>()]+", t) for t in tokens):
         return False
-    return tuple(tokens[:2]) in _PLAIN
+    # T1035: `git stash push` saves local changes and sends nothing (git never
+    # lets an alias shadow a built-in). Not all of `git stash`: `stash show`
+    # takes diff options, and `--output=<file>` writes any file.
+    return tuple(tokens[:2]) in _PLAIN or tokens[:3] == ["git", "stash", "push"]
 
 
 _WHY = ["not a ticket-branch step the gate allows"]
@@ -237,14 +242,18 @@ _CD_ROOT = re.compile(r"cd (/[A-Za-z0-9._/@+-]+) *(?:&&|;) *")
 
 def _decide(command: str, cwd: str | None = None, root: str | None = None) -> str | None:
     at = _CD_ROOT.match(command)
-    if at and root and posixpath.normpath(at.group(1).rstrip("/") or "/") == (at.group(1).rstrip("/") or "/") \
-            and os.path.realpath(at.group(1)) == os.path.realpath(root):
-        return _decide(command[at.end():], root, root)  # the rest in full: a later cd is judged there
+    if at and root and posixpath.normpath(at.group(1).rstrip("/") or "/") == (at.group(1).rstrip("/") or "/"):
+        # T1035: a linked worktree of the project is a project root too.
+        there = os.path.realpath(root) if os.path.realpath(at.group(1)) == os.path.realpath(root) \
+            else _own_worktree(at.group(1), root)
+        if there:
+            return _decide(command[at.end():], there, there)  # the rest in full: a later cd is judged there
     # The forge CLI / preflight allow rules name a cwd-relative path; from any
-    # folder but the project root it is whatever that folder holds.
+    # folder but the project root (or a worktree of it) it is whatever that folder holds.
     if _FORGE_CLI.search(command) and (
             re.search(r"\b(cd|pushd|popd)\b", command)
-            or (cwd and root and os.path.realpath(cwd) != os.path.realpath(root))):
+            or (cwd and root and os.path.realpath(cwd) != os.path.realpath(root)
+                and _own_worktree(cwd, root) is None)):
         return _ask("the forge CLI by a relative path from outside the project root")
     here = cwd or os.getcwd()
     if _ALLOW.fullmatch(command.strip()):
@@ -511,7 +520,7 @@ def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
         return f"hand-written git rebase --onto: {_RESTACK}"
     if verdict == "ask" and _WHY[0].startswith("the forge CLI by a relative path"):
         return ("the forge CLI beside a cd or outside the project root: run it from the project root as a "
-                f"command of its own (`cd <project root> && {_FORGE} …` is fine); {_RESTACK}")
+                f"command of its own (`cd <project root or a worktree of it> && {_FORGE} …` is fine); {_RESTACK}")
     if verdict == "ask" and _WHY[0].startswith("a push the gate does not allow: chained") \
             and pushes and all(p == "plain" for p in pushes):
         return ("a ticket-branch push chained with other commands: run `git push -u origin <ticket branch>` "
