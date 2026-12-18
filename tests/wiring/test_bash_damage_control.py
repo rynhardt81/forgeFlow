@@ -791,3 +791,39 @@ def test_curl_never_sends_a_local_file(cmd):
 def test_curl_without_a_file_upload_is_not_refused_for_it(cmd):
     blocked, _, reason = bash_dc.check_command(cmd, CONFIG)
     assert not (blocked and "sends a local file" in reason), (cmd, reason)
+
+
+# --- T1009-T1012, T1014: shell spellings the path rules did not see ----------------------
+
+@pytest.mark.parametrize("cmd", [
+    "rm ~/Documents/x", "time rm ../x", "2>&1 rm ../x", "rm ../../outside.txt",    # T1014
+    "rm =gh", "echo x > =gh", "cp notes.txt =git",                                # T1009
+    "echo \"${HOME#'\"'}\"; node evil.js; #'", "echo \"${X:-'a'}\"",               # T1011
+    "printf '%d' PATH=0; git status", "printf '%d' 'X+=1'", "test 1 -eq PATH=0",  # T1012
+])
+def test_these_spellings_ask(cmd):
+    assert verdict(cmd) == "ask", cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "cp -l .claude/settings.json x.md", "cp -al .claude/settings.json x.md",
+    "cp --link .claude/settings.json x.md",                                       # T1010
+])
+def test_a_hard_link_to_a_protected_file_is_refused(cmd):
+    assert verdict(cmd) == "block", cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "rm notes.txt", "bun test 2>&1 | tail -5", "echo a=b", "git log --format=%H",
+    "[ \"$a\" = b ]", "echo \"${HOME}\"", "printf '%s\\n' done", "printf 'a=%s' b",
+    "cp -l notes.txt b.txt", "echo 2 > out.txt",
+])
+def test_neighbours_stay_as_they_were(cmd):
+    assert verdict(cmd) == "allow", cmd
+
+
+def test_rm_in_the_temp_folder_is_scratch_when_the_project_is_not_there(tmp_path, monkeypatch):
+    project = Path.home() / "nonexistent-forge-project"
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
+    assert verdict("rm /tmp/pr-body.md") == "allow"
+    assert verdict("rm ~/Documents/x") == "ask"

@@ -1416,6 +1416,8 @@ def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
     while i < len(toks):
         tok = toks[i]
         if tok and set(tok) <= set("<>&"):
+            if words and words[-1].isdigit() and toks[i - 1] == words[-1]:
+                words.pop()  # `2>&1`: the 2 is the descriptor, not a command (T1014)
             target = toks[i + 1] if i + 1 < len(toks) else ""
             target = target.translate(_RESTORE)
             if "<<" not in tok and not target.isdigit() and target != "-":
@@ -1757,6 +1759,10 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
     asked = ""
     # Names the command sets itself: the hook's own value of them is stale.
     assigned = set(_ASSIGNED.findall(command)) | set(re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\b", command))
+    # T1011: bash and zsh pair quotes inside ${…} differently (`"${HOME#'"'}"`),
+    # so where a command ends depends on the shell; the scan below is one guess.
+    if re.search(r"\$\{[^}]*['\"]", command):
+        asked = "a quote inside ${…}: bash and zsh split the command differently there"
     try:
         segments = _scan(command)
     except ValueError:
@@ -1775,6 +1781,10 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         # The path rules resolve none of them, so any unquoted one asks (T1001).
         if re.search(r"(^|[\s<>&])Q*~[^/\s]", _mask_quotes(seg)):  # Q*: zsh's ""~HOME
             asked = asked or "~NAME, ~user, ~+ or ~- expansion: the hook cannot see the path"
+        # T1009: zsh turns an unquoted `=name` into the path of the program
+        # `name` (`rm =gh`, `> =git` hit the installed binary).
+        if re.search(r"(^|[\s<>&|;(])=[A-Za-z_]", _mask_quotes(seg)):
+            asked = asked or "zsh =name expansion: it names an installed program's path"
         if any("$" in w or _is_glob(w) for w in writes):
             asked = asked or "a redirect target uses a variable or glob the hook cannot resolve"
         for target in reads:
@@ -1856,6 +1866,27 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         if sub == "rm":
             if _short_has(sub_args, "rRf") or _long_is(sub_args, "--recursive") or _long_is(sub_args, "--force"):
                 return "block", "Blocked: rm with recursive or force flags"
+        # T1012: zsh evaluates printf's numeric arguments and test's -eq-style
+        # operands as arithmetic, so `printf '%d' PATH=0` assigns PATH.
+        if name in ("printf", "test", "[", "[[") and any(_ASSIGN.match(a) or re.match(
+                r"[A-Za-z_]\w*(\[[^\]]*\])?\s*([-+*/%&|^]|<<|>>|\*\*)=", a) for a in args[1:]):
+            asked = asked or f"{name} with an assignment-shaped operand: zsh evaluates it as arithmetic"
+        # T1014: rm of a path outside the project asks. The temp folders are
+        # scratch space, unless the project itself sits in one.
+        if sub == "rm":
+            temps = _TEMP_ROOTS + (os.path.realpath(os.environ.get("TMPDIR") or "/tmp") + "/",)
+            for a in (x for x in sub_args if not x.startswith("-")):
+                given = _resolve(a, cwd)[0]  # rm removes a link, not what it names
+                path = os.path.join(os.path.realpath(os.path.dirname(given)), os.path.basename(given))
+                scratch = (path + "/").startswith(temps) and not (root + "/").startswith(temps)
+                if _outside(path, root) and not scratch:
+                    asked = asked or f"rm {a}: outside the project"
+                    break
+        # T1010: a hard link to a protected file writes through to it.
+        if sub == "cp" and (_short_has(sub_args, "l") or _long_is(sub_args, "--link")):
+            hit = _hit([a for a in sub_args if not a.startswith("-")], protected, cwd, root)
+            if hit:
+                return "block", f"Blocked: cp --link of protected path {hit} (writes to the link change it)"
         if sub in ("rm", "mv", "git rm", "git mv"):
             hit = _hit(sub_args, no_delete + read_only, cwd, root)
             if hit:
