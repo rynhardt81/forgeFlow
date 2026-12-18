@@ -92,6 +92,11 @@ def test_auth_ticket_names_are_tier3(name):
     (["hooks/pre-commit.py"], 3),
     ([".husky/pre-commit"], 3),
     ([".githooks/pre-push"], 3),
+    # T993: a root skill's hooks are security gates (this repo's damage-control)
+    (["skills/damage-control/hooks/damage-control-python/bash-tool-damage-control.py"], 3),
+    (["skills/damage-control/hooks/patterns.yaml"], 3),
+    (["skills/damage-control/SKILL.md"], 2),
+    (["src/skills/x/hooks/useX.ts"], 2),   # an app's own folder named skills is not
     (["src/push.ts"], 2),                  # "push" alone is not a message
     (["tests/test_ui.py"], 1),             # tests and docs only: nothing ships
     (["docs/guide.md"], 1),

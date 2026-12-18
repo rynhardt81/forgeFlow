@@ -42,8 +42,10 @@ TIER3 = {
 }
 # Control plane and supply chain: what builds, ships or gates the project.
 # Git hook folders are named exactly; `src/hooks/` (React hooks) is ordinary code.
+# T993: a root skill's own hooks (skills/damage-control/hooks/) are security
+# gates too; in a consumer they sit under .claude/, which is already here.
 _CONTROL = re.compile(
-    r"^hooks(/|$)|(^|/)\.(husky|githooks)(/|$)"
+    r"^hooks(/|$)|^skills/[^/]+/hooks(/|$)|(^|/)\.(husky|githooks)(/|$)"
     r"|(^|/)(\.github|\.gitlab|\.circleci|\.claude|infra|terraform|deploy|k8s|helm)(/|$)"
     r"|(^|/)(Dockerfile[^/]*|docker-compose[^/]*|Jenkinsfile|CODEOWNERS|Makefile|Procfile"
     r"|package\.json|pyproject\.toml|setup\.(py|cfg)|requirements[^/]*\.txt|go\.(mod|sum)"
