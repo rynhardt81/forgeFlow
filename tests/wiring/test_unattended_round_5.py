@@ -86,6 +86,16 @@ def r4_repo(tmp_path):
     "gh api --method=put repos/o/r/pulls/3/merge",
     "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
     "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    # the security review's cases: a path to gh, a piped script, an unparsable -c, a trailing slash, a query file
+    "/opt/homebrew/bin/gh pr merge 3",
+    "env /usr/local/bin/gh pr merge 3",
+    "echo 'gh pr merge 3' | bash",
+    "printf 'gh pr merge 3\\n' | /bin/sh",
+    "bash -c 'gh pr merge 3 \"'",
+    "gh api -X PUT repos/o/r/pulls/3/merge/",
+    "gh api -X PUT 'repos/o/r/pulls/3/merge?x=1'",
+    "gh api graphql -F query=@merge.graphql",
+    "gh api graphql --input q.json",
 ])
 def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
@@ -109,6 +119,8 @@ def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     "bash -c 'gh pr view 3'",
     "env gh pr view 3",
     "echo gh pr merge 3",                              # a word, not a command
+    "echo 'gh pr view 3' | bash",                      # a piped script that does not merge
+    "gh api repos/o/r/pulls/3/mergeable",
 ])
 def test_neighbours_are_not_denied(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) != "deny", (cmd, guard._WHY[0])

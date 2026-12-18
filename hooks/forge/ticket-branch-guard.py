@@ -442,32 +442,44 @@ def _gh_pr_sub(words: list[str]) -> str | None:
 
 
 # T1029: what a merge can hide behind. A prefix runs the command after it
-# (`env -u X gh …` too); a shell runs its -c string; gh api merges by REST or
-# GraphQL.
+# (`env -u X gh …` too); a shell runs its -c string, or a script from a pipe;
+# gh api merges by REST or GraphQL. Programs count by basename (/usr/bin/gh).
 _PREFIXES = {"env", "command", "builtin", "nohup", "exec", "time", "nice", "timeout", "sudo", "xargs"}
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
-_API_MERGE = re.compile(r"(^|/)pulls/\d+/merge$|mergePullRequest|enablePullRequestAutoMerge", re.IGNORECASE)
+_API_MERGE = re.compile(r"(^|/)pulls/[^/\s]+/merge(?![\w-])|mergePullRequest|enablePullRequestAutoMerge",
+                        re.IGNORECASE)
+_NAMES_MERGE = re.compile(r"\bgh\b.*\bmerge", re.IGNORECASE | re.DOTALL)
 
 
-def _merges(words: list[str], depth: int = 0) -> bool:
-    """The words merge a PR: `gh pr merge` written plainly, behind a prefix,
-    inside a shell's -c string, or through `gh api` (a REST PUT on
-    pulls/<N>/merge, or the GraphQL merge mutations)."""
-    lead = words[0] if words else ""
-    if not (lead == "gh" or lead in _PREFIXES or lead in _SHELLS or re.fullmatch(r"[A-Za-z_]\w*=.*", lead)):
+def _merges(words: list[str], raw: str, depth: int = 0) -> bool:
+    """The words (a segment of `raw`) merge a PR: `gh pr merge` written
+    plainly, behind a prefix, inside a shell's -c string, or through `gh api`
+    (a REST PUT on pulls/<N>/merge, the GraphQL merge mutations, or a GraphQL
+    query read from a file). What cannot be read errs to a merge: a -c string
+    that does not parse, or a shell reading a script from a pipe, counts when
+    the text names gh and merge."""
+    names = [posixpath.basename(w) for w in words]
+    lead = names[0] if names else ""
+    if not (lead == "gh" or lead in _PREFIXES or lead in _SHELLS or re.fullmatch(r"[A-Za-z_]\w*=.*", words[0])):
         return False
-    for i, word in enumerate(words):
-        if word == "gh":
-            if _gh_pr_sub(words[i:]) == "merge":
+    for i, name in enumerate(names):
+        if name == "gh":
+            if _gh_pr_sub(["gh", *words[i + 1:]]) == "merge":
                 return True
-            if words[i + 1:i + 2] == ["api"] and any(_API_MERGE.search(w) for w in words[i + 2:]) and \
-                    ("graphql" in words[i + 2:] or any(w.upper() in ("PUT", "-XPUT", "--METHOD=PUT")
-                                                       for w in words[i + 2:])):
+            args = words[i + 2:]
+            if words[i + 1:i + 2] == ["api"] and (
+                    ("graphql" in args and ("--input" in args or any("=@" in w for w in args)))
+                    or (any(_API_MERGE.search(w) for w in args)
+                        and ("graphql" in args or any(w.upper() in ("PUT", "-XPUT", "--METHOD=PUT") for w in args)))):
                 return True
-        if word in _SHELLS and depth < 3:
+        if name in _SHELLS and depth < 3:
             flag = next((j for j in range(i + 1, len(words)) if re.fullmatch(r"-[a-z]*c[a-z]*", words[j])), None)
-            if flag is not None and flag + 1 < len(words):
-                return any(_merges(w, depth + 1) for w in _segments(words[flag + 1]) or [])
+            if flag is None or flag + 1 == len(words):  # the script is a pipe or a file
+                return bool(_NAMES_MERGE.search(raw))
+            inner = _segments(words[flag + 1])
+            if inner is None:
+                return bool(_NAMES_MERGE.search(words[flag + 1]))
+            return any(_merges(w, words[flag + 1], depth + 1) for w in inner)
     return False
 
 
@@ -478,7 +490,7 @@ def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
     the project root); a ticket-branch push in a chain the gate asks on.
     T1027: `gh pr merge` and `rm AGENTS.md`."""
     segments = _segments(command) or []
-    if any(_merges(w) for w in segments):
+    if any(_merges(w, command) for w in segments):
         return f"hand-written gh pr merge: {_MERGE}"
     if any(w[0] == "rm" and {x for x in w[1:] if x not in ("-f", "--")} in ({"AGENTS.md"}, {"./AGENTS.md"})
            for w in segments):
