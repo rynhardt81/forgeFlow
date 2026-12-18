@@ -905,6 +905,11 @@ def queue_order_key(registry: dict[str, Any]):
                       priority_rank(t.get("priority")), t.get("id", ""))
 
 
+def is_decision(task: dict[str, Any]) -> bool:
+    """A decision ticket: a question for a human, never work to build."""
+    return str(task.get("category") or "").startswith("decision:")
+
+
 # Path parts that mark a migrations folder. A false positive only serialises
 # two tasks; a false negative lets two migrations run in parallel.
 MIGRATION_HINTS = ("migrat", "alembic", "drizzle", "flyway", "liquibase")
@@ -927,7 +932,7 @@ def parallel_batch(registry: dict[str, Any], epic: str, *, max_agents: int) -> d
     candidates = sorted(
         (t for t in registry.get("tasks", [])
          if t.get("epic") == epic and t.get("status") == "ready"
-         and not str(t.get("category") or "").startswith("decision:")),
+         and not is_decision(t)),
         key=queue_order_key(registry),
     )
     primary, chosen, held = None, [], []
@@ -1786,6 +1791,10 @@ def list_tasks(
     `include_backlog=True` -- deferred work is not queue work. Naming an epic
     explicitly via `epic_filter` overrides this: asking for E99 by id is an
     explicit request to see it.
+
+    Decision tickets (`category: decision:*`) are excluded too, even inside
+    a named epic, unless `include_backlog=True`: they are questions, not
+    work, and every "next ready" view reads this list.
     """
     registry = load_registry(registry_path)
     hidden = set() if (include_backlog or epic_filter) else backlog_epic_ids(registry)
@@ -1798,6 +1807,8 @@ def list_tasks(
         if locked_only and not t.get("lock"):
             continue
         if t.get("epic") in hidden:
+            continue
+        if not include_backlog and is_decision(t):
             continue
         out.append(t)
     return out

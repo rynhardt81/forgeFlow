@@ -472,6 +472,20 @@ def _print_deferred_footer(args, registry: dict) -> None:
         print(f"— {len(parked)} deferred in {label}{age}")
 
 
+def _print_decision_footer(args, registry: dict, project_root: Path, status) -> None:
+    """Say how many decision tickets the listing hid (T971); backlog ones
+    are already in the deferred line. Suppressed for --json and --all."""
+    if args.json or args.all:
+        return
+    backlog = set() if args.epic else ops.backlog_epic_ids(registry)
+    n = sum(1 for t in ops.list_tasks(
+        _registry_path(project_root), status_filter=status, epic_filter=args.epic,
+        locked_only=args.locked, include_backlog=True)
+        if ops.is_decision(t) and t.get("epic") not in backlog)
+    if n:
+        print(f"— {n} decision ticket{'s' if n != 1 else ''} hidden (questions for you; --all shows them)")
+
+
 def cmd_ls(args, project_root: Path) -> int:
     status = None
     if args.ready: status = "ready"
@@ -510,6 +524,7 @@ def cmd_ls(args, project_root: Path) -> int:
         # when the deferred count matters most.
         print("(no tasks match)")
         _print_deferred_footer(args, registry)
+        _print_decision_footer(args, registry, project_root, status)
         return 0
     width = max(len(t.get("id", "")) for t in tasks)
     for t in tasks:
@@ -520,6 +535,7 @@ def cmd_ls(args, project_root: Path) -> int:
         lock = "🔒 " if t.get("lock") else "  "
         print(f"{lock}{tid}  {st:<14} [{ep}] {nm}")
     _print_deferred_footer(args, registry)
+    _print_decision_footer(args, registry, project_root, status)
     return 0
 
 
@@ -1476,7 +1492,7 @@ def build_parser() -> argparse.ArgumentParser:
     ls.add_argument(
         "--all",
         action="store_true",
-        help="Include tasks in backlog epics (hidden by default).",
+        help="Include tasks in backlog epics and decision tickets (both hidden by default).",
     )
     ls.add_argument("--ready", action="store_true")
     ls.add_argument("--pending", action="store_true")
