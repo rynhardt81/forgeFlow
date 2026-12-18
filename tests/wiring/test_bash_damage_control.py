@@ -801,7 +801,7 @@ def test_curl_without_a_file_upload_is_not_refused_for_it(cmd):
 @pytest.mark.parametrize("cmd", [
     "rm ~/Documents/x", "time rm ../x", "2>&1 rm ../x", "rm ../../outside.txt",    # T1014
     "rm =gh", "echo x > =gh", "cp notes.txt =git",                                # T1009
-    "echo \"${HOME#'\"'}\"; node evil.js; #'", "echo \"${X:-'a'}\"",               # T1011
+    "echo \"${HOME#'\"'}\"; node evil.js; #'", "echo \"${X:-'a}\"",                # T1011: an odd quote
     "printf '%d' PATH=0; git status", "printf '%d' 'X+=1'", "test 1 -eq PATH=0",  # T1012
 ])
 def test_these_spellings_ask(cmd):
@@ -829,6 +829,7 @@ def test_rm_in_the_temp_folder_is_scratch_when_the_project_is_not_there(tmp_path
     project = Path.home() / "nonexistent-forge-project"
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
     assert verdict("rm /tmp/pr-body.md") == "allow"
+    assert verdict("mv /tmp/gen.ts src/gen.ts") == "allow"          # generated scratch moved in
     assert verdict("rm ~/Documents/x") == "ask"
 
 
@@ -902,3 +903,39 @@ def test_review_follow_ups(tmp_path):
     assert verdict("for g in a.ts; do g=$HOME/.ssh/id_rsa; esbuild $g; done") != "allow"
     assert verdict("mv -t . ../../outside.txt") == "ask"
     assert verdict("mv --target-directory=. ../../outside.txt") == "ask"
+
+
+
+def test_hunt_false_asks_are_gone(tmp_path):
+    """An independent hunt over 200 routine commands: committed templates and
+    fixtures, grep's own filters, %s printf and balanced ${…} quotes."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text(".env\nnode_modules/\n")
+    (tmp_path / ".env.example").write_text("K=\n")
+    (tmp_path / "tests" / "fixtures").mkdir(parents=True)
+    (tmp_path / "tests" / "fixtures" / "cert.pem").write_text("test\n")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.ts").write_text("x\n")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    (tmp_path / ".env").write_text("K=1\n")
+    for cmd in ("rg foo", "rg -n TODO src tests", "rg --hidden foo", "grep -rn TODO tests",
+                "grep -rl foo --include='*.ts' .", "printf '%s\\n' FOO=bar",
+                "echo \"${VERSION:-\"0.0.0\"}\"", "echo \"${NAME:-'x'}\""):
+        assert verdict(cmd) == "allow", cmd
+    for cmd in ("rg -uu foo", "grep -rn foo .", "grep -rn --exclude-dir=src foo .",
+                "printf '%d' PATH=0"):
+        assert verdict(cmd) == "ask", cmd                          # the untracked .env is really read
+
+
+def test_a_nested_repo_is_walked_not_trusted_to_git(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    inner = tmp_path / "vendor" / "lib"
+    inner.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=inner, check=True)
+    (inner / "server.key").write_text("k\n")                       # not hidden, untracked, in a nested repo
+    assert verdict("rg BEGIN") == "ask"
+
+
+def test_a_link_above_a_protected_folder_is_caught(tmp_path):
+    (tmp_path / "home").symlink_to(os.path.expanduser("~"))
+    assert verdict("grep -r BEGIN .") == "ask"

@@ -31,7 +31,7 @@ import fnmatch
 import glob
 import itertools
 from pathlib import Path
-from typing import Tuple, List, Dict, Any
+from typing import Tuple, List, Dict, Any, Iterator
 
 import yaml
 
@@ -1576,45 +1576,67 @@ def _read_operands(name: str, args: List[str]) -> List[str]:
 # T985/T991: a search given a folder reads what is under it. Past these many
 # files the hook cannot tell, so it asks.
 FOLDER_CAP = 20000
-LISTED_CAP = 100000
 
 
-def _files_under(name: str, args: List[str], folder: str, unsure: bool = False) -> "List[str] | None":
-    """The files `name` would read under `folder`, or None when too many.
-    grep (Claude Code's is ugrep) reads everything. rg skips hidden entries
-    unless --hidden/-uu, and ignored files unless --no-ignore/-u: git's own
-    list of not-ignored files stands in for that (rg here is a shell
+def _git_list(folder: str, *what: str) -> "List[str] | None":
+    """`git ls-files` in `folder`, run so the folder's own config runs nothing
+    (core.fsmonitor); None outside a repo or on any failure."""
+    try:
+        proc = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+                               "-C", folder, "ls-files", "-z", *what], capture_output=True, text=True,
+                              timeout=5, env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1"})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return [p for p in proc.stdout.split("\0") if p] if proc.returncode == 0 else None
+
+
+def _grep_filters(args: List[str]) -> Dict[str, List[str]]:
+    """grep's --include, --exclude and --exclude-dir globs."""
+    out: Dict[str, List[str]] = {"--include": [], "--exclude": [], "--exclude-dir": []}
+    for i, a in enumerate(args):
+        key, eq, value = a.partition("=")
+        if key in out:
+            out[key].append(value if eq else (args[i + 1] if i + 1 < len(args) else ""))
+    return out
+
+
+def _files_under(name: str, args: List[str], folder: str, unsure: bool = False) -> Iterator[str]:
+    """The untracked files `name` would read under `folder` (a file git
+    tracks is in the repo already: a template, a test certificate). grep
+    (Claude Code's is ugrep) reads everything its --include/--exclude allow;
+    rg skips hidden entries unless --hidden/-uu and ignored files unless
+    --no-ignore/-u, for which git's own list stands in (rg here is a shell
     function, so the hook cannot ask it)."""
     shorts = [a[1:] for a in args if re.fullmatch(r"-[^-].*", a)]
     hidden = name == "grep" or unsure or "--hidden" in args or "--unrestricted" in args or \
         any("." in s or s.count("u") >= 2 for s in shorts)
-    no_ignore = name == "grep" or unsure or "--unrestricted" in args or any(a.startswith("--no-ignore") for a in args) or \
-        any("u" in s for s in shorts)
+    no_ignore = name == "grep" or unsure or "--unrestricted" in args or \
+        any(a.startswith("--no-ignore") for a in args) or any("u" in s for s in shorts)
+    filters = _grep_filters(args) if name == "grep" else {"--include": [], "--exclude": [], "--exclude-dir": []}
 
     def shown(rel: str) -> bool:
         return hidden or not any(p.startswith(".") for p in rel.split("/"))
 
-    if not no_ignore:
-        # The folder's own git config must not run anything (core.fsmonitor).
-        try:
-            proc = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
-                                   "-C", folder, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                                  capture_output=True, text=True, timeout=5,
-                                  env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1"})
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if proc.returncode == 0:
-            listed = [p for p in proc.stdout.split("\0") if p]
-            if len(listed) > LISTED_CAP:
-                return None
-            return [os.path.join(folder, p) for p in listed if shown(p)]
-    out: List[str] = []
+    tracked = _git_list(folder, "--cached") or []
+    # A nested repo or submodule is one entry in git's lists: its files are not.
+    nested = any(os.path.isdir(os.path.join(folder, p)) for p in tracked)
+    if not no_ignore and not nested:
+        others = _git_list(folder, "--others", "--exclude-standard")
+        if others is not None and not any(p.endswith("/") for p in others):
+            yield from (os.path.join(folder, p) for p in others if shown(p))
+            return
+    skip = {os.path.join(folder, p) for p in tracked}
     for top, dirs, names in os.walk(folder):
-        dirs[:] = [d for d in dirs if d != ".git" and shown(d)]
-        out.extend(os.path.join(top, n) for n in dirs + names if shown(n))
-        if len(out) > FOLDER_CAP:
-            return None
-    return out
+        dirs[:] = [d for d in dirs if d != ".git" and shown(d)
+                   and not any(fnmatch.fnmatch(d, g) for g in filters["--exclude-dir"])]
+        yield from (os.path.join(top, d) for d in dirs)
+        for n in names:
+            path = os.path.join(top, n)
+            if path in skip or not shown(n) or any(fnmatch.fnmatch(n, g) for g in filters["--exclude"]):
+                continue
+            if filters["--include"] and not any(fnmatch.fnmatch(n, g) for g in filters["--include"]):
+                continue
+            yield path
 
 
 def _folder_read(name: str, args: List[str], operands: List[str], cwd: str, root: str,
@@ -1633,16 +1655,18 @@ def _folder_read(name: str, args: List[str], operands: List[str], cwd: str, root
     else:
         return ""
     unsure = operands == args  # an option the parse does not know may widen what is read
+    absolute = [os.path.realpath(os.path.expanduser(r.rstrip("/"))) for r in zero if r.startswith(("~", "/"))]
     for d in folders:
-        files = _files_under(name, args, os.path.realpath(_resolve(d, cwd)[0]), unsure)
-        if files is None:
-            return f"{name} {d}: too many files under it to check for zero-access paths"
-        for path in files:
-            full = os.path.join(cwd, path)
-            for p in {full, os.path.realpath(full)}:  # a link under it is read where it leads
+        for n, full in enumerate(_files_under(name, args, os.path.realpath(_resolve(d, cwd)[0]), unsure)):
+            if n >= FOLDER_CAP:
+                return f"{name} {d}: too many files under it to check for zero-access paths"
+            real = os.path.realpath(full)  # a link under it is read where it leads
+            for p in {full, real}:
                 for rule in zero:
                     if _protects(p, rule, root):
                         return f"{name} {d} reads {rule} under it"
+            if real != full and any(a.startswith(real + "/") for a in absolute):
+                return f"{name} {d}: the link {os.path.relpath(full, cwd)} leads above a zero-access path"
     return ""
 
 
@@ -1839,7 +1863,8 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
     loop -= set(_ASSIGNED.findall(command))  # a loop variable set again is no longer the loop's
     # T1011: bash and zsh pair quotes inside ${…} differently (`"${HOME#'"'}"`),
     # so where a command ends depends on the shell; the scan below is one guess.
-    if re.search(r"\$\{[^}]*['\"]", command):
+    # Balanced quotes (`${V:-"0.0.0"}`) read the same in both; an odd one does not.
+    if any(body.count("'") % 2 or body.count('"') % 2 for body in re.findall(r"\$\{([^}]*)\}", command)):
         asked = "a quote inside ${…}: bash and zsh split the command differently there"
     try:
         segments = _scan(command)
@@ -1959,7 +1984,8 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
                 return "block", "Blocked: rm with recursive or force flags"
         # T1012: zsh evaluates printf's numeric arguments and test's -eq-style
         # operands as arithmetic, so `printf '%d' PATH=0` assigns PATH.
-        if name in ("printf", "test", "[", "[[") and any(_ASSIGN.match(a) or re.match(
+        numeric = name != "printf" or bool(args and re.search(r"%[-+ #0-9.*]*[diouxXeEfFgGaAc]", args[0]))
+        if name in ("printf", "test", "[", "[[") and numeric and any(_ASSIGN.match(a) or re.match(
                 r"[A-Za-z_]\w*(\[[^\]]*\])?\s*([-+*/%&|^]|<<|>>|\*\*)=", a) for a in args[1:]):
             asked = asked or f"{name} with an assignment-shaped operand: zsh evaluates it as arithmetic"
         # T1014: deleting a path outside the project asks (rm, rmdir, unlink,
