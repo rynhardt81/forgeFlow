@@ -168,3 +168,6 @@ skills/_shared/ci-failure-classifier.md
 skills/intent/
 templates/intent.md
 skills/new-project/EXAMPLE.md
+
+# 2026-12-18 — T1028: the duplication check is a step of the one CI template.
+templates/duplication-check.yml

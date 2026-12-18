@@ -1,11 +1,22 @@
-# Forge Flow template — duplication (DRY) gate.
-# Copy to .github/workflows/duplication-check.yml in the consumer project.
+# Forge Flow template: one CI workflow. Copy to .github/workflows/ci.yml in the
+# consumer project; /new-project fills in the Checks step for the stack.
 #
-# Fails a pull request that ADDS any copy-pasted block (a clone absent from the
-# base branch). Clones already on the base branch are tolerated, so the gate can
-# land on an existing codebase without a clean-up first; new code must be clone-free.
-# Exact copies are a machine's job; the standards reviewer looks for the semantic
-# ones (skills/create-pr/TWO-AXIS.md -> DRY across the whole source tree).
+# Shaped to spend few Actions minutes (T1028): one job (every job is billed as
+# at least a whole minute), pull requests into main only (no second run on main
+# after the squash merge), workflow_dispatch for a manual check, and a newer
+# push to the same PR cancels the run it replaces. A build trial spent ~15
+# minutes a task with a job per check and a run on main; this shape spent 1-2.
+# forge merge reads the PR's checks, and preflight mirrors this job's run: steps.
+#
+# The Checks step fails until it is filled in, so CI is never green with no
+# checks. Keep it to plain run: lines (preflight cannot mirror a uses: step).
+#
+# Duplicate code (the last step): fails a pull request that ADDS any copy-pasted
+# block (a clone absent from the base branch). Clones already on the base branch
+# are tolerated, so the gate can land on an existing codebase without a clean-up
+# first; new code must be clone-free. Exact copies are a machine's job; the
+# standards reviewer looks for the semantic ones (skills/create-pr/TWO-AXIS.md ->
+# DRY across the whole source tree).
 #
 # How "zero new clones" works: jscpd 5 scans the base ref's tree with the
 # same settings (--baseline-from-ref) and exits 1 when more than N clones are new
@@ -20,16 +31,22 @@
 # Local check before pushing (same result as CI):
 #   bunx jscpd@5.4.3 --baseline-from-ref origin/main --fail-on-new-clones 0 src
 #   (npx --yes jscpd@5.4.3 ... on npm projects)
-name: duplication-check
+name: ci
 
 on:
   pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  jscpd:
+  ci:
     runs-on: ubuntu-latest
     env:
       JSCPD_VERSION: "5.4.3" # exact pin; published 2026-11-08 (rules/dependencies.md cool-down)
@@ -38,7 +55,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # the base ref's tree must be present for the comparison
-      - name: Fail on new clones
+      - name: Checks
+        # /new-project replaces these two lines with the stack's install, lint,
+        # typecheck and test commands (the ones the Stop hook runs).
+        run: |
+          echo "Fill in this step: the project's install, lint, typecheck and test commands" >&2
+          exit 1
+      - name: Duplicate code
         # GITHUB_BASE_REF is set by Actions on pull_request. Locally (preflight)
         # it is unset, so the comparison falls back to origin/main, then main.
         run: |

@@ -28,7 +28,7 @@ To enable on a repo with a Codex-style reviewer installed: `git config forge.rev
 
 Catches review-class issues *before* the push instead of burning CI minutes on fix-and-retry. **CI remains the gate of record** — this is additive.
 
-**Why two axes, not a reviewer per concern.** A head-to-head trial (Dec 2026) ran nine reviewers, usually twice, on every task: about eighteen review runs per task. It did not change the result. The defects a blind reviewer later found (a lock date that could be cleared, configuration swappable after first use, duplicated helpers) survived every run, while a two-reviewer setup caught comparable real defects at a fraction of the time and tokens. Review effort now goes into two focused readers plus a security reviewer where the stakes justify one; exact copies are left to the CI duplication check (`templates/duplication-check.yml`).
+**Why two axes, not a reviewer per concern.** A head-to-head trial (Dec 2026) ran nine reviewers, usually twice, on every task: about eighteen review runs per task. It did not change the result. The defects a blind reviewer later found (a lock date that could be cleared, configuration swappable after first use, duplicated helpers) survived every run, while a two-reviewer setup caught comparable real defects at a fraction of the time and tokens. Review effort now goes into two focused readers plus a security reviewer where the stakes justify one; exact copies are left to the CI duplication check (`templates/ci.yml`).
 
 **Review set** — decide it from the diff before dispatching. The door is the one the PR body's Merge Danger section states, so the review and the description cannot disagree.
 

@@ -51,7 +51,7 @@ No other checkpoints.
 1. Verify the framework is installed (`.claude/scripts/forge/forge.py`). If not, stop and point at `install.sh`.
 2. Placeholder `CLAUDE.md` → populate from `templates/CLAUDE.template.md`: pointers and the commands that verify work, each run once to record its healthy output. A command you could not run stays a bracketed placeholder.
 3. **Definition of done:** set the Stop hook's checks from those commands — `git config forge.check.typecheck "<cmd>"`, `forge.check.lint "<cmd>"`, `forge.check.test "<runner> {files}"` (fast commands only; leave unset what the stack lacks).
-4. `git init` + initial commit if not already a repo. On GitHub, copy `.claude/templates/duplication-check.yml` to `.github/workflows/` with `SRC_DIRS` set to the real source roots.
+4. `git init` + initial commit if not already a repo. On GitHub, copy `.claude/templates/ci.yml` to `.github/workflows/ci.yml`: fill its Checks step with the stack's install, lint, typecheck and test commands and set `SRC_DIRS` to the real source roots. Keep it one workflow with one job, pull requests into main plus `workflow_dispatch` (every extra job or run on main costs Actions minutes).
 
 Existing spec or populated registry → report what exists and offer to resume from the first gap.
 

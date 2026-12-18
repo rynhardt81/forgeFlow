@@ -64,7 +64,7 @@ The diff alone cannot show duplication against code it didn't touch, which is ho
 
 - A new helper, type or validator that duplicates an existing one, or a block copied from another file, is a **hard finding** → `MUST-FIX`: reuse the existing one, or extract the shared shape and call it from both sites.
 - Near-duplicates that differ in a way the spec needs are a judgement call, reported like a smell.
-- Exact token-level clones are also caught by CI (`templates/duplication-check.yml`); the reviewer's job is the semantic copies a token matcher misses.
+- Exact token-level clones are also caught by CI (`templates/ci.yml`, its Duplicate code step); the reviewer's job is the semantic copies a token matcher misses.
 
 ## The two dispatches
 

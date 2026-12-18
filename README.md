@@ -91,7 +91,7 @@ your-project/
 │   ├── hooks/                # Session context + consistency + validators (wired hooks never block or spawn LLMs)
 │   ├── reference/            # 4-tier documentation governance (00-10, 13-14)
 │   ├── rules/                # On-demand directives incl. migrations, release-engineering, privacy
-│   ├── templates/            # spec, ticket, ADR, session, renovate.json, dependency-scan.yml, duplication-check.yml
+│   ├── templates/            # spec, ticket, ADR, session, renovate.json, dependency-scan.yml, ci.yml
 │   ├── scripts/forge/        # Task-state CLI
 │   ├── scripts/install/      # install.sh / install.ps1 / verify.sh
 │   ├── mcp-servers/          # code-map MCP server
