@@ -143,10 +143,11 @@ def under_epics(project_root: Path, rel: str | Path) -> Path | None:
     inside docs/epics/ (or the legacy docs/tasks/, which holds orphan body
     files) once resolved, a `.md`, not a symlink (T1021: a registry `file` of
     `../../.claude/settings.json` or a code file is never touched)."""
-    path = project_root / rel
+    path, top = project_root / rel, project_root.resolve()
     real = path.resolve()
-    if path.suffix != ".md" or path.is_symlink() or not any(
-            real.is_relative_to((project_root / "docs" / d).resolve()) for d in ("epics", "tasks")):
+    roots = [r for r in ((project_root / "docs" / d).resolve() for d in ("epics", "tasks"))
+             if r.is_relative_to(top)]  # a docs/epics symlinked out of the project is no root
+    if path.suffix != ".md" or path.is_symlink() or not any(real.is_relative_to(r) for r in roots):
         return None
     return path
 

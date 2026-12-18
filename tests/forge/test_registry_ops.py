@@ -1079,6 +1079,16 @@ def test_set_task_file_refuses_a_symlink(tmp_path):
         ops.set_task_file(_registry_path(repo), repo, "T1", "docs/epics/E1-fixture/tasks/T1-link.md")
 
 
+def test_a_docs_epics_symlinked_out_of_the_project_is_no_root(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "docs").mkdir(parents=True)
+    away = tmp_path / "away" / "E1-x" / "tasks"
+    away.mkdir(parents=True)
+    (away / "T1-x.md").write_text("x\n")
+    (repo / "docs" / "epics").symlink_to(tmp_path / "away")
+    assert task_file.under_epics(repo, "docs/epics/E1-x/tasks/T1-x.md") is None
+
+
 @pytest.mark.parametrize("stored", ["../../.claude/settings.json", ".claude/settings.json",
                                     "docs/epics/E1-x/tasks/T1-link.md"])
 def test_move_task_never_writes_or_deletes_a_stored_path_outside_docs_epics(tmp_path, stored):
