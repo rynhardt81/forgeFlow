@@ -994,3 +994,11 @@ def test_mutation_follow_ups(tmp_path):
     (tmp_path / "cfg").unlink()
     (tmp_path / "server.key").write_text("k\n")
     assert verdict("grep -rn --include='dist/*' foo .") == "ask"      # a glob with / does not narrow
+
+
+def test_third_review_round(tmp_path):
+    (tmp_path / "server.key").write_text("k\n")
+    assert verdict("grep -rn --include='[s]*.ts' foo .") == "ask"                 # a bracket glob does not narrow
+    assert verdict("grep -rn --include='*.ts' --exclude='*.md' foo .") == "ask"   # both given: not narrowed
+    assert verdict("grep -rn --include='*.ts' foo .") == "allow"                  # a plain glob still narrows
+    assert verdict("printf -- -%d PATH=0") == "ask"                               # the format after --

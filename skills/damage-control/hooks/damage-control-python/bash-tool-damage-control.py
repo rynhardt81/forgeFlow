@@ -1614,7 +1614,8 @@ def _files_under(name: str, args: List[str], folder: str, unsure: bool = False) 
         any(a.startswith("--no-ignore") for a in args) or any("u" in s for s in shorts)
     filters = _grep_filters(args) if name == "grep" else {}
     # Only plain filename globs narrow the check; anything else, check every file.
-    if not filters or any(re.search(r"[/{}!]", g) or not g for gs in filters.values() for g in gs):
+    if not filters or any(not re.fullmatch(r"[A-Za-z0-9._*-]+", g) for gs in filters.values() for g in gs) \
+            or (filters["--include"] and filters["--exclude"]):
         filters = {"--include": [], "--exclude": [], "--exclude-dir": []}
 
     def shown(rel: str) -> bool:
@@ -1994,7 +1995,10 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         # operands as arithmetic, so `printf '%d' PATH=0` assigns PATH.
         fmt_i = 0
         while name == "printf" and fmt_i < len(args) and args[fmt_i].startswith("-"):
-            fmt_i += 2 if args[fmt_i] == "-v" else 1  # -v VAR, --
+            if args[fmt_i] == "--":
+                fmt_i += 1
+                break
+            fmt_i += 2 if args[fmt_i] == "-v" else 1  # -v VAR
         fmt = args[fmt_i] if fmt_i < len(args) else ""
         numeric = name != "printf" or "$" in fmt or bool(re.search(r"%[-+ #0-9.*]*[diouxXeEfFgGaAc]", fmt))
         if name in ("printf", "test", "[", "[[") and numeric and any(_ASSIGN.match(a) or re.match(
