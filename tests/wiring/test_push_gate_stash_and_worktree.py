@@ -58,6 +58,9 @@ def test_git_stash_push_gets_no_push_gate_decision(repo, cmd):
     # Quotes are dropped before the search, so a message that says push still asks.
     'git stash push -m "wip: before push"',
     'git stash push -m "$(id)"',
+    "git\nstash push",  # two commands: `git`, then a `stash` program
+    'gi"t stash push" origin',
+    "git stash\tpush; git\tpush origin main",
     "git stash show --output=.git/config",
 ])
 def test_a_real_push_or_other_check_beside_stash_push_still_stops(repo, cmd):
@@ -92,12 +95,16 @@ def test_forge_from_a_folder_that_is_not_a_worktree_is_still_denied(repo, tmp_pa
         assert guard.decide(cmd, cwd=str(work), root=str(work)) == "deny", cmd
 
 
-@pytest.mark.parametrize("change", ["edited", "committed", "untracked"])
+@pytest.mark.parametrize("change", ["edited", "committed", "untracked", "skip-worktree", "assume-unchanged"])
 def test_a_worktree_whose_forge_cli_differs_from_the_roots_is_denied(repo, change):
     work, wt = repo
     scripts = wt / ".claude" / "scripts"
     if change == "untracked":
         (scripts / "forge" / "sitecustomize.py").write_text("x = 1\n")
+    elif change in ("skip-worktree", "assume-unchanged"):
+        r4.git(wt, "update-index", f"--{change}" if change == "skip-worktree" else "--assume-unchanged",
+               ".claude/scripts/forge/forge.py")
+        (scripts / "forge" / "forge.py").write_text("print('other')\n")
     else:
         (scripts / "forge" / "forge.py").write_text("print('other')\n")
         if change == "committed":

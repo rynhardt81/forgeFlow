@@ -202,7 +202,9 @@ def _plain(command: str) -> bool:
     return tuple(tokens[:2]) in _PLAIN
 
 
-_STASH_PUSH = re.compile(r"\bgit\s+stash\s+push\b")
+# Three unquoted words, spaces or tabs between, matched on the command as
+# written: a quote, newline or `;` inside them (`git\nstash push`) is not it.
+_STASH_PUSH = re.compile(r"(?<![^\s;&|(])git[ \t]+stash[ \t]+push(?![^\s;&|)])")
 _WHY = ["not a ticket-branch step the gate allows"]
 
 
@@ -315,7 +317,8 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     # T1035: `git stash push` saves local changes and sends nothing (git never
     # lets an alias shadow a built-in): those words alone are not a push, so a
     # chain that stashes is judged by every check below; any other "push" asks.
-    has_git, has_push = bool(re.search(r"\bgit\b", text)), "push" in _STASH_PUSH.sub(" ", text)
+    has_git = bool(re.search(r"\bgit\b", text))
+    has_push = "push" in re.sub(r"['\"\\]", "", _STASH_PUSH.sub(" ", command)).lower()
     if has_push and (has_git or re.search(r"\bgh\b", text)):  # gh repo create --push
         return _ask("a push the gate does not allow: chained, another remote or branch, or a refspec")
     # Any expansion beside push or git asks: it can spell a hidden push (`${G}t push`,
@@ -682,12 +685,17 @@ def _own_worktree(path: str, cwd: str) -> str | None:
 def _same_forge(there: str, root: str) -> bool:
     """T1035: the worktree's `.claude/scripts/` is the root's committed tree
     and has no change, added file or untracked file, so the allow rule runs
-    the same forge CLI from either folder (a branch may carry an edited one)."""
+    the same forge CLI from either folder (a branch may carry an edited one).
+    fsmonitor is off and no file may be marked skip-worktree or
+    assume-unchanged: either would make status call an edited file clean.
+    Ignored files (`__pycache__`) are not compared, as at the project root."""
     def run(where: str, *args: str) -> str:
-        return subprocess.run(["git", *args], cwd=where, capture_output=True, text=True, timeout=2,
-                              check=True).stdout.strip()
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", *args],
+                              cwd=where, capture_output=True, text=True, timeout=2, check=True).stdout.strip()
     try:
-        return not run(there, "status", "--porcelain", "--", ".claude/scripts") \
+        flags = run(there, "ls-files", "-v", "--", ".claude/scripts").splitlines()
+        return all(line.startswith("H ") for line in flags) \
+            and not run(there, "status", "--porcelain", "--", ".claude/scripts") \
             and run(there, "rev-parse", "HEAD:.claude/scripts") == run(root, "rev-parse", "HEAD:.claude/scripts")
     except (OSError, subprocess.SubprocessError):
         return False
