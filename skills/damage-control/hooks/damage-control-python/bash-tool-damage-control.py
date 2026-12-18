@@ -469,8 +469,9 @@ _INERT = re.compile(r"(^|/)(\.DS_Store|[^/]*\.sw[a-p]|[^/]*~)$")  # Finder and e
 def _exact_forge_cli(segment: str, cwd: str) -> bool:
     """`python3 .claude/scripts/forge/forge.py <loop subcommand> …` — judged on
     the segment's raw words, before redirects are dropped (`python3 '>x' …`
-    runs the file `>x`) — run from the project root
-    (elsewhere the relative path is whatever that folder holds), with
+    runs the file `>x`) — run from the project root or (T1036) a worktree of
+    it whose committed .claude/scripts/ is the root's (elsewhere the relative
+    path is whatever that folder holds), with
     forge.py tracked and nothing under .claude/scripts/ differing from the
     commit: .claude/ is no-delete, not read-only, so an edited forge.py or a
     module planted beside it (python puts the script's folder first on
@@ -483,15 +484,29 @@ def _exact_forge_cli(segment: str, cwd: str) -> bool:
         words = shlex.split(segment)
     except ValueError:
         return False
-    if words[:2] != FORGE_CLI or len(words) < 3 or words[2] not in FORGE_SUBCOMMANDS \
-            or not root or os.path.realpath(cwd) != os.path.realpath(root):
+    if words[:2] != FORGE_CLI or len(words) < 3 or words[2] not in FORGE_SUBCOMMANDS or not root:
+        return False
+    # T1036: a worktree of the project too, when its committed .claude/scripts/
+    # is the root's (a branch may carry an edited forge CLI); the checks below
+    # then run in the worktree.
+    here = os.path.realpath(cwd)
+    worktree = here != os.path.realpath(root)
+    if worktree and not _own_worktree(cwd, root):
         return False
     try:
-        def git(*a: str) -> subprocess.CompletedProcess:
-            return subprocess.run(["git", "-C", root, *a], capture_output=True, text=True, timeout=3)
+        def git(*a: str, where: str = here) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", where, *a], capture_output=True,
+                                  text=True, timeout=3)
         tracked = git("ls-files", "--error-unmatch", "--", FORGE_CLI[1])
         status = git("status", "--porcelain", "-z", "--untracked-files=all", "--ignored", "--", ".claude/scripts/")
+        flags = git("ls-files", "-v", "--", ".claude/scripts/")
+        trees = [git("rev-parse", "HEAD:.claude/scripts", where=w) for w in ((here, root) if worktree else ())]
     except (OSError, subprocess.SubprocessError):
+        return False
+    # skip-worktree and assume-unchanged would make status call an edited file clean.
+    if flags.returncode or any(not line.startswith("H ") for line in flags.stdout.splitlines()):
+        return False
+    if trees and (any(t.returncode for t in trees) or trees[0].stdout != trees[1].stdout):
         return False
     # Any change counts (-z: names unquoted; -uall: each file, ignored ones
     # too) but python's own __pycache__ and known-inert strays: a symlink or
@@ -1074,6 +1089,7 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
     heads = _pipeline_heads(seps)
     moved = False
     here = cwd or os.getcwd()
+    rooted: set = set()  # T1036: the `cd`s that land on the project root or a worktree of it
 
     def placed(k: int) -> bool:
         if heads is None or not heads[k] or moved:
@@ -1122,7 +1138,7 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
             if why:
                 asks.append(why)
         elif name in CODE_RUNNERS and not (placed(k) and all(_writes_nothing(segments[j], parsed[j][0])
-                                                            for j in range(k))
+                                                            or j in rooted for j in range(k))
                                            and _exact_forge_cli(seg, here)):
             asks.append(f"{name} runs code the hook cannot check")
         elif runner_sub:
@@ -1165,6 +1181,10 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
             literal = os.path.normpath(os.path.join(here, arg))
             if re.fullmatch(r"(/|\./|\.\./)[\w./+@%,-]*|\.\.?", arg) and literal == root:
                 here = root
+                rooted.add(k)
+            elif arg.startswith("/") and _own_worktree(arg, root):  # T1036: as at the root
+                here = os.path.normpath(arg)
+                rooted.add(k)
             else:
                 moved = True
 
