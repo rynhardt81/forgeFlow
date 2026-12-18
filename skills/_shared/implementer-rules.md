@@ -4,7 +4,7 @@
 
 ## 1. Look before writing
 
-Before adding a helper, type, validator, constant table or parsing/formatting function, **search the source tree for one that already does it** (`rg` over `src/`, or the project's source roots, for the name, the concept and the shape). Reuse it. If one nearly fits, extend it, or extract the shared shape and call it from both sites — never copy it into a second file. A duplicated helper is a `MUST-FIX` at review (`create-pr/TWO-AXIS.md` → DRY) and a red CI duplication check (`templates/duplication-check.yml`), so copying only moves the work later.
+Before adding a helper, type, validator, constant table or parsing/formatting function, **search the source tree for one that already does it** (`rg` over `src/`, or the project's source roots, for the name, the concept and the shape). Reuse it. If one nearly fits, extend it, or extract the shared shape and call it from both sites — never copy it into a second file. A duplicated helper is a `MUST-FIX` at review (`create-pr/TWO-AXIS.md` → DRY) and a red CI duplication check (`templates/ci.yml`), so copying only moves the work later.
 
 ## 2. Test first, red first
 

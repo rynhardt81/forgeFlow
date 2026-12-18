@@ -1043,10 +1043,15 @@ def _writes_nothing(segment: str, argv: List[str]) -> bool:
 
 # T1003: a read of one of Forge's own settings (`git config forge.reviewBot`,
 # `git config --get forge.localReview`); any other git config use asks.
-_FORGE_CONFIG_READ = re.compile(r"forge\.[A-Za-z][\w-]*")
+_FORGE_CONFIG_READ = re.compile(r"forge(\.[A-Za-z][\w-]*)+")
 
 
 def _forge_config_read(args: List[str]) -> bool:
+    """`git config [--get] forge.<key>` (nested keys too: forge.check.test).
+    T1023: setting one still asks here, though the push gate allows
+    `git config forge.<key> <value>`: a forge.check.* value is a command the
+    Stop hook runs at every turn end, and forge.reviewBot picks whose review
+    counts (T1003: this opt-in layer allows reads only, on purpose)."""
     rest = args[2:] if args[1:2] == ["--get"] else args[1:]
     return args[:1] == ["config"] and len(rest) == 1 and bool(_FORGE_CONFIG_READ.fullmatch(rest[0]))
 
@@ -1861,6 +1866,31 @@ def _long_is(words: List[str], name: str) -> bool:
                for w in words)
 
 
+def _own_worktree(target: str, root: str) -> bool:
+    """`target` is a literal, canonical absolute path to the root of a
+    worktree of the repo at `root` (`git worktree list`, run so the repo's
+    config runs nothing), sharing its git folder (T1023)."""
+    trimmed = target.rstrip("/") or "/"
+    if not target.startswith("/") or os.path.normpath(trimmed) != trimmed:
+        return False
+
+    def git(where: str, *a: str) -> str:
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", where, *a], capture_output=True,
+                              text=True, timeout=2, check=True, env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1"}).stdout
+    if os.path.realpath(trimmed) != trimmed:  # the literal path is its real path: no link in it
+        return False
+    try:
+        listed = git(root, "worktree", "list", "--porcelain")
+        roots = {os.path.realpath(line[9:]) for line in listed.splitlines() if line.startswith("worktree ")}
+        if trimmed not in roots or not os.path.isdir(trimmed):
+            return False
+        common = [os.path.realpath(os.path.join(w, git(w, "rev-parse", "--git-common-dir").strip()))
+                  for w in (root, trimmed)]
+        return common[0] == common[1]
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
     """("block" | "ask" | "", reason) from the parsed path rules."""
     zero = config.get("zeroAccessPaths", [])
@@ -1977,7 +2007,9 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
                 asked = asked or f"cd {target}: the hook cannot tell where that goes"
                 continue
             dest = _resolve(target, cwd)[0]
-            if _outside(dest, root):
+            # T1023: a worktree of this repo is the project too (a --parallel
+            # ticket's folder); the push gate allows the same cd.
+            if _outside(dest, root) and not _own_worktree(target, root):
                 asked = asked or f"cd {target} leaves the project, so later paths skip the path rules"
             rel = os.path.relpath(dest, root)
             nested = [r.rstrip("/") for r in protected if "/" in r.rstrip("/") and not os.path.isabs(r)
