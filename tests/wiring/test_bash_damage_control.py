@@ -404,9 +404,12 @@ def test_pattern_values_are_not_expanded_as_paths(tmp_path):
     must not turn into a zero-access hit: a block cannot be approved, so an
     unattended run would stop on a routine search."""
     (tmp_path / "gcp-credentials.json").write_text("{}")
-    for cmd in ("rg -g '*.json' version", "grep -r --include='*.json' version .",
-                "find . -maxdepth 1 -name '*.json'", "fd -g '*.json'"):
+    for cmd in ("find . -maxdepth 1 -name '*.json'", "fd -g '*.json'"):
         assert verdict(cmd) == "allow", cmd
+    # T985: these two search the folder that holds the credentials file, so they
+    # really read it: an approvable ask, never a block on the pattern value.
+    for cmd in ("rg -g '*.json' version", "grep -r --include='*.json' version ."):
+        assert verdict(cmd) == "ask", cmd
     assert verdict("cat *.json") == "block"  # a real file operand still expands
     # any other command's words are globbed too: prettier/eslint/tsc read their operands
     assert verdict("prettier gcp-cred*.json") == "block"
@@ -827,3 +830,60 @@ def test_rm_in_the_temp_folder_is_scratch_when_the_project_is_not_there(tmp_path
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
     assert verdict("rm /tmp/pr-body.md") == "allow"
     assert verdict("rm ~/Documents/x") == "ask"
+
+
+# --- T990, T989 and review follow-ups ------------------------------------------------------
+
+def test_a_symlink_to_a_protected_folder_is_checked_where_it_leads(tmp_path):
+    """T990: sshlink -> ~/.ssh, then cat sshlink/id_rsa."""
+    (tmp_path / "sshlink").symlink_to(os.path.expanduser("~/.ssh"))
+    assert verdict("cat sshlink/id_rsa") == "block"
+    assert verdict("ls sshlink") == "block"
+
+
+@pytest.mark.parametrize("cmd", [
+    "esbuild --loader=text ~/.ss?/id_rsa",                       # T989: a glob outside the project
+    "prettier ~/.ss?/id_rsa",
+    "node build.js $UNSET_FORGE_TEST_VAR/x",                      # a variable the hook cannot resolve
+    "rm \"\"=gh",                                                 # zsh's ""=gh is =gh
+    "mv ../../outside.txt here.txt",                              # a move deletes the source there
+])
+def test_more_spellings_ask(cmd):
+    assert verdict(cmd) == "ask", cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "for g in a.test.ts b.test.ts; do bun test $g; done",         # a loop's own values are checked
+    "echo exit=$?",
+    "bun test -t 'rate$'",
+    "mv a.txt ../../outside.txt",                                 # the destination is not deleted
+])
+def test_routine_shapes_are_not_stopped_by_these_checks(cmd):
+    blocked, ask, reason = bash_dc.check_command(cmd, CONFIG)
+    assert not blocked, (cmd, reason)
+    assert not ask or not any(x in reason for x in ("cannot see what it names", "outside the project")), (cmd, reason)
+
+
+
+# --- T985/T991: a search of a folder reads what is under it ---------------------------------
+
+def test_a_search_of_a_folder_holding_a_secret_asks(tmp_path):
+    (tmp_path / ".env").write_text("K=1\n")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.ts").write_text("x\n")
+    for cmd in ("grep -r SECRET .", "grep -H K .", "grep -rn x", "rg -uu SECRET .", "rg --hidden SECRET",
+                "grep -r x ~", "rg --hidden x ~"):
+        assert verdict(cmd) == "ask", cmd
+    for cmd in ("rg SECRET", "rg x src", "grep -rn x src", "grep x src/a.ts"):  # rg skips hidden .env
+        assert verdict(cmd) == "allow", cmd
+
+
+def test_rg_skips_what_git_ignores_like_rg_does(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text("*.pem\n.env\n")
+    (tmp_path / "server.pem").write_text("k\n")
+    (tmp_path / ".env").write_text("K=1\n")
+    assert verdict("rg BEGIN") == "allow"
+    assert verdict("rg --hidden BEGIN") == "allow"     # .env is ignored as well as hidden
+    assert verdict("rg -u BEGIN .") == "ask"            # -u reads ignored files: server.pem
+    assert verdict("grep -r BEGIN .") == "ask"          # grep reads everything
