@@ -96,6 +96,11 @@ def r4_repo(tmp_path):
     "gh api -X PUT 'repos/o/r/pulls/3/merge?x=1'",
     "gh api graphql -F query=@merge.graphql",
     "gh api graphql --input q.json",
+    "GH pr merge 3",                                   # macOS runs it as gh
+    "gh api -XPUT repos/o/r/pulls/3/merge",
+    "gh api -fmerge_method=squash -X PUT repos/o/r/pulls/3/merge",
+    "gh api /graphql -F query=@q.graphql",
+    "gh api https://api.github.com/graphql --input q.json",
 ])
 def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
@@ -114,7 +119,6 @@ def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     "rm CLAUDE.md",
     # T1029: gh api that does not merge
     "gh api repos/o/r/pulls/3",
-    "gh api repos/o/r/pulls/3/merge",                  # GET: is it merged?
     "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { name } }'",
     "bash -c 'gh pr view 3'",
     "env gh pr view 3",

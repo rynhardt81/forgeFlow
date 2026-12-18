@@ -443,7 +443,9 @@ def _gh_pr_sub(words: list[str]) -> str | None:
 
 # T1029: what a merge can hide behind. A prefix runs the command after it
 # (`env -u X gh …` too); a shell runs its -c string, or a script from a pipe;
-# gh api merges by REST or GraphQL. Programs count by basename (/usr/bin/gh).
+# gh api merges by REST or GraphQL. Programs count by lower-case basename
+# (/usr/bin/gh; macOS runs `GH` as gh). What this misses still asks: the
+# shipped `Bash(gh pr merge *)` ask rule, and nothing here is on the allow list.
 _PREFIXES = {"env", "command", "builtin", "nohup", "exec", "time", "nice", "timeout", "sudo", "xargs"}
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 _API_MERGE = re.compile(r"(^|/)pulls/[^/\s]+/merge(?![\w-])|mergePullRequest|enablePullRequestAutoMerge",
@@ -454,11 +456,11 @@ _NAMES_MERGE = re.compile(r"\bgh\b.*\bmerge", re.IGNORECASE | re.DOTALL)
 def _merges(words: list[str], raw: str, depth: int = 0) -> bool:
     """The words (a segment of `raw`) merge a PR: `gh pr merge` written
     plainly, behind a prefix, inside a shell's -c string, or through `gh api`
-    (a REST PUT on pulls/<N>/merge, the GraphQL merge mutations, or a GraphQL
-    query read from a file). What cannot be read errs to a merge: a -c string
+    (naming pulls/<N>/merge or a GraphQL merge mutation, whatever the method,
+    or a GraphQL query read from a file). What cannot be read errs to a merge: a -c string
     that does not parse, or a shell reading a script from a pipe, counts when
     the text names gh and merge."""
-    names = [posixpath.basename(w) for w in words]
+    names = [posixpath.basename(w).lower() for w in words]
     lead = names[0] if names else ""
     if not (lead == "gh" or lead in _PREFIXES or lead in _SHELLS or re.fullmatch(r"[A-Za-z_]\w*=.*", words[0])):
         return False
@@ -467,10 +469,9 @@ def _merges(words: list[str], raw: str, depth: int = 0) -> bool:
             if _gh_pr_sub(["gh", *words[i + 1:]]) == "merge":
                 return True
             args = words[i + 2:]
-            if words[i + 1:i + 2] == ["api"] and (
-                    ("graphql" in args and ("--input" in args or any("=@" in w for w in args)))
-                    or (any(_API_MERGE.search(w) for w in args)
-                        and ("graphql" in args or any(w.upper() in ("PUT", "-XPUT", "--METHOD=PUT") for w in args)))):
+            graphql = any(posixpath.basename(w).lower() == "graphql" for w in args)
+            if words[i + 1:i + 2] == ["api"] and (any(_API_MERGE.search(w) for w in args) or
+                                                   (graphql and ("--input" in args or any("=@" in w for w in args)))):
                 return True
         if name in _SHELLS and depth < 3:
             flag = next((j for j in range(i + 1, len(words)) if re.fullmatch(r"-[a-z]*c[a-z]*", words[j])), None)
