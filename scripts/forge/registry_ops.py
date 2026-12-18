@@ -1792,9 +1792,12 @@ def list_tasks(
     explicitly via `epic_filter` overrides this: asking for E99 by id is an
     explicit request to see it.
 
-    Decision tickets (`category: decision:*`) are excluded too, even inside
-    a named epic, unless `include_backlog=True`: they are questions, not
-    work, and every "next ready" view reads this list.
+    Decision tickets (`category: decision:*`) are excluded from the
+    next-ready query (`status_filter == "ready"`), even inside a named epic,
+    unless `include_backlog=True`: they are questions, not work, and every
+    "next ready" view reads it. Any other filter keeps them, so a "nothing
+    left open" check (`--status ready,in_progress,pending`) still sees an
+    open question.
     """
     registry = load_registry(registry_path)
     hidden = set() if (include_backlog or epic_filter) else backlog_epic_ids(registry)
@@ -1808,7 +1811,7 @@ def list_tasks(
             continue
         if t.get("epic") in hidden:
             continue
-        if not include_backlog and is_decision(t):
+        if status_filter == "ready" and not include_backlog and is_decision(t):
             continue
         out.append(t)
     return out

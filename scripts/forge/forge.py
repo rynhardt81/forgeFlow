@@ -474,8 +474,9 @@ def _print_deferred_footer(args, registry: dict) -> None:
 
 def _print_decision_footer(args, registry: dict, project_root: Path, status) -> None:
     """Say how many decision tickets the listing hid (T971); backlog ones
-    are already in the deferred line. Suppressed for --json and --all."""
-    if args.json or args.all:
+    are already in the deferred line. Only the next-ready query hides
+    them; suppressed for --json and --all."""
+    if args.json or args.all or status != "ready":
         return
     backlog = set() if args.epic else ops.backlog_epic_ids(registry)
     n = sum(1 for t in ops.list_tasks(
@@ -1492,7 +1493,7 @@ def build_parser() -> argparse.ArgumentParser:
     ls.add_argument(
         "--all",
         action="store_true",
-        help="Include tasks in backlog epics and decision tickets (both hidden by default).",
+        help="Include tasks in backlog epics, and decision tickets in --ready (both hidden by default).",
     )
     ls.add_argument("--ready", action="store_true")
     ls.add_argument("--pending", action="store_true")
