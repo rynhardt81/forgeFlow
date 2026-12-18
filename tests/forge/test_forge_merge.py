@@ -134,6 +134,36 @@ def test_tier_1_merges_with_squash_title_and_head_pin(tmp_path, repo):
     assert not {"--admin", "--auto", "--merge", "--rebase"} & set(m)
 
 
+@pytest.mark.parametrize("method", ["squash", "merge", "rebase"])
+def test_the_project_merge_method_reaches_gh(tmp_path, repo, method):
+    """T1030: a project that merges with merge commits (or rebases) says so in git config."""
+    git(repo, "config", "forge.mergeMethod", method)
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head))
+    assert proc.returncode == 0, proc.stderr
+    [m] = merged(calls)
+    assert {"--squash", "--merge", "--rebase"} & set(m) == {f"--{method}"}
+    assert m[m.index("--match-head-commit") + 1] == head
+    assert ("--subject" in m) == (method == "squash")  # the title is a squash commit's subject only
+
+
+@pytest.mark.parametrize("value", ["Merge", "squash-merge", "", "fast-forward"])
+def test_an_unknown_merge_method_is_refused_not_squashed(tmp_path, repo, value):
+    git(repo, "config", "forge.mergeMethod", value)
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head))
+    assert proc.returncode != 0 and "forge.mergeMethod" in proc.stderr, proc.stderr
+    assert not merged(calls)
+
+
+def test_the_owner_command_uses_the_project_merge_method(tmp_path, repo):
+    git(repo, "config", "forge.mergeMethod", "merge")
+    head = change(repo, "db/migrations/001.sql", "create table t (id int);\n")
+    proc, _ = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
+    [line] = [x for x in proc.stdout.splitlines() if "waits for you" in x]
+    assert line.endswith(f"gh pr checks 12 --watch && gh pr merge 12 --merge --match-head-commit {head}")
+
+
 def test_tier_3_is_refused(tmp_path, repo):
     head = change(repo, "db/migrations/001.sql", "create table t (id int);\n")
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
