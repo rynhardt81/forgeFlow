@@ -262,14 +262,30 @@ def test_restack_force_pushes_only_with_a_lease_on_origins_commit(project):
     racer = project.base / "racer"
     git(project.base, "clone", "-q", str(project.origin), str(racer))
     git(racer, "switch", "-q", T2)
-    hook = project.work / ".git" / "hooks" / "post-rewrite"
-    hook.write_text(f"#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\ncd {racer} && echo r > r.txt && git add r.txt && "
+    once = project.base / "raced"  # pre-push: between the lease's read and origin's check
+    hook = project.work / ".git" / "hooks" / "pre-push"
+    hook.write_text(f"#!/bin/sh\n[ -e {once} ] && exit 0\ntouch {once}\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n"
+                    f"cd {racer} && echo r > r.txt && git add r.txt && "
                     "git -c user.email=a@b -c user.name=a commit -qm race && git push -q origin HEAD\n")
     hook.chmod(0o755)
     proc = project.forge("restack", "1")
     assert proc.returncode != 0 and "push" in proc.stderr, proc.stdout + proc.stderr
     assert project.on_origin(T2) == git(racer, "rev-parse", "HEAD")    # their push stands
     assert "r.txt" in git(racer, "show", "--stat", "HEAD")
+
+
+def test_restack_runs_no_project_hooks_in_its_throwaway_worktree(project):
+    """post-checkout: npm install would run there under the time limit (T1038)."""
+    stack(project)
+    squash_merge(project, 1, T1)
+    log = project.base / "hooks.log"
+    for name in ("post-checkout", "pre-rebase", "post-rewrite"):
+        hook = project.work / ".git" / "hooks" / name
+        hook.write_text(f"#!/bin/sh\necho {name} >> {log}\n")
+        hook.chmod(0o755)
+    proc = project.forge("restack", "1")
+    assert proc.returncode == 0, proc.stderr
+    assert not log.exists(), log.read_text()
 
 
 def test_restack_refuses_when_origin_is_not_the_reviewed_head(project):
