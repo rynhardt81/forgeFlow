@@ -1075,6 +1075,11 @@ def complete_task(
         unblocked = _flip_unblocked_pending(registry, project_root)
 
         task_file.set_field(task_file.find(project_root, task), "status", "completed")
+    # Every completion path (task complete, restack after a merge) passes
+    # here: remove the Docker things tagged for this task (T1034). A no-op
+    # unless `forge docker label` armed it.
+    import docker_clean
+    docker_clean.on_complete(Path(project_root), task_id)
     return task, unblocked
 
 
