@@ -83,7 +83,7 @@ python3 .claude/scripts/preflight/preflight.py --project-root . --regenerate
 
 ## Step 3.7: Two-axis review (pre-flight)
 
-Run `forge merge-tier` first (GATES.md; CI stays the gate of record). **Review set**: as printed, or more: **Spec** + **Standards** axes (TWO-AXIS.md; light: Spec); plus `security-boss` only if the diff touches auth, permissions, personal data or real payments (not ledger arithmetic). Dispatch in one message, or reuse a clean review already run in this conversation with no code change since. One pass, one fix pass, at most one re-review of the fix diff (full second pass: one-way, tier 2–3). Missing or wrong requirement (task, intent) or duplicated helper → `MUST-FIX`; a smell alone never blocks.
+Run `forge merge-tier` first (GATES.md; CI stays the gate of record). **Review set**: as printed, or more: **Spec** + **Standards** axes (TWO-AXIS.md; light: Spec); plus `security-boss` only if the diff touches auth, permissions, personal data or real payments (not ledger arithmetic). Dispatch in one message (check-ins: `_shared/implementer-rules.md` §6), or reuse a clean review already run in this conversation with no code change since. One pass, one fix pass, at most one re-review of the fix diff (full second pass: one-way, tier 2–3). Missing or wrong requirement (task, intent) or duplicated helper → `MUST-FIX`; a smell alone never blocks.
 
 **Push gate:** unresolved MUST-FIX blocks PR creation. Fix (re-run checks + 3.7), defer (`forge task add` after applying `_shared/task-triage.md` — default `--epic E99`; schema/auth/money/security never deferred), or `--proceed-anyway` (reason in Pre-flight notes). NICE-TO-HAVE → Pre-flight notes, no gate.
 
@@ -94,7 +94,7 @@ Run `forge merge-tier` first (GATES.md; CI stays the gate of record). **Review s
 - **Presence:** binary not on PATH (`command -v`) → emit `Local review skipped (<binary> not on PATH)`, continue. **Never block on a missing reviewer.**
 - **No prompt argument:** `--base` cannot be used with a `[PROMPT]` argument (codex-cli 0.144.1); put review guidance in `AGENTS.md` at the repo root instead.
 - **Resolve, then invoke — two steps, never one pipeline:** read `git config forge.localReview`; substitute `{base}` with the Step 2 target branch, **shell-quoted** (`git check-ref-format` permits `;`, `$(…)`, `&&` in branch names); show it, then run it as its own invocation — never piped to a shell or `eval`.
-- **Run it in the background** (`run_in_background`) alongside 3.7, with a deadline (15 minutes): past it, check that output is still growing; stuck → kill it and report it as a failed gate (`_shared/implementer-rules.md` §6). No polling loop. **Do not edit files while a review is in flight** — kill and re-run instead.
+- **Run it in the background** (`run_in_background`) alongside 3.7, with a 15-minute deadline and check-ins (§6); stuck → kill it, report a failed gate. **Do not edit files while a review is in flight** — kill and re-run instead.
 - Triage as in 3.7; ambiguous severity → MUST-FIX.
 - **Push gate:** unresolved MUST-FIX blocks PR creation, exactly as in 3.7. Fix → re-run Step 3 checks → re-run this step. Background execution does **not** relax this: never create the PR while a review is still running.
 - **Round cap:** stop after **3** local review rounds and hand back to the user. Never run it unattended, in a hook, or in a `/loop`.

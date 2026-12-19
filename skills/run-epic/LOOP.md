@@ -45,7 +45,7 @@ Read the task body (run `forge task show <T###> --json` on its own and read its 
 
 Inline means: read the discipline file and follow it here, never `Skill(...)` (a sub-skill loses the epic context). A branch is `feature/`, `fix/` or `chore/<name>`, never another prefix (a refactor is `chore/`): the push gate allows only those (T1027). The skills' user-confirmation stops are replaced by this loop's guardrails — the trade the user accepted by invoking `/run-epic`. Run typecheck and the touched test file often; the full suite once, at the end of the task.
 
-**Orchestrated (only with `--orchestrate`, or when the context is near full):** dispatch the task to one implementer per `_shared/orchestrated-development.md`.
+**Orchestrated (only with `--orchestrate`, or when the context is near full):** dispatch the task to one implementer per `_shared/orchestrated-development.md`. The main loop still follows `_shared/implementer-rules.md` §6 for what it waits on (agents, reviews, CI).
 
 ## Review
 
@@ -78,7 +78,7 @@ PR #<N> waits for you to merge: <reason>. Merge command (in Claude Code type ! b
 The user opted in at Step 1 to merge PRs the merge tier allows, so the next task builds on them. The tier rules are in `create-pr/GATES.md` → Merge tier; this step only applies them:
 
 ```bash
-gh pr checks "<N>" --watch --fail-fast          # wait for CI; red → the iteration fails
+gh pr checks "<N>" --watch --fail-fast          # wait for CI; red → the iteration fails (in the background with a §6 check-in: CI can pass 10 minutes)
 python3 .claude/scripts/forge/forge.py merge "<N>" --task <T###> --base "<target>"
 git checkout "<target>"
 git pull --ff-only

@@ -58,3 +58,15 @@ def test_mutants_run_in_the_foreground_with_a_hard_timeout():
 def test_background_jobs_get_a_deadline():
     section = RULES[RULES.index("## 6. Every background job has a deadline"):]
     assert "kill it and report it as a failure" in section
+
+
+def test_long_background_jobs_check_in_unasked():
+    """T1032: 25 owner messages in one pilot were 'status?' / 'is it stuck?'."""
+    section = RULES[RULES.index("## 6. Every background job"):RULES.index("## 7.")]
+    for phrase in ("more than about 5 minutes", "Monitor", "ScheduleWakeup",
+                   "one line for the owner, unasked", "two check-ins in a row"):
+        assert phrase in section, phrase
+    create_pr = _read("create-pr/SKILL.md")
+    assert "check-ins: `_shared/implementer-rules.md` §6" in create_pr  # review agents (3.7)
+    assert "No polling loop" not in create_pr
+    assert "implementer-rules.md` §6 for what it waits on" in _read("run-epic/LOOP.md")  # --orchestrate
