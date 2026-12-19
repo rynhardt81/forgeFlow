@@ -148,6 +148,13 @@ def test_the_prefix_stored_by_label_is_the_one_removed(project):
     assert ["rm", "-f", "-v", "aaa111"] in _removals(log)
 
 
+def test_relabelling_an_armed_task_keeps_its_prefix(project):
+    repo, env, _, _ = project
+    _label(env, repo)
+    (repo / ".git" / "forge-docker" / "T7").write_text("forge-moved-abcdef-t7\n")
+    assert _label(env, repo) == "forge-moved-abcdef-t7"
+
+
 def test_failed_removal_keeps_the_marker_and_is_not_reported_removed(project):
     repo, env, log, state = project
     _daemon(state, _label(env, repo), rm_rc=1)

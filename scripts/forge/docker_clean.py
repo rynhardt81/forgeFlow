@@ -65,6 +65,9 @@ def label(root: Path, task: str) -> str:
     """Arm the cleanup for `task` and return the text to print."""
     value = tag(root, task)
     marker = _marker(root, task)
+    stored = marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
+    if _TAG.fullmatch(stored) and stored.endswith("-" + task.lower()):
+        value = stored  # still armed (the checkout may have moved): keep what was named with it
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(value + "\n", encoding="utf-8")
     return (f"{value}\n"

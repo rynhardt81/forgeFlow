@@ -462,7 +462,7 @@ FORGE_CLI = ["python3", ".claude/scripts/forge/forge.py"]
 # force-push only stacked ticket branches with a lease (scripts/forge/
 # pr_flow.py); the push gate denies their hand-written forms. Others ask
 # (`preflight enable-git-hook` runs .forge/venv/bin/python, which is not protected).
-FORGE_SUBCOMMANDS = {"task", "epic", "merge-tier", "merge", "memory", "clean", "pr", "restack"}
+FORGE_SUBCOMMANDS = {"task", "epic", "merge-tier", "merge", "memory", "clean", "pr", "restack", "docker"}
 _INERT = re.compile(r"(^|/)(\.DS_Store|[^/]*\.sw[a-p]|[^/]*~)$")  # Finder and editor strays
 
 
