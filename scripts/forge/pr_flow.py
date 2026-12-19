@@ -215,8 +215,8 @@ def _worktree_of(root: Path, branch: str) -> Path | None:
     return None
 
 
-def _rebase_onto(cwd: Path, onto: str, upstream: str, what: str) -> None:
-    proc = subprocess.run(["git", "rebase", "--quiet", "--onto", onto, upstream], cwd=cwd,
+def _rebase_onto(cwd: Path, onto: str, upstream: str, what: str, *git_opts: str) -> None:
+    proc = subprocess.run(["git", *git_opts, "rebase", "--quiet", "--onto", onto, upstream], cwd=cwd,
                           capture_output=True, text=True, timeout=300)
     if proc.returncode:  # always a throwaway worktree, removed with its half-done rebase
         raise ValueError(f"rebasing {what} onto {onto[:7]} stopped (a conflict?); aborted, nothing pushed: "
@@ -237,11 +237,16 @@ def _local_changes(where: Path) -> list[str]:
 
 def _replay(root: Path, start: str, upstream: str, onto: str, what: str) -> str:
     """`start`'s commits after `upstream`, replayed onto `onto` in a throwaway
-    worktree, so no checkout is touched until it worked. The new tip."""
+    worktree, so no checkout is touched until it worked. The new tip. The
+    project's hooks do not run there (an install on post-checkout would
+    outlive the time limit); the push that follows still runs pre-push."""
     scratch = Path(tempfile.mkdtemp(prefix="forge-restack-"))
+    no_hooks = ["-c", f"core.hooksPath={scratch / 'no-hooks'}"]  # never made: a missing folder runs no hook files
+    for key in _git(root, "config", "--name-only", "--get-regexp", r"^hook\..*\.command$", check=False).splitlines():
+        no_hooks += ["-c", f"{key[:-len('command')]}enabled=false"]  # hooks set in config (git 2.54) ignore hooksPath
     try:
-        _git(root, "worktree", "add", "-q", "--detach", str(scratch / "wt"), start)
-        _rebase_onto(scratch / "wt", onto, upstream, what)
+        _git(root, *no_hooks, "worktree", "add", "-q", "--detach", str(scratch / "wt"), start)
+        _rebase_onto(scratch / "wt", onto, upstream, what, *no_hooks)
         return _git(scratch / "wt", "rev-parse", "HEAD").lower()
     finally:
         _git(root, "worktree", "remove", "--force", str(scratch / "wt"), check=False)
