@@ -683,3 +683,15 @@ def test_sigterm_during_a_restack_push_leaves_it_runnable_again(project):
     proc = project.forge("restack", "1")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert not project.on_origin(T1)
+
+
+def test_a_commit_made_during_a_failed_restack_push_is_kept(project):
+    stack(project)
+    squash_merge(project, 1, T1)
+    wt = project.base / "t2"
+    git(project.work, "worktree", "add", "-q", str(wt), T2)
+    _pre_push(project, f"unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\ncd {wt} && echo late > late.txt && "
+                       "git add late.txt && git -c user.email=a@b -c user.name=a commit -qm late\nexit 1\n")
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "moved to" in proc.stderr and "put it back" in proc.stderr, proc.stderr
+    assert git(wt, "log", "-1", "--format=%s") == "late" and (wt / "late.txt").exists()

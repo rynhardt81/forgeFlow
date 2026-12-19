@@ -370,6 +370,10 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
                     # its state is unknown.
                     try:
                         if not isinstance(exc, _PushUnknown) and _origin_sha(root, name) != new:
+                            here = _git(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}^{{commit}}",
+                                        check=False).lower()
+                            if here and here != new:  # committed to during the push: never reset that away
+                                raise ValueError(f"it moved to {here[:7]} during the push")
                             _move(root, name, new, old)
                     except ValueError as why:
                         raise ValueError(f"{exc}; and {name} could not be moved back to the PR's head {old[:7]} "
