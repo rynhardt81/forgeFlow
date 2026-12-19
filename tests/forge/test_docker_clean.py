@@ -1,4 +1,4 @@
-"""T1034: completing a task removes the Docker things tagged for it, nothing else.
+"""T1034: completing a task removes the Docker things named for it, nothing else.
 
 A fake `docker` on PATH records every call and answers the listings from a
 JSON state file, so no daemon is needed. One real-daemon probe ran by hand
@@ -28,10 +28,8 @@ with open(os.environ["FAKE_LOG"], "a") as f:
 state = json.load(open(os.environ["FAKE_STATE"]))
 if a[:2] == ["system", "df"]:
     print("TYPE SIZE"); sys.exit(state.get("df_rc", 0))
-if "-q" in a:
-    kind = a[0]
-    sel = a[a.index("--filter") + 1].removeprefix("label=")
-    print("\n".join(state.get(kind, {{}}).get(sel, [])))
+if "--format" in a:
+    print("\n".join(state.get(a[0], [])))
     sys.exit(0)
 sys.stderr.write("in use\n" if state.get("rm_rc") else "")
 sys.exit(state.get("rm_rc", 0))
@@ -39,7 +37,8 @@ sys.exit(state.get("rm_rc", 0))
 
 
 def _git(cwd, *args):
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+    subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", *args],
+                   cwd=cwd, check=True, capture_output=True)
 
 
 @pytest.fixture
@@ -71,24 +70,41 @@ def _calls(log):
     return [json.loads(x) for x in log.read_text().splitlines()]
 
 
-def _tagged(state, tag, ids):
-    """Fake daemon holding `ids` under the tag, plus another project's things."""
+def _removals(log):
+    return [c for c in _calls(log) if "--format" not in c and c[:2] != ["system", "df"]]
+
+
+def _daemon(state, t, **extra):
+    """Ours, plus look-alikes that must survive: task T70 of the same
+    project, another project's T7, a pinned compose volume, a bare name."""
     state.write_text(json.dumps({
-        "ps": {f"forge.task={tag}": ids["ps"], "forge.task=forge-other-abc123-t7": ["c-other"]},
-        "volume": {f"com.docker.compose.project={tag}": ids["volume"]},
-        "network": {}, "image": {f"forge.task={tag}": ids["image"]},
+        "ps": [f"aaa111 {t}-db", "bbb222 forge-other-abc123-t7-db", f"ccc333 {t}0-db", "ddd444 myproj-api-1"],
+        "volume": [f"{t}_pgdata", "myproj_pgdata", f"{t}0_pgdata"],
+        "network": [f"eee555 {t}_default", "fff666 bridge"],
+        "image": [f"{t}-api:latest", f"{t}-api:v2", f"{t}0-api:latest", "myproj-api:latest", "<none>:<none>"],
+        **extra,
     }))
 
 
-def test_tag_is_shared_by_worktrees_and_differs_across_projects(tmp_path, project):
+def _label(env, repo):
+    return _forge(env, repo, "docker", "label", "T7").stdout.split()[0]
+
+
+def test_tag_shared_by_worktrees_and_unique_per_repository(tmp_path, project):
     repo = project[0]
-    _git(repo, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "x")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "x")
     _git(repo, "worktree", "add", "-q", str(tmp_path / "wt"))
     assert docker_clean.tag(tmp_path / "wt", "T7") == docker_clean.tag(repo, "T7")
+    # Same folder name elsewhere, and two bare repos side by side.
     other = tmp_path / "elsewhere" / "proj"
     other.mkdir(parents=True)
     _git(other, "init", "-q")
-    assert docker_clean.tag(other, "T7") != docker_clean.tag(repo, "T7")
+    tags = {docker_clean.tag(repo, "T7"), docker_clean.tag(other, "T7")}
+    for name in ("a.git", "b.git"):
+        _git(tmp_path, "init", "-q", "--bare", f"repos/{name}")
+        _git(tmp_path / "repos" / name, "worktree", "add", "-q", "--orphan", str(tmp_path / f"wt-{name}"))
+        tags.add(docker_clean.tag(tmp_path / f"wt-{name}", "T7"))
+    assert len(tags) == 4
 
 
 @pytest.mark.parametrize("bad", ["", "T", "t7", "T7;x", "../T7"])
@@ -104,40 +120,83 @@ def test_complete_without_label_never_calls_docker(project):
     assert _calls(log) == []
 
 
-def test_complete_removes_only_the_tasks_things(project):
+def test_complete_removes_only_what_is_named_for_the_task(project):
     repo, env, log, state = project
-    tag = _forge(env, repo, "docker", "label", "T7").stdout.split()[0]
-    _tagged(state, tag, {"ps": ["c1"], "volume": ["v1"], "image": ["i1"]})
+    t = _label(env, repo)
+    _daemon(state, t)
     out = _forge(env, repo, "task", "complete", "T7", "--json")
     assert out.returncode == 0
     json.loads(out.stdout)  # the report goes to stderr: --json still parses
-    removals = [c for c in _calls(log) if "-q" not in c and c[:2] != ["system", "df"]]
-    assert removals == [["rm", "-f", "-v", "c1"], ["volume", "rm", "v1"], ["rmi", "i1"]]
-    for call in _calls(log):
-        assert "prune" not in call, "never prune: it reaches things without the tag"
-        if "--filter" in call:
-            assert call[call.index("--filter") + 1].endswith("=" + tag)
-    assert all("c-other" not in c for c in removals)
+    assert _removals(log) == [
+        ["rm", "-f", "-v", "aaa111"], ["volume", "rm", f"{t}_pgdata"],
+        ["network", "rm", "eee555"], ["rmi", f"{t}-api:latest", f"{t}-api:v2"],
+    ]
+    assert all("prune" not in c for c in _calls(log)), "never prune: it reaches things not named for the task"
     assert "disk use before" in out.stderr and "build cache: not removed" in out.stderr
     assert not (repo / ".git" / "forge-docker" / "T7").exists()
 
 
+def test_the_prefix_stored_by_label_is_the_one_removed(project):
+    # A moved checkout hashes differently: the stored prefix still wins.
+    repo, env, log, state = project
+    _label(env, repo)
+    stored = "forge-moved-abcdef-t7"
+    (repo / ".git" / "forge-docker" / "T7").write_text(stored + "\n")
+    _daemon(state, stored)
+    assert _forge(env, repo, "docker", "clean", "T7").returncode == 0
+    assert ["rm", "-f", "-v", "aaa111"] in _removals(log)
+
+
 def test_failed_removal_keeps_the_marker_and_is_not_reported_removed(project):
     repo, env, log, state = project
-    tag = _forge(env, repo, "docker", "label", "T7").stdout.split()[0]
-    _tagged(state, tag, {"ps": ["c1"], "volume": [], "image": []})
-    data = json.loads(state.read_text())
-    state.write_text(json.dumps({**data, "rm_rc": 1}))
+    _daemon(state, _label(env, repo), rm_rc=1)
     out = _forge(env, repo, "docker", "clean", "T7")
     assert out.returncode == 1
-    assert "not all removed" in out.stdout and "containers removed" not in out.stdout
+    assert "not all removed" in out.stdout and "s removed:" not in out.stdout
+    assert "disk use before" not in out.stdout and "again" in out.stdout
     assert (repo / ".git" / "forge-docker" / "T7").is_file()
 
 
 def test_unreachable_daemon_removes_nothing(project):
     repo, env, log, state = project
-    _forge(env, repo, "docker", "label", "T7")
-    state.write_text(json.dumps({"df_rc": 1, "ps": {"x": ["c1"]}}))
+    _label(env, repo)
+    state.write_text(json.dumps({"df_rc": 1}))
     out = _forge(env, repo, "docker", "clean", "T7")
     assert out.returncode == 1 and "removed nothing" in out.stdout
     assert _calls(log) == [["system", "df"]]
+
+
+def test_docker_missing_after_label_is_not_success(project, tmp_path):
+    repo, env, _, _ = project
+    _label(env, repo)
+    git_dir = str(Path(subprocess.run(["which", "git"], capture_output=True, text=True).stdout.strip()).parent)
+    out = _forge({**env, "PATH": git_dir + os.pathsep + "/nonexistent"}, repo, "docker", "clean", "T7")
+    assert out.returncode == 1 and "not on PATH" in out.stdout
+
+
+def test_a_timeout_midway_says_partial_and_keeps_the_marker(project, monkeypatch, capsys):
+    repo, env, _, _ = project
+    _label(env, repo)
+    monkeypatch.setattr(docker_clean.shutil, "which", lambda _: "/x/docker")
+    calls = []
+
+    def fake(*args):
+        calls.append(args)
+        if args[:2] == ("system", "df"):
+            return subprocess.CompletedProcess(args, 0, "df", "")
+        raise subprocess.TimeoutExpired(["docker", *args], 120)
+
+    monkeypatch.setattr(docker_clean, "_docker", fake)
+    assert docker_clean.clean(repo, "T7") == 1
+    assert "may be partial" in capsys.readouterr().out
+    assert (repo / ".git" / "forge-docker" / "T7").is_file()
+
+
+def test_completion_survives_git_missing(project, monkeypatch):
+    repo = project[0]
+
+    def boom(*a, **k):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(docker_clean.subprocess, "run", boom)
+    docker_clean.on_complete(repo, "T7")  # must not raise

@@ -1196,7 +1196,7 @@ def cmd_docker_label(args, project_root: Path) -> int:
     import docker_clean
     try:
         print(docker_clean.label(Path(project_root), args.id))
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"forge docker label: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -1206,8 +1206,8 @@ def cmd_docker_clean(args, project_root: Path) -> int:
     import docker_clean
     try:
         return docker_clean.clean(Path(project_root), args.id)
-    except ValueError as exc:
-        print(f"forge docker clean: {exc}", file=sys.stderr)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(f"forge docker clean: {exc} (removal may be partial; run it again)", file=sys.stderr)
         return 1
 
 
@@ -1805,13 +1805,13 @@ def build_parser() -> argparse.ArgumentParser:
     cln.set_defaults(func=cmd_clean)
 
     # docker — tag and remove what a session made to test one task (T1034)
-    dk = sub.add_parser("docker", help="Tag the Docker things made to test a task; completing it removes them")
+    dk = sub.add_parser("docker", help="Name the Docker things made to test a task; completing it removes them")
     dks = dk.add_subparsers(dest="docker_action", required=True)
-    dkl = dks.add_parser("label", help="Print the task's tag for --label / compose -p and arm its cleanup")
+    dkl = dks.add_parser("label", help="Print the task's name prefix (--name, -t, volume names, compose -p) and arm its cleanup")
     dkl.add_argument("id", help="Task ID, e.g. T101")
     dkl.set_defaults(func=cmd_docker_label)
-    dkc = dks.add_parser("clean", help="Remove the containers, volumes, networks and images carrying the "
-                         "task's tag now (task completion does this itself); nothing else")
+    dkc = dks.add_parser("clean", help="Remove the containers, volumes, networks and images named with the "
+                         "task's prefix now (task completion does this itself); nothing else")
     dkc.add_argument("id", help="Task ID, e.g. T101")
     dkc.set_defaults(func=cmd_docker_clean)
 
