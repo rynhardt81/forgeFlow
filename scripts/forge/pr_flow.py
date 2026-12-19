@@ -241,8 +241,7 @@ def _replay(root: Path, start: str, upstream: str, onto: str, what: str) -> str:
     project's hooks do not run there (an install on post-checkout would
     outlive the time limit); the push that follows still runs pre-push."""
     scratch = Path(tempfile.mkdtemp(prefix="forge-restack-"))
-    no_hooks = ("-c", f"core.hooksPath={scratch / 'no-hooks'}")
-    (scratch / "no-hooks").mkdir()
+    no_hooks = ("-c", f"core.hooksPath={scratch / 'no-hooks'}")  # never made: a missing folder runs no hooks
     try:
         _git(root, *no_hooks, "worktree", "add", "-q", "--detach", str(scratch / "wt"), start)
         _rebase_onto(scratch / "wt", onto, upstream, what, *no_hooks)

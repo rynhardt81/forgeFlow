@@ -278,16 +278,17 @@ def test_restack_force_pushes_only_with_a_lease_on_origins_commit(project):
 
 def test_restack_runs_no_project_hooks_in_its_throwaway_worktree(project):
     """post-checkout: npm install would run there under the time limit (T1038)."""
-    stack(project)
+    tips = stack(project)
     squash_merge(project, 1, T1)
     log = project.base / "hooks.log"
-    for name in ("post-checkout", "pre-rebase", "post-rewrite"):
+    for name in ("post-checkout", "pre-rebase", "post-rewrite", "pre-push"):
         hook = project.work / ".git" / "hooks" / name
         hook.write_text(f"#!/bin/sh\necho {name} >> {log}\n")
         hook.chmod(0o755)
     proc = project.forge("restack", "1")
     assert proc.returncode == 0, proc.stderr
-    assert not log.exists(), log.read_text()
+    assert project.on_origin(T2) != tips[T2]                           # it replayed and pushed
+    assert set(log.read_text().split()) == {"pre-push"}               # hooks fire here, but only the push's
 
 
 def test_restack_refuses_when_origin_is_not_the_reviewed_head(project):
