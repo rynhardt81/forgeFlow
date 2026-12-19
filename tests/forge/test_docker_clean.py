@@ -174,12 +174,14 @@ def test_unreachable_daemon_removes_nothing(project):
     assert _calls(log) == [["system", "df"]]
 
 
-def test_docker_missing_after_label_is_not_success(project, tmp_path):
+def test_docker_missing_after_label_is_not_success(project, monkeypatch, capsys):
+    # Faked in-process: on CI runners git and docker share /usr/bin, so a
+    # trimmed PATH cannot hide one without the other.
     repo, env, _, _ = project
     _label(env, repo)
-    git_dir = str(Path(subprocess.run(["which", "git"], capture_output=True, text=True).stdout.strip()).parent)
-    out = _forge({**env, "PATH": git_dir + os.pathsep + "/nonexistent"}, repo, "docker", "clean", "T7")
-    assert out.returncode == 1 and "not on PATH" in out.stdout
+    monkeypatch.setattr(docker_clean.shutil, "which", lambda _: None)
+    assert docker_clean.clean(repo, "T7") == 1
+    assert "not on PATH" in capsys.readouterr().out
 
 
 def test_a_timeout_midway_says_partial_and_keeps_the_marker(project, monkeypatch, capsys):
