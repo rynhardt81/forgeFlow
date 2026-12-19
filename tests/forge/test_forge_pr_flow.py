@@ -285,6 +285,8 @@ def test_restack_runs_no_project_hooks_in_its_throwaway_worktree(project):
         hook = project.work / ".git" / "hooks" / name
         hook.write_text(f"#!/bin/sh\necho {name} >> {log}\n")
         hook.chmod(0o755)
+    git(project.work, "config", "hook.install.command", f"echo config-hook >> {log}")  # git 2.54: not in hooksPath
+    git(project.work, "config", "hook.install.event", "post-checkout")
     proc = project.forge("restack", "1")
     assert proc.returncode == 0, proc.stderr
     assert project.on_origin(T2) != tips[T2]                           # it replayed and pushed
