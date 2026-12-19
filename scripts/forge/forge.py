@@ -1192,6 +1192,25 @@ def cmd_specialist_list(args, project_root: Path) -> int:
 CLEAN_DIRS = (".next", "test-results", "coverage", "playwright-report")
 
 
+def cmd_docker_label(args, project_root: Path) -> int:
+    import docker_clean
+    try:
+        print(docker_clean.label(Path(project_root), args.id))
+    except (ValueError, OSError) as exc:
+        print(f"forge docker label: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_docker_clean(args, project_root: Path) -> int:
+    import docker_clean
+    try:
+        return docker_clean.clean(Path(project_root), args.id)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(f"forge docker clean: {exc} (removal may be partial; run it again)", file=sys.stderr)
+        return 1
+
+
 def cmd_clean(args, project_root: Path) -> int:
     """Delete the CLEAN_DIRS folders directly inside each given folder (a path
     relative to the project root, no `..`, inside the root once resolved;
@@ -1784,6 +1803,17 @@ def build_parser() -> argparse.ArgumentParser:
                           "only untracked, not gitignored source or test files (or the root AGENTS.md a tool wrote) inside the root, outside dot-folders, "
                           "node_modules and docs/tasks; any refusal deletes nothing")
     cln.set_defaults(func=cmd_clean)
+
+    # docker — tag and remove what a session made to test one task (T1034)
+    dk = sub.add_parser("docker", help="Name the Docker things made to test a task; completing it removes them")
+    dks = dk.add_subparsers(dest="docker_action", required=True)
+    dkl = dks.add_parser("label", help="Print the task's name prefix (--name, -t, volume names, compose -p) and arm its cleanup")
+    dkl.add_argument("id", help="Task ID, e.g. T101")
+    dkl.set_defaults(func=cmd_docker_label)
+    dkc = dks.add_parser("clean", help="Remove the containers, volumes, networks and images named with the "
+                         "task's prefix now (task completion does this itself); nothing else")
+    dkc.add_argument("id", help="Task ID, e.g. T101")
+    dkc.set_defaults(func=cmd_docker_clean)
 
     # merge-tier — who may merge this branch (create-pr/GATES.md → Merge tier)
     mt = sub.add_parser(

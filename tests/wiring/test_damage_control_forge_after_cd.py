@@ -101,3 +101,10 @@ def test_a_removed_worktree_asks(repo):
     shutil.rmtree(wt)
     wt.mkdir()
     assert verdict(f"cd {wt} && {FORGE}") == "ask"
+
+
+def test_forge_docker_label_and_clean_pass(repo):
+    # T1034: the CLAUDE.md rule asks for `forge docker label` before any
+    # test container; an unattended run must not stop on it.
+    for sub in ("docker label T7", "docker clean T7"):
+        assert verdict(f"python3 .claude/scripts/forge/forge.py {sub}") == "allow", sub
