@@ -698,8 +698,10 @@ def test_sigterm_during_a_restack_push_leaves_it_runnable_again(project):
         if started.exists():
             break
         time.sleep(0.1)
+    hook_ran = started.exists()
     forge.terminate()
     forge.communicate(timeout=30)
+    assert hook_ran, "the push's pre-push hook never started"  # else SIGTERM landed outside the push
     _pre_push(project, "exit 0\n")
     proc = project.forge("restack", "1")
     assert proc.returncode == 0, proc.stdout + proc.stderr
