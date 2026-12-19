@@ -12,6 +12,7 @@ import os
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -504,3 +505,193 @@ def test_a_restack_rerun_after_a_failure_finishes_the_stack(project):
     assert git(project.work, "rev-parse", f"{project.on_origin(T3)}^") == project.on_origin(T2)
     assert not project.on_origin(T1)
 
+
+
+# --- T1037: the push waits for a slow pre-push hook ------------------------------------------
+
+def _pre_push(p: Project, body: str) -> None:
+    hook = p.work / ".git" / "hooks" / "pre-push"
+    hook.write_text("#!/bin/sh\n" + body)
+    hook.chmod(0o755)
+
+
+def test_push_limit_is_well_above_the_old_five_minutes():
+    sys.path.insert(0, str(FORGE.parent))
+    import pr_flow
+    assert pr_flow._PUSH_TIMEOUT >= 1800
+
+
+def test_a_hooks_leftover_child_does_not_hold_the_push(project):
+    """A preflight that leaves a daemon running with its output open: git is
+    done, so forge is done; it does not wait out the limit and call it failed."""
+    git(project.work, "switch", "-q", "-c", T1)
+    head = commit(project.work, "a.txt", "a\n")
+    pid_file = project.base / "daemon.pid"
+    _pre_push(project, f"sleep 30 &\necho $! > {pid_file}\nexit 0\n")
+    git(project.work, "config", "forge.pushTimeout", "20")
+    started = time.monotonic()
+    proc = open_pr(project, "T101", "main")
+    os.kill(int(pid_file.read_text()), 9)
+    assert proc.returncode == 0, proc.stderr
+    assert time.monotonic() - started < 15 and project.on_origin(T1) == head
+
+
+def test_a_push_past_its_limit_stops_the_hook_and_what_it_started(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    pid_file = project.base / "child.pid"
+    _pre_push(project, f"sleep 60 &\necho $! > {pid_file}\nwait\n")
+    git(project.work, "config", "forge.pushTimeout", "2")
+    started = time.monotonic()
+    proc = open_pr(project, "T101", "main")
+    assert time.monotonic() - started < 30, "forge waited for the hook's child instead of stopping it"
+    assert proc.returncode != 0 and "stopped after 2 s" in proc.stderr and "origin does not hold it" in proc.stderr
+    assert "forge.pushTimeout" in proc.stderr
+    assert not project.on_origin(T1)
+    assert not any(c[:2] == ["pr", "create"] for c in project.gh_calls())
+    pid = int(pid_file.read_text())
+    gone = subprocess.run(["sh", "-c", f"for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 {pid} 2>/dev/null || exit 0; "
+                           "sleep 0.2; done; exit 1"]).returncode == 0
+    if not gone:
+        os.kill(pid, 9)
+    assert gone, "the pre-push hook's child outlived the timeout"
+
+
+@pytest.mark.parametrize("limit", ["5m", "0", "-5", "100000"])
+def test_a_bad_push_limit_is_refused_before_pushing(project, limit):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    git(project.work, "config", "forge.pushTimeout", limit)
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode != 0 and "forge.pushTimeout" in proc.stderr and not project.on_origin(T1)
+
+
+def test_a_failing_pre_push_hook_shows_its_message(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    _pre_push(project, "echo 'preflight: lint failed in x.py' >&2\nexit 1\n")
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode != 0 and "preflight: lint failed in x.py" in proc.stderr, proc.stderr
+    assert not project.on_origin(T1)
+
+
+def test_sigterm_to_forge_stops_the_push_and_its_hook(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    pid_file = project.base / "child.pid"
+    _pre_push(project, f"sleep 60 &\necho $! > {pid_file}\nwait\n")
+    forge = subprocess.Popen([sys.executable, str(FORGE), "pr", "open", "T101", "--base", "main", "--title",
+                              "feat: x (T101)", "--body-file", str(project.body)], cwd=project.work, env=project.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for _ in range(100):
+        if pid_file.exists() and pid_file.read_text().strip():
+            break
+        time.sleep(0.1)
+    forge.terminate()
+    forge.communicate(timeout=30)
+    pid = int(pid_file.read_text())
+    gone = subprocess.run(["sh", "-c", f"for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 {pid} 2>/dev/null || exit 0; "
+                           "sleep 0.2; done; exit 1"]).returncode == 0
+    if not gone:
+        os.kill(pid, 9)
+    assert gone and not project.on_origin(T1)
+
+
+@pytest.mark.parametrize("merged_has_children", [True, False])
+def test_both_restack_pushes_use_the_push_limit(project, merged_has_children):
+    """The force push of a stacked PR, and the delete of the merged branch."""
+    if merged_has_children:
+        stack(project)
+    else:
+        git(project.work, "switch", "-q", "-c", T1)
+        commit(project.work, "a.txt", "a\n")
+        assert open_pr(project, "T101", "main").returncode == 0
+        git(project.work, "switch", "-q", "main")
+    before = {b: project.on_origin(b) for b in (T1, T2)}
+    squash_merge(project, 1, T1)
+    git(project.work, "config", "forge.pushTimeout", "5m")
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "forge.pushTimeout" in proc.stderr
+    assert {b: project.on_origin(b) for b in (T1, T2)} == before
+
+
+def test_a_restack_push_past_its_limit_can_be_run_again(project):
+    stack(project)
+    squash_merge(project, 1, T1)
+    _pre_push(project, "sleep 30\n")
+    git(project.work, "config", "forge.pushTimeout", "2")
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "stopped after 2 s" in proc.stderr, proc.stdout + proc.stderr
+    _pre_push(project, "exit 0\n")
+    proc = project.forge("restack", "1")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    main = project.on_origin("main")
+    for b in (T2, T3):
+        assert git(project.work, "merge-base", "--is-ancestor", main, project.on_origin(b)) == ""
+    assert not project.on_origin(T1)
+
+
+def test_a_push_stopped_after_origin_took_it_counts_as_done(project):
+    """origin's own post-receive hook is slow: the ref is already updated when
+    forge's limit stops git, so the PR still opens."""
+    git(project.work, "switch", "-q", "-c", T1)
+    head = commit(project.work, "a.txt", "a\n")
+    hook = project.origin / "hooks" / "post-receive"
+    hook.write_text("#!/bin/sh\nsleep 30 </dev/null >/dev/null 2>&1\n")
+    hook.chmod(0o755)
+    git(project.work, "config", "forge.pushTimeout", "2")
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode == 0, proc.stderr
+    assert "origin holds the push: carrying on" in proc.stdout and project.on_origin(T1) == head
+    assert "PR #1 opened" in proc.stdout
+
+
+def test_a_push_whose_origin_cannot_be_checked_says_so(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    moved = project.base / "origin.moved"
+    _pre_push(project, f"mv {project.origin} {moved}\nexit 1\n")  # origin gone: ls-remote fails after
+    proc = open_pr(project, "T101", "main")
+    moved.rename(project.origin)
+    assert proc.returncode != 0 and "origin could not be checked" in proc.stderr, proc.stderr
+    assert "run the same forge command again" in proc.stderr and not project.on_origin(T1)
+
+
+def test_a_hook_printing_bytes_that_are_not_text_is_reported(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    _pre_push(project, "printf 'bad \\377\\376 bytes\\n' >&2\nexit 1\n")
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode != 0 and "git push failed" in proc.stderr and "Traceback" not in proc.stderr
+    assert not project.on_origin(T1)
+
+
+def test_sigterm_during_a_restack_push_leaves_it_runnable_again(project):
+    stack(project)
+    squash_merge(project, 1, T1)
+    started = project.base / "hook.started"
+    _pre_push(project, f"touch {started}\nsleep 60\n")
+    forge = subprocess.Popen([sys.executable, str(FORGE), "restack", "1"], cwd=project.work, env=project.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for _ in range(150):
+        if started.exists():
+            break
+        time.sleep(0.1)
+    forge.terminate()
+    forge.communicate(timeout=30)
+    _pre_push(project, "exit 0\n")
+    proc = project.forge("restack", "1")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not project.on_origin(T1)
+
+
+def test_a_commit_made_during_a_failed_restack_push_is_kept(project):
+    stack(project)
+    squash_merge(project, 1, T1)
+    wt = project.base / "t2"
+    git(project.work, "worktree", "add", "-q", str(wt), T2)
+    _pre_push(project, f"unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\ncd {wt} && echo late > late.txt && "
+                       "git add late.txt && git -c user.email=a@b -c user.name=a commit -qm late\nexit 1\n")
+    proc = project.forge("restack", "1")
+    assert proc.returncode != 0 and "moved to" in proc.stderr and "put it back" in proc.stderr, proc.stderr
+    assert git(wt, "log", "-1", "--format=%s") == "late" and (wt / "late.txt").exists()
