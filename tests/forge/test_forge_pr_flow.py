@@ -12,6 +12,7 @@ import os
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -537,7 +538,9 @@ def test_a_push_past_its_limit_stops_the_hook_and_what_it_started(project):
     pid_file = project.base / "child.pid"
     _pre_push(project, f"sleep 60 &\necho $! > {pid_file}\nwait\n")
     git(project.work, "config", "forge.pushTimeout", "2")
+    started = time.monotonic()
     proc = open_pr(project, "T101", "main")
+    assert time.monotonic() - started < 30, "forge waited for the hook's child instead of stopping it"
     assert proc.returncode != 0 and "stopped after 2 s" in proc.stderr and "did not finish" in proc.stderr
     assert "forge.pushTimeout" in proc.stderr
     assert not project.on_origin(T1)
