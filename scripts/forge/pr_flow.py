@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 from pathlib import Path
@@ -46,6 +48,37 @@ def _run(cwd: Path, *argv: str, check: bool = True) -> str:
 
 def _git(cwd: Path, *a: str, check: bool = True) -> str:
     return _run(cwd, "git", *a, check=check)
+
+
+_PUSH_TIMEOUT = 1800  # T1037: a project's pre-push hook (its preflight) can take well over 5 minutes
+
+
+def _push(cwd: Path, *a: str) -> None:
+    """`git push` with room for the pre-push hook: `git config forge.pushTimeout`
+    seconds (default 30 min). Its own process group, so a timeout stops the
+    hook and whatever it started too, not only git (T1037)."""
+    raw = _git(cwd, "config", "--get", "forge.pushTimeout", check=False)
+    if raw and not re.fullmatch(r"[1-9][0-9]*", raw):
+        raise ValueError(f"git config forge.pushTimeout is {raw!r}: give whole seconds")
+    limit = int(raw) if raw else _PUSH_TIMEOUT
+    try:
+        proc = subprocess.Popen(["git", "push", *a], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+    except OSError as exc:
+        raise ValueError(f"git push failed: {exc}") from exc
+    try:
+        out, err = proc.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # git, the pre-push hook and its children
+        except ProcessLookupError:
+            pass
+        proc.communicate()
+        raise ValueError(f"git push stopped after {limit} s, with its pre-push hook: the push did not finish. "
+                         "Run the same forge command again, or raise the limit with "
+                         "`git config forge.pushTimeout <seconds>`") from None
+    if proc.returncode:
+        raise ValueError(f"git push failed: {(err or out).strip()[-500:]}")
 
 
 def _gh_json(cwd: Path, *a: str):
@@ -108,7 +141,7 @@ def pr_open(project_root: Path, task: str | None, base: str, title: str, body_fi
     head = _git(root, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}").lower()
     if _origin_sha(root, branch) != head:
         # Never a force push: origin moving on means someone else pushed.
-        _git(root, "push", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
+        _push(root, "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
     if _origin_sha(root, branch) != head:
         raise ValueError(f"origin does not hold {branch} at {head[:7]} after the push")
     # Only this repo's own open PR for the branch: a fork's with the same branch
@@ -298,7 +331,7 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
                 raise ValueError(f"origin's {name} is not PR #{number}'s head {old[:7]}: not force-pushing")
             new = _rebase(root, name, old, parent_old, parent_new)
             if new != old:
-                _git(root, "push", f"--force-with-lease=refs/heads/{name}:{old}", "origin",
+                _push(root, f"--force-with-lease=refs/heads/{name}:{old}", "origin",
                      f"{new}:refs/heads/{name}")
                 if _origin_sha(root, name) != new:
                     raise ValueError(f"origin does not hold {name} at {new[:7]} after the push")
@@ -309,6 +342,6 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
             moved[old], done = new, done | {name}
     _restack_current(gate, root, moved, done | {head, base})
     if re.fullmatch(gate._BRANCH, head) and _origin_sha(root, head) == tip and not _open_prs_on(root, head):
-        _git(root, "push", f"--force-with-lease=refs/heads/{head}:{tip}", "origin", f":refs/heads/{head}")
+        _push(root, f"--force-with-lease=refs/heads/{head}:{tip}", "origin", f":refs/heads/{head}")
         print(f"deleted merged branch {head} on origin")
     return 0

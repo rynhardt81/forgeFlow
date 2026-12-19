@@ -504,3 +504,55 @@ def test_a_restack_rerun_after_a_failure_finishes_the_stack(project):
     assert git(project.work, "rev-parse", f"{project.on_origin(T3)}^") == project.on_origin(T2)
     assert not project.on_origin(T1)
 
+
+
+# --- T1037: the push waits for a slow pre-push hook ------------------------------------------
+
+def _pre_push(p: Project, body: str) -> None:
+    hook = p.work / ".git" / "hooks" / "pre-push"
+    hook.write_text("#!/bin/sh\n" + body)
+    hook.chmod(0o755)
+
+
+def test_push_limit_is_well_above_the_old_five_minutes():
+    sys.path.insert(0, str(FORGE.parent))
+    import pr_flow
+    assert pr_flow._PUSH_TIMEOUT >= 1800
+
+
+def test_a_slow_pre_push_hook_still_pushes(project):
+    """A preflight that outlasts the limit forge.pushTimeout would set too short."""
+    git(project.work, "switch", "-q", "-c", T1)
+    head = commit(project.work, "a.txt", "a\n")
+    _pre_push(project, "sleep 3\n")
+    git(project.work, "config", "forge.pushTimeout", "20")
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode == 0, proc.stderr
+    assert project.on_origin(T1) == head
+
+
+def test_a_push_past_its_limit_stops_the_hook_and_what_it_started(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    pid_file = project.base / "child.pid"
+    _pre_push(project, f"sleep 60 &\necho $! > {pid_file}\nwait\n")
+    git(project.work, "config", "forge.pushTimeout", "2")
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode != 0 and "stopped after 2 s" in proc.stderr and "did not finish" in proc.stderr
+    assert "forge.pushTimeout" in proc.stderr
+    assert not project.on_origin(T1)
+    assert not any(c[:2] == ["pr", "create"] for c in project.gh_calls())
+    pid = int(pid_file.read_text())
+    gone = subprocess.run(["sh", "-c", f"for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 {pid} 2>/dev/null || exit 0; "
+                           "sleep 0.2; done; exit 1"]).returncode == 0
+    if not gone:
+        os.kill(pid, 9)
+    assert gone, "the pre-push hook's child outlived the timeout"
+
+
+def test_a_bad_push_limit_is_refused_before_pushing(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    git(project.work, "config", "forge.pushTimeout", "5m")
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode != 0 and "forge.pushTimeout" in proc.stderr and not project.on_origin(T1)
