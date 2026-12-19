@@ -348,13 +348,16 @@ def main():
 
     if registry and 'tasks' in registry:
         tasks = registry['tasks']
-        ready = sum(1 for t in tasks if t.get('status') == 'ready')
+        # Decision tickets are questions, not work: never count or offer
+        # them as next (T971).
+        work = [t for t in tasks if not str(t.get('category') or '').startswith('decision:')]
+        ready = sum(1 for t in work if t.get('status') == 'ready')
         prog = sum(1 for t in tasks if t.get('status') == 'in_progress')
         done = sum(1 for t in tasks if t.get('status') == 'completed')
         total = len(tasks)
 
         nxt = [t for t in tasks if t.get('status') == 'in_progress'] or sorted(
-            (t for t in tasks if t.get('status') == 'ready'),
+            (t for t in work if t.get('status') == 'ready'),
             key=lambda t: (t.get('priority') if isinstance(t.get('priority'), int) else 99, str(t.get('id'))))
         context.append(f'T:{done}/{total}|R{ready}|A{prog}' + (f'|next:{nxt[0].get("id")}' if nxt else ''))
         write_env_var(env_file, 'FORGE_TASKS_READY', str(ready))
