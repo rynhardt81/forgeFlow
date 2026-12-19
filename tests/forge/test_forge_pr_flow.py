@@ -262,9 +262,11 @@ def test_restack_force_pushes_only_with_a_lease_on_origins_commit(project):
     racer = project.base / "racer"
     git(project.base, "clone", "-q", str(project.origin), str(racer))
     git(racer, "switch", "-q", T2)
-    once = project.base / "raced"  # pre-push: between the lease's read and origin's check
-    hook = project.work / ".git" / "hooks" / "pre-push"
-    hook.write_text(f"#!/bin/sh\n[ -e {once} ] && exit 0\ntouch {once}\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n"
+    # Between forge reading origin's head and its push: when it moves the local branch. Not in pre-push, where
+    # origin refuses any push whose branch moved, lease or not.
+    hook = project.work / ".git" / "hooks" / "reference-transaction"
+    hook.write_text(f"#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q ' refs/heads/{T2}$' || exit 0\n"
+                    "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n"
                     f"cd {racer} && echo r > r.txt && git add r.txt && "
                     "git -c user.email=a@b -c user.name=a commit -qm race && git push -q origin HEAD\n")
     hook.chmod(0o755)
