@@ -28,6 +28,8 @@ Where the stack has a database, it guards the data itself: foreign keys on, `CHE
 
 Run tests and checks in the foreground. When something must run in the background (a dev server, a long build), give it a deadline when you start it. Past the deadline, check whether its output is still growing and whether it is using CPU; if it is stuck, kill it and report it as a failure. Never end a turn "waiting for a notification" on a job nobody will check.
 
+**Check in without being asked (T1032).** A job expected to run more than about 5 minutes (a full suite, a review agent, a CI watch, a Codex review) gets a check-in armed when it starts: a Monitor whose script prints one line every 5 minutes and exits when the job does (30-minute timeout, re-armed on expiry); in `/loop` dynamic mode, a ScheduleWakeup instead. Each check-in gives the owner one line, unasked: what is running, for how long, and its last progress (output size or last line, finished checks, the agent's last step). No progress across two check-ins in a row → say it looks stuck and what you will do now (kill and report it as a failure, or wait to a stated deadline). The owner should never have to ask "is it stuck?".
+
 ## 7. Never skip the checks
 
 A hook that blocks you is reporting a real failure: fix the cause or stop and report it. Skipping git hooks (`--no-verify`, `git commit -n`, overriding `core.hooksPath`) is blocked by the `no-verify-guard` PreToolUse hook.
