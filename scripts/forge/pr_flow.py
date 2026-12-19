@@ -51,6 +51,10 @@ def _git(cwd: Path, *a: str, check: bool = True) -> str:
     return _run(cwd, "git", *a, check=check)
 
 
+class _PushUnknown(ValueError):
+    """A push that failed or stopped, with origin's state unknown."""
+
+
 _PUSH_TIMEOUT = 1800  # T1037: a project's pre-push hook (its preflight) can take well over 5 minutes
 
 
@@ -67,7 +71,7 @@ def _push(cwd: Path, *a: str, landed) -> None:
         raise ValueError(f"git config forge.pushTimeout is {raw!r}: give whole seconds, at most 86400")
     limit = min(int(raw), 86400) if raw else _PUSH_TIMEOUT
     old_term = signal.getsignal(signal.SIGTERM)
-    with tempfile.TemporaryFile("w+") as log:
+    with tempfile.TemporaryFile("w+", errors="replace") as log:
         try:
             proc = subprocess.Popen(["git", "push", *a], cwd=cwd, stdin=subprocess.DEVNULL, stdout=log,
                                     stderr=subprocess.STDOUT, text=True, start_new_session=True)
@@ -90,9 +94,15 @@ def _push(cwd: Path, *a: str, landed) -> None:
             signal.signal(signal.SIGTERM, old_term)
         log.seek(0)
         out = log.read().strip()
-    if (stopped or proc.returncode) and landed():
-        print(f"git push {'stopped' if stopped else 'failed'}, but origin holds the push: carrying on")
-        return
+    if stopped or proc.returncode:
+        try:
+            took = landed()
+        except ValueError as exc:
+            raise _PushUnknown(f"git push {'stopped' if stopped else 'failed'} and origin could not be checked "
+                               f"({exc}); run the same forge command again: it checks origin first") from None
+        if took:
+            print(f"git push {'stopped' if stopped else 'failed'}, but origin holds the push: carrying on")
+            return
     if stopped:
         raise ValueError(f"git push stopped after {limit} s, with its pre-push hook; origin does not hold it. "
                          "Run the same forge command again, or raise the limit with "
@@ -355,8 +365,15 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
                 try:
                     _push(root, f"--force-with-lease=refs/heads/{name}:{old}", "origin",
                           f"{new}:refs/heads/{name}", landed=lambda: _origin_sha(root, name) == new)
-                except ValueError:
-                    _move(root, name, new, old)  # back to the PR's head, so running it again works (T1037)
+                except BaseException as exc:  # a refusal, a timeout, Ctrl-C or SIGTERM
+                    # Back to the PR's head, so running it again works (T1037); not when origin took it or
+                    # its state is unknown.
+                    try:
+                        if not isinstance(exc, _PushUnknown) and _origin_sha(root, name) != new:
+                            _move(root, name, new, old)
+                    except ValueError as why:
+                        raise ValueError(f"{exc}; and {name} could not be moved back to the PR's head {old[:7]} "
+                                         f"({why}): put it back there before running this again") from None
                     raise
                 if _origin_sha(root, name) != new:
                     raise ValueError(f"origin does not hold {name} at {new[:7]} after the push")

@@ -644,3 +644,42 @@ def test_a_push_stopped_after_origin_took_it_counts_as_done(project):
     assert proc.returncode == 0, proc.stderr
     assert "origin holds the push: carrying on" in proc.stdout and project.on_origin(T1) == head
     assert "PR #1 opened" in proc.stdout
+
+
+def test_a_push_whose_origin_cannot_be_checked_says_so(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    moved = project.base / "origin.moved"
+    _pre_push(project, f"mv {project.origin} {moved}\nexit 1\n")  # origin gone: ls-remote fails after
+    proc = open_pr(project, "T101", "main")
+    moved.rename(project.origin)
+    assert proc.returncode != 0 and "origin could not be checked" in proc.stderr, proc.stderr
+    assert "run the same forge command again" in proc.stderr and not project.on_origin(T1)
+
+
+def test_a_hook_printing_bytes_that_are_not_text_is_reported(project):
+    git(project.work, "switch", "-q", "-c", T1)
+    commit(project.work, "a.txt", "a\n")
+    _pre_push(project, "printf 'bad \\377\\376 bytes\\n' >&2\nexit 1\n")
+    proc = open_pr(project, "T101", "main")
+    assert proc.returncode != 0 and "git push failed" in proc.stderr and "Traceback" not in proc.stderr
+    assert not project.on_origin(T1)
+
+
+def test_sigterm_during_a_restack_push_leaves_it_runnable_again(project):
+    stack(project)
+    squash_merge(project, 1, T1)
+    started = project.base / "hook.started"
+    _pre_push(project, f"touch {started}\nsleep 60\n")
+    forge = subprocess.Popen([sys.executable, str(FORGE), "restack", "1"], cwd=project.work, env=project.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for _ in range(150):
+        if started.exists():
+            break
+        time.sleep(0.1)
+    forge.terminate()
+    forge.communicate(timeout=30)
+    _pre_push(project, "exit 0\n")
+    proc = project.forge("restack", "1")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not project.on_origin(T1)
