@@ -78,7 +78,7 @@ def _daemon(state, t, **extra):
     """Ours, plus look-alikes that must survive: task T70 of the same
     project, another project's T7, a pinned compose volume, a bare name."""
     state.write_text(json.dumps({
-        "ps": [f"aaa111 {t}-db", "bbb222 forge-other-abc123-t7-db", f"ccc333 {t}0-db", "ddd444 myproj-api-1"],
+        "ps": [f"aaa111 {t}-db", "bbb222 forge-other-abc123-t7-db", f"ccc333 {t}0-db", "ddd444 myproj-api-1", f"ggg777 copy-{t}-db"],
         "volume": [f"{t}_pgdata", "myproj_pgdata", f"{t}0_pgdata"],
         "network": [f"eee555 {t}_default", "fff666 bridge"],
         "image": [f"{t}-api:latest", f"{t}-api:v2", f"{t}0-api:latest", "myproj-api:latest", "<none>:<none>"],
@@ -100,11 +100,12 @@ def test_tag_shared_by_worktrees_and_unique_per_repository(tmp_path, project):
     other.mkdir(parents=True)
     _git(other, "init", "-q")
     tags = {docker_clean.tag(repo, "T7"), docker_clean.tag(other, "T7")}
-    for name in ("a.git", "b.git"):
+    # x_y and x-y give the same slug: only the hash tells them apart.
+    for name in ("a.git", "b.git", "x_y.git", "x-y.git"):
         _git(tmp_path, "init", "-q", "--bare", f"repos/{name}")
         _git(tmp_path / "repos" / name, "worktree", "add", "-q", "--orphan", str(tmp_path / f"wt-{name}"))
         tags.add(docker_clean.tag(tmp_path / f"wt-{name}", "T7"))
-    assert len(tags) == 4
+    assert len(tags) == 6
 
 
 @pytest.mark.parametrize("bad", ["", "T", "t7", "T7;x", "../T7"])
