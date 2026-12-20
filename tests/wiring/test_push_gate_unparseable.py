@@ -99,6 +99,14 @@ def test_an_unparseable_line_with_no_hand_written_step_is_not_denied(repo, cmd):
     # bash runs these merges; no reading splits them right, so the text floor must ask
     "echo hi # it's \\\ngh pr merge 1",                        # a backslash does not continue a comment
     "echo $'it\\'s'\n>&2 gh pr merge 2",
+    # a step word split by a backslash-newline, or by an empty $'' / $"" (bash joins both)
+    "echo $'it\\'s'\ng\\\nh pr merge 1",
+    "echo $'it\\'s'\ngh pr mer\\\nge 1",
+    "echo $'it\\'s'\nrm AGENTS.m\\\nd",
+    "g$''h pr merge 1\necho '",
+    "rm AGENTS$''.md\necho '",
+    # but an escaped backslash before a newline joins nothing: rm runs as its own command
+    "echo a\\\\\nrm AGENTS.md\necho '",
 ])
 def test_a_step_the_text_names_asks(repo, cmd):
     """Text the lenient reading cannot place: a step it names asks (the owner
