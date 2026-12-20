@@ -231,6 +231,11 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     if replaced:
         _WHY[0] = f"{replaced}{_DENY_TAIL}"
         return "deny"
+    # T1045: a line no reading parses whole may still hold a step only a coarse
+    # split sees (a quote spanning lines); it may also be quoted text: ask.
+    if verdict != "deny" and _segments(command) is None \
+            and _replaced(command, verdict, cwd or os.getcwd(), _coarse_segments(command)):
+        return _ask("a line the gate cannot parse holds what may be a hand-written step")
     return verdict
 
 
@@ -582,38 +587,47 @@ def _merges(words: list[str], depth: int = 0) -> bool:
     return False
 
 
-def _coarse_segments(command: str) -> list[list[str]]:
-    """T1045: for a line `_segments` cannot parse, every reading that might be
-    what bash runs, so the deny checks see more commands than bash runs, never
-    fewer: each line parsed on its own (as written, and with backslash-newlines
-    joined), and a coarse split cut at every operator character with quotes
-    and backslashes dropped, plus each part after `<`/`>` without its first
-    word (the redirect's target: `2>/dev/null gh pr merge 5`)."""
+def _line_segments(command: str) -> list[list[str]]:
+    """T1045: for a line `_segments` cannot parse, each line parsed on its own,
+    as written and with backslash-newlines joined: bash runs every line before
+    the one it cannot finish, and these readings are as exact as `_segments`."""
     out: list[list[str]] = []
     body_free = _without_heredoc_bodies(command)
     for text in (body_free, body_free.replace("\\\n", "")):
         for line in text.split("\n"):
-            out += _segments(line.rstrip().rstrip("\\")) or []
-        parts = re.split(r"([;&|\n()<>])", re.sub(r"[\"'\\]", "", text))
-        for k in range(0, len(parts), 2):
-            words = parts[k].split()
-            out += [words] if words else []
-            if k and parts[k - 1] in "<>" and len(words) > 1:
-                out.append(words[1:])
-    return [w for i, w in enumerate(out) if w not in out[:i]]
+            out += [w for w in _segments(line.rstrip().rstrip("\\")) or [] if w not in out]
+    return out
 
 
-def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
+def _coarse_segments(command: str) -> list[list[str]]:
+    """T1045: a coarse split, for what no line read alone shows (a quote that
+    spans lines): cut at every operator character, quotes and backslashes
+    dropped, plus each part after `<`/`>` without its first word (the
+    redirect's target). It cannot tell quoted text from a command, so what
+    only it finds asks, never denies."""
+    out: list[list[str]] = []
+    body_free = _without_heredoc_bodies(command).replace("\\\n", "")
+    parts = re.split(r"([;&|\n()<>])", re.sub(r"[\"'\\]", "", body_free))
+    for k in range(0, len(parts), 2):
+        words = parts[k].split()
+        out += [words] if words else []
+        if k and parts[k - 1] in "<>" and len(words) > 1:
+            out.append(words[1:])
+    return out
+
+
+def _replaced(command: str, verdict: str | None, cwd: str, segments: list[list[str]] | None = None) -> str | None:
     """T1024: the deny reason when the command hand-writes a step a forge
     command does: `gh pr create`/`gh pr new`; a force push or `git rebase
     --onto` of a ticket branch; the forge CLI beside a `cd` (or from outside
     the project root); a ticket-branch push in a chain the gate asks on.
     T1027: `gh pr merge` and `rm AGENTS.md`. T1045: a line the splitter cannot
-    parse is judged on a coarse split, never as no commands: bash still runs
-    every line before the one it cannot finish."""
-    segments = _segments(command)
+    parse is judged line by line, never as no commands: bash still runs every
+    line before the one it cannot finish. `segments` overrides the reading."""
     if segments is None:
-        segments = _coarse_segments(command)
+        segments = _segments(command)
+    if segments is None:
+        segments = _line_segments(command)
     if any(_merges(w) for w in segments):
         return f"hand-written gh pr merge: {_MERGE}"
     if any(w[0] == "rm" and {x for x in w[1:] if x not in ("-f", "--")} in ({"AGENTS.md"}, {"./AGENTS.md"})
