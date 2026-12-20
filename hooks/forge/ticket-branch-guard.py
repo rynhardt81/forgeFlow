@@ -410,7 +410,8 @@ def _shell_tokens(text: str, lenient: bool = False) -> list[tuple[str, bool, boo
     word; T1042: shlex drops the quotes, so it looked like `>`) and whether a
     word starts with an unquoted `-`. None for an unbalanced quote or a
     trailing backslash, unless `lenient` (T1045): then an unclosed quote runs
-    to the end of the text and a trailing backslash is dropped, so what comes
+    to the end of the text, a trailing backslash is dropped, and an unquoted
+    `#` starting a word skips to the end of its line (a comment), so what comes
     before the point bash fails at is read as bash reads it."""
     tokens: list[tuple[str, bool, bool]] = []
     word: list[str] | None = None
@@ -418,6 +419,10 @@ def _shell_tokens(text: str, lenient: bool = False) -> list[tuple[str, bool, boo
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
+        if lenient and word is None and ch == "#":
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
         if ch in " \t\r" or ch in _OPERATOR_CHARS:
             if word is not None:
                 tokens.append(("".join(word), False, dash))
@@ -593,6 +598,17 @@ def _merges(words: list[str], depth: int = 0) -> bool:
     return False
 
 
+def _before_unmatched_body(command: str) -> str:
+    """T1045: `command` up to and including the first line holding a `<<` the
+    body stripper does not match (`<<'END-BODY'`): what follows may be that
+    heredoc's body, text the lenient reading must not take for commands."""
+    lines = command.split("\n")
+    for k, line in enumerate(lines):
+        if re.search(r"(?<!<)<<(?!<)", line) and not _HEREDOC.search(line):
+            return "\n".join(lines[:k + 1])
+    return command
+
+
 def _coarse_segments(command: str) -> list[list[str]]:
     """T1045: a coarse split, for what the lenient reading cannot show (a
     comment holding an apostrophe opens a "quote"): cut at every operator character, quotes and backslashes
@@ -620,7 +636,7 @@ def _replaced(command: str, verdict: str | None, cwd: str, segments: list[list[s
     commands: bash still runs every line before the one it cannot finish.
     `segments` overrides the reading."""
     if segments is None:
-        segments = _segments(command) or _segments(command, lenient=True) or []
+        segments = _segments(command) or _segments(_before_unmatched_body(command), lenient=True) or []
     if any(_merges(w) for w in segments):
         return f"hand-written gh pr merge: {_MERGE}"
     if any(w[0] == "rm" and {x for x in w[1:] if x not in ("-f", "--")} in ({"AGENTS.md"}, {"./AGENTS.md"})
