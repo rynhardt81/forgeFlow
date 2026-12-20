@@ -745,7 +745,7 @@ def _without_inert_heredocs(text: str) -> str:
     # command, so quoted counts too).
     if bare is None or _rebinds(out) or re.search(r"[(){}]|\b(?:do|done|then|fi|else|elif|esac)\b", bare) \
             or re.search(r"\b(?:exec|coproc)\b", flat) or _ZSH_REBIND.search(flat) \
-            or any(w[0].lower() in _ASSIGNS_BY_NAME for w in _segments(out) or [["?"]]):
+            or any(x.lower() in _ASSIGNS_BY_NAME for w in _segments(out) or [["?"]] for x in w):
         return text
     # A written document is never run: every other command is one that runs
     # no file, whatever it is named (`echo dm.x | rev | xargs perl` names none),
@@ -766,10 +766,11 @@ _NO_FILE_RUNNERS = {"echo", "ls", "head", "tail", "wc", "cat"}  # not cd: it mov
 # assignment (zsh `functions[cat]=sh`, `commands[cat]=/bin/sh`, bash
 # `BASH_CMDS[cat]=…`) or a search path in any case (`path=`, `fpath+=`).
 # Builtins that set a variable named in an argument (`printf -v 'functions[cat]' sh`)
-# or load code by name; as a command they make the reader unknown.
+# or load code by name. Refused as any shell word, not only the first: a
+# prefix (`X=1 printf`, `noglob printf`, `time printf`, `! printf`) moves it.
 _ASSIGNS_BY_NAME = {"read", "printf", "print", "mapfile", "readarray", "getopts", "typeset", "declare", "local",
                     "export", "readonly", "set", "unset", "let", "vared", "zparseopts", "autoload", "zmodload",
-                    "integer", "float", "?"}
+                    "integer", "float", "getln", "pushln", "sysread", "zstat", "strftime", "?"}
 _ZSH_REBIND = re.compile(r"(?<![\w$])(?:[a-z_]\w*\[[^\]]*\]|\w*path|functions|commands|\w*aliases|builtins|dis_\w+)\+?=")
 _GIT_READS = {"status", "add", "commit", "log", "diff", "show", "rev-parse", "checkout", "switch", "branch"}
 _GIT_READ_OPTS = {"--", "--oneline", "--stat", "--short", "--porcelain", "--cached", "--name-only",
