@@ -75,7 +75,7 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit difftool -x /tmp/x.md",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\nrg --pre /tmp/x.md y .",                  # rg --pre runs a program
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\nrg -z y /tmp",
-    f"echo \\\"; (cat <<'EOF') | perl; echo \"a\"\n`{HIDDEN}`\nEOF",                    # \" fakes a quote around ( )
+    f"echo \\\"; (cat <<'EOF') | perl; echo \\\"\n`{HIDDEN}`\nEOF",                    # \" fakes quotes around ( )
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\nls /tmp | rg \"x.m?d\" | perl -ne 'system \"/bin/bash /tmp/$_\"'",
     # the output goes on from a group, loop or if, or stdout was moved
     f"\"exec\" > /tmp/x.pl; cat <<'EOF'\n`{HIDDEN}`\nEOF\nperl /tmp/x.pl; git status",
