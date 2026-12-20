@@ -110,6 +110,11 @@ def r4_repo(tmp_path):
     "cat < <(gh pr merge 5)",
     "diff <(echo a) <(gh pr merge 5)",
     "bash -c 'cat <(gh pr merge 5)'",
+    # a redirect mid-command keeps it one command: each operator read whole
+    "gh pr >&2 merge 5",
+    "gh pr <&0 merge 5",
+    "gh pr >|f merge 5",
+    "gh pr >>|f merge 5",
 ])
 def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
@@ -197,3 +202,13 @@ def test_a_separator_glued_to_a_redirect_splits_as_bash_does(sep, redirect):
 
 def test_a_force_push_inside_process_substitution_is_still_a_force_push(r4_repo):
     assert guard.decide("cat <(git push --force origin feature/T001-walking-skeleton)", cwd=str(r4_repo), root=str(r4_repo)) == "deny"
+
+
+@pytest.mark.parametrize("cmd", [
+    "git status\n</dev/null rm AGENTS.md",
+    "git status;>/dev/null gh pr create --fill",
+    "git status\n<f git push -f origin feature/T001-walking-skeleton",
+])
+def test_the_other_hand_written_steps_are_denied_when_glued(r4_repo, cmd):
+    """T1042: every _replaced check reads the same split (test the call site)."""
+    assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
