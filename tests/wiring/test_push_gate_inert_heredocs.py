@@ -158,6 +158,19 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat <$?<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"cat <$(git config user.name)<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"git commit -q -F - <$?<'EOF'\n{HIDDEN}\nEOF",
+    # T1026 test review: the -m cut belongs to git commit alone (`bash -c -m` runs its argument)
+    f"bash -c -m \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\"",
+    f"git status; sh -c -am \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\"",
+    # the commit reader is the whole command: commit prints the subject, here into a file run next
+    f"git commit -F - <<'EOF' > /tmp/x.sh\nx; {HIDDEN}\nEOF\nbash /tmp/x.sh",
+    f"git commit -F - <<'EOF' > scripts/hooks/post-commit\nx; {HIDDEN}\nEOF",
+    # a `<<` the scan does not model ends it: bash ends this body at EOF and runs the next line
+    f"cat <<EOF\ncat <<'Y'\nEOF\n{HIDDEN}\nY\ngit status",
+    # documents only where named: no `..`, no absolute path outside a temp folder
+    f"cat > ../x.md <<'EOF'\n$x\nEOF\ngit status",
+    f"cat > /Users/x/notes.md <<'EOF'\n$x\nEOF\ngit status",
+    # piped on with |& too
+    f"cat <<'EOF' |& perl\n`{HIDDEN}`\nEOF\ngit status",
 ])
 def test_a_body_that_can_reach_git_still_asks(repo, cmd):
     assert decide(cmd, repo) in ("ask", "deny"), cmd
