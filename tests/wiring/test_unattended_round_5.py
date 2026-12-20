@@ -145,6 +145,12 @@ def r4_repo(tmp_path):
     'gh pr >&"-log" merge 5',
     "gh pr >&\\-log merge 5",
     "gh pr >&'-' merge 5",
+    # zsh never ends the target at `-`: `>&-x` writes a file named -x, and what follows runs
+    ">&-x gh pr merge 1",
+    "2>&-1 gh pr merge 1",
+    ">& -1 gh pr merge 1",
+    "git status; >&-x gh pr merge 1",
+    ">&'-'x gh pr merge 1",
     "git status >>>(gh pr merge 5)",
     "git status 2>&>(gh pr merge 5)",
 ])
@@ -243,6 +249,7 @@ def test_a_force_push_inside_process_substitution_is_still_a_force_push(r4_repo)
     "echo x >&>(rm AGENTS.md)",
     "git status >>(rm AGENTS.md)",
     "<&-rm AGENTS.md",
+    ">&-x rm AGENTS.md",
 ])
 def test_the_other_hand_written_steps_are_denied_when_glued(r4_repo, cmd):
     """T1042: every _replaced check reads the same split (test the call site)."""
