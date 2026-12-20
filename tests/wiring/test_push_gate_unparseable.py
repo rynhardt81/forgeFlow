@@ -62,6 +62,8 @@ def test_an_unparseable_line_with_no_hand_written_step_is_not_denied(repo):
     'rg "foo|gh pr merge" docs # it\'s',
     'git commit -m "x" # don\'t (gh pr merge)',
     "echo $'it\\'s' \"x; gh pr merge 5\"",
+    # a heredoc the body stripper does not match (`END-BODY`): its lines may be body text, never denied
+    "cat > /tmp/b <<'END-BODY'\nDon't do it\ngh pr merge 12 when green\nEND-BODY",
 ])
 def test_a_step_only_the_coarse_split_finds_asks(repo, cmd):
     """The coarse split cannot tell quoted text from a command, so what only it
