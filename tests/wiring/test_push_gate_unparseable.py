@@ -50,6 +50,9 @@ def repo(tmp_path):
     "echo 'a\nb'; 2>/dev/null gh pr merge 1\necho 'x",
     # a comment holding an apostrophe ends at its line: the next line runs
     "echo hi # it's\ngh pr merge 1",
+    # a trailing space and backslash adds no empty word to the step
+    "rm AGENTS.md \\",
+    f"git push -f origin {BRANCH} \\",
 ])
 def test_an_unparseable_line_still_gets_its_deny(repo, cmd):
     assert guard._segments(cmd) is None, cmd              # the case this guards: the splitter gives up
@@ -77,6 +80,12 @@ def test_an_unparseable_line_with_no_hand_written_step_is_not_denied(repo, cmd):
     # comment text and an unmatched heredoc's body are never read as commands (bash prints ok / runs cat)
     'echo ok # example: ; gh pr merge 1 "',
     "cat > /dev/null <<'END-BODY'\nrun: ; gh pr merge 3\nit's\nEND-BODY",
+    # quoted text after a comment or $'…' holding an apostrophe (nothing runs)
+    "# won't\ngit commit -m 'fix; gh pr create later'",
+    "# it's\necho ';gh pr merge 1'",
+    "echo $'it\\'s'\necho 'a|gh pr merge 2'",
+    # after a $'…' the reading is uncertain, but bash runs this merge: it must at least ask
+    "echo $'it\\'s'\nX=\"a;b\" gh pr merge 1\necho \"",
 ])
 def test_a_step_only_the_coarse_split_finds_asks(repo, cmd):
     """The coarse split cannot tell quoted text from a command, so what only it
