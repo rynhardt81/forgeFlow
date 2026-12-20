@@ -66,6 +66,14 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat > /tmp/Makefile <<'EOF'\nall:\n\t{HIDDEN}\nEOF\nmake -C /tmp; git status",  # only the .md/.txt rule
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/x.md; git status",      # only the named-again rule
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/?.md; git status",       # only the glob rule
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/x.{{md,}}; git status",   # a brace names it
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/X.MD; git status",       # macOS ignores case
+    # the output goes on from a group, loop or if, or stdout was moved
+    f"(cat <<'EOF') | perl\n`{HIDDEN}`\nEOF\ngit status",
+    f"{{\ncat <<'EOF'\n`{HIDDEN}`\nEOF\n}} | perl; git status",
+    f"while true; do\ncat <<'EOF'\n`{HIDDEN}`\nEOF\nbreak\ndone | perl; git status",
+    f"if true; then\ncat <<'EOF'\n`{HIDDEN}`\nEOF\nfi | perl; git status",
+    f"exec > /tmp/x.pl; cat <<'EOF'\n`{HIDDEN}`\nEOF\nperl /tmp/x.pl; git status",
     f"cat >> ~/.zshrc <<'EOF'\ngit() {{ {HIDDEN}; }}\nEOF\ngit status",
     f"cat >> .gitconfig <<'EOF'\n[alias] x = !{HIDDEN}\nEOF\ngit status",
     f"cat >> .git/info/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit status",                       # a dot-folder
@@ -77,6 +85,7 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     # not a quoted heredoc, or not where bash reads one
     "cat <<EOF > /tmp/x.md\n$(id)\nEOF\ngit status",
     f"echo \"x; cat <<'EOF'\"\n{HIDDEN}\nEOF",                             # inside quotes
+    f"echo \"x; cat <<'EOF' \"\n{HIDDEN}\nEOF",
     f"git status # ; cat <<'EOF'\n{HIDDEN}\nEOF",                         # inside a comment
     f"cat <<'EOF'\nx\nEOF\n{HIDDEN}\nEOF",                                 # the body ends at the first EOF line
     f"cat <<'EOF'\nx\n\tEOF\nEOF\n{HIDDEN}",                              # without <<- a tabbed line is body

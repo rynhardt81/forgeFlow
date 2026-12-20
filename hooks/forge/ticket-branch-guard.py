@@ -618,8 +618,6 @@ _HEREDOC_MARK = re.compile(r"<<(-?)[ \t]*(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\"|
 _COMMIT_MSG = re.compile(r"-[qas]*m \"\$\(cat <<'([A-Za-z_]\w*)'\n(.*?)\n\1\n\)\"(?=[\s;&|)]|$)", re.DOTALL)
 _COMMIT_READER = re.compile(rf"\s*git commit{_COMMIT_OPTS} (?:-F ?-|--file[= ]-){_COMMIT_OPTS}\s*")
 _CAT_READER = re.compile(r"\s*cat(?: -)?(?: *>>? *([A-Za-z0-9._/@%+,:=-]+))?\s*")
-# A second layer only: a word that runs text as shell code.
-_RUNS_CODE = re.compile(r"(?<![\w./-])(?:bash|sh|zsh|dash|ksh|fish|xargs|exec|chmod|source|eval|trap)(?![\w-])")
 _TEMP_DIRS = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
 
 
@@ -652,8 +650,8 @@ def _without_inert_heredocs(text: str) -> str:
     line) and each inert commit message substitution taken out, for the
     expansion check alone. Unchanged when anything is not modelled: an
     unquoted `#`, a backtick or `$(` outside single quotes (they count as
-    live anyway), a heredoc that is not quoted, has no end line, sits in a
-    reader not allowed, or a word that can run the written text as code."""
+    live anyway), a heredoc that is not quoted, has no end line or sits in a
+    reader not allowed, a rebound name, or a written document named again."""
     cuts: list[tuple[int, int, str]] = []  # (start, end, replacement) in `text`
     marks: list[list] = []                 # per marker: [delimiter, <<-, body, start, end]
     pending: list[int] = []                # markers whose body starts at the next newline
@@ -735,12 +733,16 @@ def _without_inert_heredocs(text: str) -> str:
         view.append(text[last:a] + put)
         last = b
     out = "".join(view + [text[last:]])
-    flat = re.sub(r"['\"\\]", "", out)
-    if _RUNS_CODE.search(flat) or _rebinds(out):
+    flat = re.sub(r"['\"\\]", "", out).lower()
+    # The reader's output goes where the segment's own operator says: not from
+    # inside a group, loop or if (`(cat <<X) | perl`, `done | perl`), and not
+    # after `exec` has moved stdout.
+    if _rebinds(out) or re.search(r"[(){}]|\b(?:exec|do|done|then|fi|else|elif|esac|coproc)\b", _QUOTED.sub("", out)):
         return text
     # A written document is never read again in the command: its name appears
-    # once (the write), and no glob could name it either.
-    if written and (re.search(r"[*?\[]", flat) or any(flat.count(posixpath.basename(t)) != 1 for t in written)):
+    # once (the write, case ignored as macOS ignores it), and no glob or brace
+    # could name it either.
+    if written and (re.search(r"[*?\[{]", flat) or any(flat.count(posixpath.basename(t).lower()) != 1 for t in written)):
         return text
     return out
 
