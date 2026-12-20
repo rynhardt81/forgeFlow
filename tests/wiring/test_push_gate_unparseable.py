@@ -42,9 +42,6 @@ def repo(tmp_path):
     "sh -c 'gh pr merge 1'\necho '",
     'bash -c "gh pr merge 1" \\',
     "X='a;b' gh pr merge 1\necho '",
-    # a quote spanning lines: no line parses alone, so only the coarse split sees the step
-    "echo 'a\nb'; gh pr merge 1\necho 'x",
-    "echo 'a\nb'; 2>/dev/null gh pr merge 1\necho 'x",
 ])
 def test_an_unparseable_line_still_gets_its_deny(repo, cmd):
     assert guard._segments(cmd) is None, cmd              # the case this guards: the splitter gives up
@@ -55,3 +52,19 @@ def test_an_unparseable_line_with_no_hand_written_step_is_not_denied(repo):
     cmd = "git status\necho '"
     assert guard._segments(cmd) is None
     assert guard.decide(cmd, cwd=repo, root=repo) != "deny"
+
+
+@pytest.mark.parametrize("cmd", [
+    # a quote spanning lines: no line parses alone, so only the coarse split sees the step (bash runs it)
+    "echo 'a\nb'; gh pr merge 1\necho 'x",
+    "echo 'a\nb'; 2>/dev/null gh pr merge 1\necho 'x",
+    # valid lines the splitter does not model (`#` holding an apostrophe, `$'…'`): quoted text, nothing runs
+    'rg "foo|gh pr merge" docs # it\'s',
+    'git commit -m "x" # don\'t (gh pr merge)',
+    "echo $'it\\'s' \"x; gh pr merge 5\"",
+])
+def test_a_step_only_the_coarse_split_finds_asks(repo, cmd):
+    """The coarse split cannot tell quoted text from a command, so what only it
+    finds asks (the owner looks) rather than denies (which would halt a run)."""
+    assert guard._segments(cmd) is None, cmd
+    assert guard.decide(cmd, cwd=repo, root=repo) == "ask", cmd
