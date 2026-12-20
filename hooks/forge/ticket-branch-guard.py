@@ -233,8 +233,8 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
         return "deny"
     # T1045: a line no reading parses whole may still hold a step only a coarse
     # split sees (a quote spanning lines); it may also be quoted text: ask.
-    if verdict != "deny" and _segments(command) is None \
-            and _replaced(command, verdict, cwd or os.getcwd(), _coarse_segments(command)):
+    if verdict != "deny" and _segments(command) is None and _replaced(
+            command, verdict, cwd or os.getcwd(), _coarse_segments(command) + (_segments(command, lenient=True) or [])):
         return _ask("a line the gate cannot parse holds what may be a hand-written step")
     return verdict
 
@@ -441,6 +441,7 @@ def _shell_tokens(text: str, lenient: bool = False) -> list[tuple[str, bool, boo
         if ch == "\\":
             if i + 1 == n:
                 if lenient:
+                    word = word or None  # `rm AGENTS.md \`: no empty word
                     break
                 return None
             word.append(text[i + 1])
@@ -599,9 +600,11 @@ def _merges(words: list[str], depth: int = 0) -> bool:
 
 
 def _before_unmatched_body(command: str) -> str:
-    """T1045: `command` up to and including the first line holding a `<<` the
-    body stripper does not match (`<<'END-BODY'`): what follows may be that
-    heredoc's body, text the lenient reading must not take for commands."""
+    """T1045: `command` up to the first thing the lenient reading cannot read
+    as bash does: a `$'…'` (its `\'` would open a quote bash never sees), and
+    any line after one holding a `<<` the body stripper does not match
+    (`<<'END-BODY'`: what follows may be that heredoc's body, not commands)."""
+    command = command.split("$'", 1)[0]
     lines = command.split("\n")
     for k, line in enumerate(lines):
         if re.search(r"(?<!<)<<(?!<)", line) and not _HEREDOC.search(line):
