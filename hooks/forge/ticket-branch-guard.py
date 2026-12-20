@@ -474,9 +474,9 @@ def _segments(command: str) -> list[list[str]] | None:
                 target = True
                 if words and words[-1].isdigit():  # `2>&1`: the 2 is the descriptor
                     words.pop()
-            else:  # a separator, or `<(`/`>(` opening a command
+            else:  # a separator, or `<(`/`>(` opening a command: the next word is a command's
                 segments.append(words)
-                words = []
+                words, target = [], False
     return [w for w in segments + [words] if w]
 
 
