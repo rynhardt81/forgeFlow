@@ -115,6 +115,12 @@ def r4_repo(tmp_path):
     "gh pr <&0 merge 5",
     "gh pr >|f merge 5",
     "gh pr >>|f merge 5",
+    # quoted or escaped punctuation is a word (a redirect's file, a here-string), never an operator
+    'gh pr <<< ">" merge 5',
+    'gh pr > "|" merge 5',
+    'gh pr < "<(" merge 5',
+    "gh pr >'&' merge 5",
+    "gh pr <<< \\> merge 5",
 ])
 def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
@@ -212,3 +218,17 @@ def test_a_force_push_inside_process_substitution_is_still_a_force_push(r4_repo)
 def test_the_other_hand_written_steps_are_denied_when_glued(r4_repo, cmd):
     """T1042: every _replaced check reads the same split (test the call site)."""
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
+
+
+@pytest.mark.parametrize("cmd,want", [
+    ('echo ">" ";" "|" x', [["echo", ">", ";", "|", "x"]]),
+    ("echo \\; x; ls", [["echo", ";", "x"], ["ls"]]),
+    ("echo 'a|b' | wc", [["echo", "a|b"], ["wc"]]),
+    ('echo "a\\"b" ; ls', [["echo", 'a"b'], ["ls"]]),
+])
+def test_quoted_punctuation_is_a_word(cmd, want):
+    assert guard._segments(cmd) == want, cmd
+
+
+def test_an_unbalanced_quote_does_not_parse():
+    assert guard._segments("echo 'a") is None and guard._segments('echo "a') is None
