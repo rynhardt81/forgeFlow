@@ -53,9 +53,10 @@ string when it is an argument of rg or grep whose output reaches only
 programs that read text; every other `$` counts, since git -c alias, rebase
 -x, trap, let and a zsh glob qualifier all run a quoted string as code;
 T1026: nor one in a quoted heredoc's body that git commit reads as its
-message, cat prints, or cat writes to a .md/.txt file beside only commands
-that run no file, or in git commit's `-m "$(cat <<'X' … X)"`; not when the
-command pipes it on, groups, loops, runs exec or rebinds a name), a `git config` write other than exactly `git config forge.<key> <value>`
+message, cat prints, or cat writes to a .md/.txt file, or in git commit's
+`-m "$(cat <<'X' … X)"`, when every other command in the line runs no file
+and writes none; not when the command pipes it on, groups, loops, runs exec
+or rebinds a name), a `git config` write other than exactly `git config forge.<key> <value>`
 (T1022; the value holds no `$`, quote, backtick or operator, and a
 forge.check.* value is a test or typecheck runner with plain words, starting
 no program but a check tool, as the Stop hook runs it in a shell at every
@@ -327,11 +328,12 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
         return _ask("a push the gate does not allow: chained, another remote or branch, or a refspec")
     # Any expansion beside push or git asks: it can spell a hidden push (`${G}t push`,
     # `git $(printf ...)`, `X=pu; Y=sh; git $X$Y`). The exceptions are
-    # `$(git config KEY)`, which create-pr reads, and (T1022) a `$` that cannot
-    # expand in an rg or grep pattern (_live_expansion).
+    # `$(git config KEY)`, which create-pr reads, (T1022) a `$` that cannot
+    # expand in an rg or grep pattern, and (T1026) a quoted heredoc's body that
+    # a text reader takes (_live_expansion).
     if has_push and re.search(r"[$`]", command):
         return _ask("a $ or backtick beside the word push")
-    if has_git and _live_expansion(_SAFE_EXPANSION.sub("0", command), here):  # "0": see _live_expansion
+    if has_git and _live_expansion(command, here):
         return _ask("a $ or backtick that can expand, in a command that runs git")
     # Repointing origin redirects an allowed push: a `git config` or `git remote`
     # write, an inline URL/include key (`git -c url.X.insteadOf=...`), or a
@@ -611,8 +613,9 @@ def _inert_segment(segment: str, programs: set[str]) -> bool:
 # and no dot-folder, from a cwd in none). The commit message
 # `-m "$(cat <<'X' … X)"` of a plain git commit is the same text, held in one
 # argument. In every case each other command in the line runs no file
-# (_runs_no_file): git stores a message, and `git log --format=%B | sh` would
-# run it. Not python or any other file
+# (_runs_no_file) and no command but the document writes sends output to a
+# file (_file_writes): git stores a message, and `git log --format=%B | sh` or
+# `git show > r.sh` would bring it back as code. Not python or any other file
 # cat writes: a program may run that code later in the command, by a name no
 # list can hold (`/bin/bash f`, `make`, `bun test`), so those bodies keep asking.
 _COMMIT_OPTS = r"(?: (?:-[qas]+|--quiet|--all|--signoff))*"
@@ -630,9 +633,14 @@ def _doc_target(path: str, cwd: str) -> bool:
     parts = path.split("/")
     if not re.search(r"[^/]\.(md|txt)$", path) or any(p == ".." or p.startswith(".") for p in parts):
         return False
-    if path.startswith("/"):
-        return path.startswith(_TEMP_DIRS)
-    return bool(cwd) and not any(p.startswith(".") for p in Path(os.path.realpath(cwd)).parts)
+    if path.startswith("/"):  # its folder resolved too: a symlink may point anywhere
+        return path.startswith(_TEMP_DIRS) and (os.path.realpath(os.path.dirname(path)) + "/").startswith(_TEMP_DIRS)
+    if not cwd:
+        return False
+    # The cwd as given (Claude Code reads `.claude` by name, linked or not) and
+    # the target's folder resolved (`notes -> .claude/commands`).
+    folders = (os.path.join(cwd, os.path.dirname(path)), os.path.realpath(os.path.join(cwd, os.path.dirname(path))))
+    return not any(p.startswith(".") for f in folders for p in Path(f).parts)
 
 
 def _reader(segment: str, piped: bool, cwd: str) -> str | None:
@@ -653,11 +661,14 @@ def _reader(segment: str, piped: bool, cwd: str) -> str | None:
 def _without_inert_heredocs(text: str, cwd: str = "") -> str:
     """T1026: `text` with each inert quoted heredoc (marker, body and end
     line) and each inert commit message substitution taken out, for the
-    expansion check alone. Unchanged when anything is not modelled: an
-    unquoted `#`, a backtick or `$(` outside single quotes (they count as
-    live anyway), a heredoc that is not quoted, has no end line or sits in a
-    reader not allowed, a rebound name, or a written document beside a
-    command that may run a file or write one."""
+    expansion check alone. `text` is the command as written, before any
+    rewrite. Unchanged when anything is not modelled: an unquoted `#`; a
+    backtick or `$(` outside single quotes (but the `-m "$(cat <<'X' … X)"`
+    form); a heredoc that is not quoted, has no end line or sits in a reader
+    not allowed; a group, loop, if, `exec`/`coproc` or line continuation; a
+    `<<` or a character outside printable ASCII left in what remains; a
+    rebound name; or, for any cut, another command that may run a file, or a
+    file write other than the documents."""
     cuts: list[tuple[int, int, str]] = []  # (start, end, replacement) in `text`
     marks: list[list] = []                 # per marker: [delimiter, <<-, body, start, end]
     pending: list[int] = []                # markers whose body starts at the next newline
@@ -742,6 +753,11 @@ def _without_inert_heredocs(text: str, cwd: str = "") -> str:
     out = "".join(view + [text[last:]])
     if "\\\n" in out:  # a line continuation, or `\\` then a newline: the helpers below join them alike
         return text
+    # The word readers below strip heredoc bodies without reading quotes, and
+    # shlex splits on characters the shell does not (`>&\r1` writes a file):
+    # what is left holds no `<<` of any kind and only printable ASCII.
+    if "<<" in out or re.search(r"[^\x20-\x7e\t\n]", out):
+        return text
     bare = _outside_quotes(out)
     flat = re.sub(r"['\"\\]", "", out).lower()
     # The reader's output goes where the segment's own operator says: not from
@@ -764,9 +780,10 @@ def _without_inert_heredocs(text: str, cwd: str = "") -> str:
 
 # Commands that run no file by a name this line can choose. git only as a
 # plain subcommand (no -c, -C or other global option, no difftool, alias or
-# submodule foreach), with long options from an exact list (_GIT_READ_OPTS:
-# git accepts any unambiguous prefix, and `--outp=` is --output, which writes
-# anywhere) and short ones as a cluster of -[qAbmsaF0-9]. commit, checkout and
+# submodule foreach), with options from an exact list (_GIT_READ_OPTS, which
+# also holds `--`, and `-`/`--file=-` for commit's message from stdin: git
+# accepts any unambiguous prefix, and `--outp=` is --output, which writes
+# anywhere) or short ones as a cluster of -[qAbmsaF0-9]. commit, checkout and
 # switch run hooks, and forge pushes, but a hook lives at a fixed name, never
 # a .md/.txt, and a message never reaches one as code.
 _NO_FILE_RUNNERS = {"echo", "ls", "head", "tail", "wc", "cat"}  # not cd: it moves a relative target anywhere
@@ -852,12 +869,18 @@ def _live_expansion(command: str, cwd: str = "") -> bool:
     `|` or the closing quote, as bash and zsh read it) when it sits in an
     argument of rg or grep, as a whole simple command whose output goes, if
     anywhere, only to programs that read text (_inert_segment), and (T1026)
-    the body of a quoted heredoc a text reader takes (_without_inert_heredocs).
+    the body of a quoted heredoc (or git commit's `-m "$(cat <<'X' … X)"`)
+    that a text reader takes, beside commands that run no file and write
+    none (_without_inert_heredocs). `$(git config KEY)` is not counted either.
     Everything else counts: a backtick, any other `$`, and what the scan does
     not model: any other `<<` (a heredoc), `#` (a comment can hold a quote),
     `<(`/`>(` or an unbalanced quote."""
-    text = _FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED else "", command).replace("$?", "0")  # "0", not "": `<$?<` is no heredoc
-    text = _without_inert_heredocs(text, cwd)
+    # The heredoc cut reads the command as written, before any rewrite: a
+    # rewritten `$?` or `$(git config K)` could forge a marker or an end line
+    # (`<<$?'EOF'`, `EOF$?`). The rewrites then apply to what is left.
+    text = _without_inert_heredocs(command, cwd)
+    text = _SAFE_EXPANSION.sub("", text)
+    text = _FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED else "", text).replace("$?", "")
     if not re.search(r"[$`]", text):
         return False
     starts, ops, inert = [0], [], set()  # each simple command's start; the operator after it

@@ -6,9 +6,11 @@ its body leaves that check when what reads it only takes it as text: git
 commit's message from stdin, cat printing it, or cat writing it to a .md or
 .txt file. The commit message `-m "$(cat <<'X' … X)"` of a plain git
 commit is the same. In every case each other command in the line must run no
-file. Each widened shape has a risky twin that still asks; most checks have a
-twin only they stop, but the overlapping rebind checks and the second-layer
-bails do not (see the PR's mutation notes). `HIDDEN` holds no word `sh`, so
+file and write none. Each widened shape has a risky twin that still asks.
+Many checks overlap on purpose, so removing one alone may leave every twin
+asking: the no-file rule also stops what the pipe, group/exec, rebind and
+reader checks stop, and the marker and reader patterns each refuse odd
+whitespace (see the PR's mutation notes). `HIDDEN` holds no word `sh`, so
 no other check catches it by luck.
 """
 
@@ -56,7 +58,7 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     # the reader runs the body, or its output, as code
     f"bash <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"cat <<'EOF' | sh\n{HIDDEN}\nEOF\ngit status",
-    f"cat <<'EOF' | perl\n`{HIDDEN}`\nEOF\ngit status",                    # piped on: only the pipe check
+    f"cat <<'EOF' | perl\n`{HIDDEN}`\nEOF\ngit status",                    # piped on: the pipe check and the no-file rule (perl)
     f"sh -c \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\"",
     f"eval \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\"",
     f"git rebase -x \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\" main",
@@ -121,7 +123,7 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat >> .git/info/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit status",                       # a dot-folder
     "cat > $F <<'EOF'\nx\nEOF\ngit status",
     # cat may not be cat
-    f"alias cat=perl; cat <<'EOF'\n`{HIDDEN}`\nEOF\ngit status",                       # only the rebind check
+    f"alias cat=perl; cat <<'EOF'\n`{HIDDEN}`\nEOF\ngit status",                       # the rebind check and the no-file rule (alias)
     f"cat() {{ perl; }}; cat <<'EOF'\n`{HIDDEN}`\nEOF\ngit status",
     f"PATH=/tmp/x:/usr/bin; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     # not a quoted heredoc, or not where bash reads one
@@ -167,8 +169,8 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     # a `<<` the scan does not model ends it: bash ends this body at EOF and runs the next line
     f"cat <<EOF\ncat <<'Y'\nEOF\n{HIDDEN}\nY\ngit status",
     # documents only where named: no `..`, no absolute path outside a temp folder
-    f"cat > ../x.md <<'EOF'\n$x\nEOF\ngit status",
-    f"cat > /Users/x/notes.md <<'EOF'\n$x\nEOF\ngit status",
+    "cat > ../x.md <<'EOF'\n$x\nEOF\ngit status",
+    "cat > /Users/x/notes.md <<'EOF'\n$x\nEOF\ngit status",
     # piped on with |& too
     f"cat <<'EOF' |& perl\n`{HIDDEN}`\nEOF\ngit status",
     # round 2: text the gate rewrites before its scan must not forge an end line inside a body
@@ -187,6 +189,10 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat > /tmp/x.md <<'A'\n{HIDDEN}\nA\ncat <<<ls\nsh /tmp/x.md\nls",
     # a character the shell and shlex split differently: bash writes a file named "\r1"
     f"cat > /tmp/x.md <<'A'\n{HIDDEN}\nA\ngit show >&\r1",
+    # a stored message copied into an existing hook (> keeps its executable bit), then run by a commit
+    f"git add -A && git commit -q -F - <<'EOF'\n{HIDDEN}\nEOF\ncat .git/COMMIT_EDITMSG > scripts/hooks/pre-commit; git commit -qm x",
+    f"git add -A && git commit -qm \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\" && git show -s > scripts/hooks/pre-commit && git commit -qm y",
+    f"cat > /tmp/x.md <<'EOF'\nimport os; os.system('{HIDDEN}')\nEOF\npython3 /tmp/x.md",       # python3, not only forge's CLI
 ])
 def test_a_body_that_can_reach_git_still_asks(repo, cmd):
     assert decide(cmd, repo) in ("ask", "deny"), cmd
@@ -237,9 +243,9 @@ def test_a_document_through_a_symlink_into_a_dot_folder_still_asks(repo):
 
 
 def test_a_document_from_a_symlinked_dot_folder_cwd_still_asks(repo, tmp_path):
-    """`.claude` linked to a plain folder: Claude Code still reads it as .claude."""
+    """A dot-folder linked to a plain one (a shared `.claude`): Claude Code reads it by its name."""
     plain = tmp_path / "shared"
     plain.mkdir()
-    (Path(repo) / ".claude").symlink_to(plain)
+    (Path(repo) / ".agents").symlink_to(plain)
     cmd = "cat > x.md <<'EOF'\n!`$x`\nEOF\ngit status"
-    assert guard.decide(cmd, cwd=str(Path(repo) / ".claude"), root=repo) in ("ask", "deny")
+    assert guard.decide(cmd, cwd=str(Path(repo) / ".agents"), root=repo) in ("ask", "deny")

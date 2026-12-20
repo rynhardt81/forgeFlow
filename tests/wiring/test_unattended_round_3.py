@@ -126,7 +126,7 @@ def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     # An inert $ may sit only in an rg or grep pattern, as a whole command whose
     # output reaches nothing that could run it, or (T1026) in a quoted heredoc's
     # body that a reader takes as text, beside commands that run no file.
-    "git add -A && cat > /tmp/notes.sh <<'EOF'\ncost $5\nEOF\nbash /tmp/notes.sh; git status",
+    "git add -A && cat > /tmp/notes.sh <<'EOF'\ncost $5\nEOF\nbash /tmp/notes.sh; git status",  # not .md/.txt, and bash runs a file
     "git status; printf '%s' '$x' | xargs echo",
     "git status; echo 'a$x'",
     "git status; rg 'x$' f | sh",                                      # output into a shell
