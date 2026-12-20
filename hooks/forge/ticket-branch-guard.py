@@ -769,14 +769,20 @@ _NO_FILE_RUNNERS = {"echo", "ls", "head", "tail", "wc", "cat"}  # not cd: it mov
 # `read -A path`, zsh's many more) needs that name as a word of its own, so
 # the name is refused, whichever builtin and prefix stand before it: any
 # subscripted name, and the parameters that pick which program a name runs.
-# Builtins that load code by name are refused as words too.
+# Each `=`-separated part counts, so a nameref (`declare -n r=path`) is caught.
+# The builtins that write by name or load code are refused as words too (a
+# second layer); a computed name needs a `$`, which keeps asking anyway.
 _REBINDING_NAMES = {"path", "fpath", "cdpath", "commands", "functions", "aliases", "galiases", "saliases",
-                    "builtins", "bash_cmds", "bash_aliases", "autoload", "zmodload", "enable", "disable", "?"}
+                    "builtins", "bash_cmds", "bash_aliases", "autoload", "zmodload", "enable", "disable", "?",
+                    "read", "printf", "print", "mapfile", "readarray", "getopts", "typeset", "declare", "local",
+                    "export", "readonly", "set", "unset", "let", "vared", "zparseopts", "integer", "float",
+                    "getln", "pushln", "sysread", "zstat", "strftime", "zformat", "zstyle", "zregexparse",
+                    "sysopen", "syserror", "zsystem", "ztcp", "zsocket", "zpty", "pcre_match", "wait"}
 
 
 def _rebinding_word(word: str) -> bool:
-    low = word.lower()
-    return bool(re.search(r"\w\[", word)) or low in _REBINDING_NAMES or low.startswith("dis_")
+    return bool(re.search(r"\w\[", word)) or any(
+        p in _REBINDING_NAMES or p.startswith("dis_") for p in word.lower().split("="))
 _ZSH_REBIND = re.compile(r"(?<![\w$])(?:[a-z_]\w*\[[^\]]*\]|\w*path|functions|commands|\w*aliases|builtins|dis_\w+)\+?=")
 _GIT_READS = {"status", "add", "commit", "log", "diff", "show", "rev-parse", "checkout", "switch", "branch"}
 _GIT_READ_OPTS = {"--", "--oneline", "--stat", "--short", "--porcelain", "--cached", "--name-only",
