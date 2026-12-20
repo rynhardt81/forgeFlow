@@ -141,6 +141,10 @@ def r4_repo(tmp_path):
     ">& -gh pr merge 1",
     "x=1 <&-gh pr merge 1",
     "<&-bash -c 'gh pr merge 1'",
+    # only an unquoted `-` closes: a quoted or escaped `-log` is the redirect's file
+    'gh pr >&"-log" merge 5',
+    "gh pr >&\\-log merge 5",
+    "gh pr >&'-' merge 5",
     "git status >>>(gh pr merge 5)",
     "git status 2>&>(gh pr merge 5)",
 ])
