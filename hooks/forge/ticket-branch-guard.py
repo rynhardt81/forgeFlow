@@ -583,11 +583,24 @@ def _merges(words: list[str], depth: int = 0) -> bool:
 
 
 def _coarse_segments(command: str) -> list[list[str]]:
-    """T1045: for a line `_segments` cannot parse. Cut at every operator
-    character, quotes and backslashes dropped: it can only find more commands
-    than bash runs (words inside an unclosed quote), never fewer."""
-    text = re.sub(r"[\"'\\]", "", _without_heredoc_bodies(command))
-    return [w for w in (part.split() for part in re.split(r"[;&|\n()<>]", text)) if w]
+    """T1045: for a line `_segments` cannot parse, every reading that might be
+    what bash runs, so the deny checks see more commands than bash runs, never
+    fewer: each line parsed on its own (as written, and with backslash-newlines
+    joined), and a coarse split cut at every operator character with quotes
+    and backslashes dropped, plus each part after `<`/`>` without its first
+    word (the redirect's target: `2>/dev/null gh pr merge 5`)."""
+    out: list[list[str]] = []
+    body_free = _without_heredoc_bodies(command)
+    for text in (body_free, body_free.replace("\\\n", "")):
+        for line in text.split("\n"):
+            out += _segments(line.rstrip().rstrip("\\")) or []
+        parts = re.split(r"([;&|\n()<>])", re.sub(r"[\"'\\]", "", text))
+        for k in range(0, len(parts), 2):
+            words = parts[k].split()
+            out += [words] if words else []
+            if k and parts[k - 1] in "<>" and len(words) > 1:
+                out.append(words[1:])
+    return [w for i, w in enumerate(out) if w not in out[:i]]
 
 
 def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
