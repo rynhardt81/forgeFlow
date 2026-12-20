@@ -389,6 +389,12 @@ def _without_heredoc_bodies(command: str) -> str:
     return "\n".join(kept)
 
 
+# bash's and zsh's operators, longest first, as they read a run of punctuation:
+# zsh's `&>|`, `>>|`, `>>&`, `>&|` clobber or append (bash refuses those lines,
+# so nothing runs), and `<(`/`>(` open a process substitution, a command.
+_OPERATOR = re.compile(r"&>>|&>\||>>&\||>>&|>>\||>&\||<<<|<\(|>\(|&>|>>|>&|<&|>\||<>|<<|&&|\|\||\|&|;;|[;&|<>()\n]")
+
+
 def _segments(command: str) -> list[list[str]] | None:
     """The command's simple commands as bash splits them (`;`, `&`, `|`,
     newline, parentheses), each a list of words with redirections and
@@ -402,13 +408,14 @@ def _segments(command: str) -> list[list[str]] | None:
         return None
     segments, words, target = [], [], False
     for t in tokens:
-        if target:  # a redirection's file or descriptor
+        if target and not re.fullmatch(r"[;&|<>()\n]+", t):  # a redirection's file or descriptor
             target = False
         elif re.fullmatch(r"[;&|<>()\n]+", t):
             # T1042: shlex returns a run of these as one token (`\n<`, `;>&`,
-            # `|>`); bash reads the operators in it one by one.
+            # `|>`, `<(`); bash reads the operators in it one by one.
+            target = False
             for op in _OPERATOR.findall(t):
-                if "<" in op or ">" in op:
+                if ("<" in op or ">" in op) and not op.endswith("("):
                     target = True
                     if words and words[-1].isdigit():  # `2>&1`: the 2 is the descriptor
                         words.pop()
@@ -419,10 +426,6 @@ def _segments(command: str) -> list[list[str]] | None:
             words.append(t)
     return [w for w in segments + [words] if w]
 
-
-# bash's and zsh's operators, longest first, as they read a run of punctuation
-# (zsh's `&>|` and `>>|` clobber; bash refuses both lines, so nothing runs).
-_OPERATOR = re.compile(r"&>>|&>\||>>\||<<<|&>|>>|>&|<&|>\||<>|<<|&&|\|\||\|&|;;|[;&|<>()\n]")
 
 
 def _push_shape(words: list[str], default: str) -> str | None:
