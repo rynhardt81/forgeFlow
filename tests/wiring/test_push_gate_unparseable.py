@@ -2,8 +2,15 @@
 
 `_replaced` judged `_segments(command) or []`: a line that did not parse (an
 unclosed quote, a trailing backslash) read as no commands at all, so no deny
-ran, while bash still runs every line before the one it cannot finish. Now an
-unparseable line is judged on a coarse split instead, which can only deny more.
+ran, while bash still runs every line before the one it cannot finish.
+
+Now such a line is read leniently (an unclosed quote runs to the end, a
+trailing backslash is dropped, a comment ends at its line), and a step on that
+reading denies as before. Where that reading can be misled (a `$'…'` holding
+an apostrophe, a heredoc the body stripper does not match), any hand-written
+step the text names asks: no splitting, so no shape can run unasked, and text
+is never denied. bash runs the lines before the bad one; zsh -c refuses an
+unclosed quote anywhere but runs the trailing-backslash forms.
 """
 
 from __future__ import annotations
@@ -29,7 +36,7 @@ def repo(tmp_path):
     "gh pr create --fill\necho '",
     f"git push --force origin {BRANCH}\necho '",
     "git rebase --onto main a b\necho '",
-    # shapes the coarse split alone missed (T1045 review): a continuation, a redirect first, a -c string, a quoted ;
+    # a continuation, a redirect first, a -c string, a quoted ; (the lenient reading keeps them exact)
     "gh pr \\\nmerge 1\necho '",
     "gh \\\npr merge 1 \\",
     "2>/dev/null gh pr merge 5\necho '",
@@ -42,7 +49,7 @@ def repo(tmp_path):
     "sh -c 'gh pr merge 1'\necho '",
     'bash -c "gh pr merge 1" \\',
     "X='a;b' gh pr merge 1\necho '",
-    # a heredoc the stripper matched, or a here-string, does not stop the line reading
+    # a heredoc the stripper matched, or a here-string, does not cut the lenient reading short
     "cat <<EOF\nbody\nEOF\ngh pr merge 1\necho '",
     "cat <<<x\ngh pr merge 1\necho '",
     # a quote spanning lines: bash runs the step after it
@@ -53,6 +60,9 @@ def repo(tmp_path):
     # a trailing space and backslash adds no empty word to the step
     "rm AGENTS.md \\",
     f"git push -f origin {BRANCH} \\",
+    # a redirect first, on the line after a comment holding an apostrophe
+    "# it's\n2>&1 gh pr merge 1",
+    "echo ok # it's\n>&2 rm AGENTS.md",
 ])
 def test_an_unparseable_line_still_gets_its_deny(repo, cmd):
     assert guard._segments(cmd) is None, cmd              # the case this guards: the splitter gives up
@@ -89,11 +99,9 @@ def test_an_unparseable_line_with_no_hand_written_step_is_not_denied(repo, cmd):
     # bash runs these merges; no reading splits them right, so the text floor must ask
     "echo hi # it's \\\ngh pr merge 1",                        # a backslash does not continue a comment
     "echo $'it\\'s'\n>&2 gh pr merge 2",
-    "# it's\n2>&1 gh pr merge 1",
-    "echo ok # it's\n>&2 rm AGENTS.md",
 ])
-def test_a_step_only_the_coarse_split_finds_asks(repo, cmd):
-    """The coarse split cannot tell quoted text from a command, so what only it
-    finds asks (the owner looks) rather than denies (which would halt a run)."""
+def test_a_step_the_text_names_asks(repo, cmd):
+    """Text the lenient reading cannot place: a step it names asks (the owner
+    looks), never denies (a deny would halt a run on what may be text)."""
     assert guard._segments(cmd) is None, cmd
     assert guard.decide(cmd, cwd=repo, root=repo) == "ask", cmd

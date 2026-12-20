@@ -231,11 +231,11 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     if replaced:
         _WHY[0] = f"{replaced}{_DENY_TAIL}"
         return "deny"
-    # T1045: a line no reading parses whole may still hold a step only a coarse
-    # split sees (a quote spanning lines); it may also be quoted text: ask.
-    if verdict != "deny" and _segments(command) is None and _replaced(
-            command, verdict, cwd or os.getcwd(), _coarse_segments(command) + (_segments(command, lenient=True) or [])):
-        return _ask("a line the gate cannot parse holds what may be a hand-written step")
+    # T1045: a line the splitter cannot parse that the lenient reading did not
+    # deny may still run a step (a comment or `$'…'` holding an apostrophe
+    # misleads that reading); it may also be text. Any step named in it asks.
+    if verdict != "deny" and _segments(command) is None and _names_step(command):
+        return _ask("a line the gate cannot parse names a hand-written step")
     return verdict
 
 
@@ -476,7 +476,8 @@ def _shell_tokens(text: str, lenient: bool = False) -> list[tuple[str, bool, boo
 def _segments(command: str, lenient: bool = False) -> list[list[str]] | None:
     """The command's simple commands as bash and zsh split them (`;`, `&`,
     `|`, newline, parentheses), each a list of words with redirections and
-    heredoc bodies removed; None when it does not parse. Where the two shells
+    heredoc bodies removed; None when it does not parse, unless `lenient`
+    (T1045: see `_shell_tokens`). Where the two shells
     differ (`>&-x gh`: bash closes stdout and runs `x gh`, zsh writes a file
     named -x and runs `gh`), both readings are given."""
     tokens = _shell_tokens(_without_heredoc_bodies(command.replace("\\\n", "")), lenient)
@@ -612,34 +613,31 @@ def _before_unmatched_body(command: str) -> str:
     return command
 
 
-def _coarse_segments(command: str) -> list[list[str]]:
-    """T1045: a coarse split, for what the lenient reading cannot show (a
-    comment holding an apostrophe opens a "quote"): cut at every operator character, quotes and backslashes
-    dropped, plus each part after `<`/`>` without its first word (the
-    redirect's target). It cannot tell quoted text from a command, so what
-    only it finds asks, never denies."""
-    out: list[list[str]] = []
-    body_free = _without_heredoc_bodies(command).replace("\\\n", "")
-    parts = re.split(r"([;&|\n()<>])", re.sub(r"[\"'\\]", "", body_free))
-    for k in range(0, len(parts), 2):
-        words = parts[k].split()
-        out += [words] if words else []
-        if k and parts[k - 1] in "<>" and len(words) > 1:
-            out.append(words[1:])
-    return out
+# T1045: the hand-written steps `_replaced` denies, as text: on a line the
+# splitter cannot parse, any of them anywhere asks. No splitting and no
+# lead-word test, so no shape the readings above miss can run unasked.
+_NAMES_STEP = re.compile(
+    r"\bgh\b.*\bmerge|pulls/\S*/merge|mergePullRequest|enablePullRequestAutoMerge"
+    r"|\brm\b.*\bAGENTS\.md|\bgh\b.*\bpr\b.*\b(?:create|new)\b"
+    r"|\bpush\b.*(?:\s-\w*f|--force|\s\+)|\brebase\b.*--onto",
+    re.IGNORECASE | re.DOTALL)
 
 
-def _replaced(command: str, verdict: str | None, cwd: str, segments: list[list[str]] | None = None) -> str | None:
+def _names_step(command: str) -> bool:
+    return bool(_NAMES_STEP.search(re.sub(r"[\"'\\]", "", command)))
+
+
+def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
     """T1024: the deny reason when the command hand-writes a step a forge
     command does: `gh pr create`/`gh pr new`; a force push or `git rebase
     --onto` of a ticket branch; the forge CLI beside a `cd` (or from outside
     the project root); a ticket-branch push in a chain the gate asks on.
     T1027: `gh pr merge` and `rm AGENTS.md`. T1045: a line the splitter cannot
     parse is read leniently (an unclosed quote runs to the end), never as no
-    commands: bash still runs every line before the one it cannot finish.
-    `segments` overrides the reading."""
+    commands: bash still runs every line before the one it cannot finish."""
+    segments = _segments(command)
     if segments is None:
-        segments = _segments(command) or _segments(_before_unmatched_body(command), lenient=True) or []
+        segments = _segments(_before_unmatched_body(command), lenient=True) or []
     if any(_merges(w) for w in segments):
         return f"hand-written gh pr merge: {_MERGE}"
     if any(w[0] == "rm" and {x for x in w[1:] if x not in ("-f", "--")} in ({"AGENTS.md"}, {"./AGENTS.md"})
