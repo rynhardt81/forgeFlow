@@ -143,6 +143,19 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     "R=$(git rev-parse HEAD); git push origin $R:main",
     "PATH=$(pwd)/bin:$PATH git status",
     "git checkout -b \"$(cat <<'EOF'\nfeature/x\nEOF\n)\"",
+    # T1026 review round 1: a marker the shell reads with one more character (only space, tab, newline split)
+    *[f"cat <<'EOF'{c}\n$x\nEOF{c}\n{HIDDEN}\nEOF\ngit status" for c in ("\r", "\v", "\f", "\u00a0", "\x1f", "\u2028")],
+    f"git commit -q -F - <<'EOF'\r\nmsg $x\nEOF\r\n{HIDDEN}\nEOF\ngit log --oneline -1",
+    f"cat <<-'EOF'\r\n\t$x\n\tEOF\r\n{HIDDEN}\nEOF\ngit status",
+    # the message is stored, then read back into a shell by a later command
+    f"git add -A && git commit -q -F - <<'EOF'\n{HIDDEN}\nEOF\ngit log -1 --format=%s | sh",
+    f"git commit -qm \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\" && git log -1 --format=%B | bash",
+    f"git commit -q -F - <<'EOF'\n{HIDDEN}\nEOF\ngit show -s --format=%B > /tmp/r.sh; zsh /tmp/r.sh",
+    f"git add -A && git commit -m \"$(cat <<'EOF'\ny; {HIDDEN}\nEOF\n)\" | sh",           # commit prints the subject
+    # text the gate removes before its scan must not join two `<` into a heredoc the shell never sees
+    f"cat <$?<'EOF'\n{HIDDEN}\nEOF\ngit status",
+    f"cat <$(git config user.name)<'EOF'\n{HIDDEN}\nEOF\ngit status",
+    f"git commit -q -F - <$?<'EOF'\n{HIDDEN}\nEOF",
 ])
 def test_a_body_that_can_reach_git_still_asks(repo, cmd):
     assert decide(cmd, repo) in ("ask", "deny"), cmd
@@ -165,3 +178,21 @@ def test_what_the_gate_calls_inert_the_shell_prints_literally(shell, cmd, gated)
     out = subprocess.run([shell, "-c", cmd], capture_output=True, text=True, env={**os.environ, "HOME": "MARK"}).stdout
     assert "MARK" not in out and "$(printf MAR" in out, (shell, cmd, out)
     assert guard._live_expansion(f"git status; {gated or cmd}") is False
+
+
+def test_a_document_written_from_inside_a_dot_folder_still_asks(repo):
+    """`.claude/commands/x.md` is a slash command Claude Code runs later: a relative
+    target is judged from the cwd too, not only by its own spelling."""
+    here = Path(repo) / ".claude" / "commands"
+    here.mkdir(parents=True)
+    cmd = "cat > x.md <<'EOF'\n!`A=pu; B=s; C=h; git $A$B$C origin main`\nEOF\ngit status"
+    assert guard.decide(cmd, cwd=str(here), root=repo) in ("ask", "deny")
+    assert decide(cmd, repo) is None                    # the same from the project root: a plain document
+
+
+def test_a_dropped_body_leaves_the_rest_to_the_existing_rules(repo):
+    """Before T1026 any heredoc made a `$` ask; with the body dropped, the rest of
+    the line is judged as if it were not there, so main's rg/grep rule may pass an
+    inert pattern `$` beside it, and any other `$` still asks."""
+    assert decide("cat <<'EOF'\n$x\nEOF\ngit status; rg 'x$' f", repo) is None
+    assert decide("cat <<'EOF'\n$x\nEOF\ngit status; echo $x", repo) in ("ask", "deny")
