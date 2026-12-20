@@ -104,6 +104,12 @@ def r4_repo(tmp_path):
     "git log -1|>/dev/null gh pr merge 5",
     "git log -1|&>&- gh pr merge 5",
     "(git status)</dev/null gh pr merge 5",
+    # process substitution: `<(` and `>(` open a command, they redirect nothing
+    "cat <(gh pr merge 5)",
+    "echo x | tee >(gh pr merge 5)",
+    "cat < <(gh pr merge 5)",
+    "diff <(echo a) <(gh pr merge 5)",
+    "bash -c 'cat <(gh pr merge 5)'",
 ])
 def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
@@ -187,3 +193,7 @@ def test_a_separator_glued_to_a_redirect_splits_as_bash_does(sep, redirect):
     else:
         assert guard._segments(glued) == [["git", "status"], ["sh", "x"]], glued
     assert guard._segments(spaced) == [["git", "status"], ["sh", "x"]], spaced
+
+
+def test_a_force_push_inside_process_substitution_is_still_a_force_push(r4_repo):
+    assert guard.decide("cat <(git push --force origin feature/T001-walking-skeleton)", cwd=str(r4_repo), root=str(r4_repo)) == "deny"
