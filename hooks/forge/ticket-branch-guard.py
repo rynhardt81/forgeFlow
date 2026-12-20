@@ -395,11 +395,15 @@ def _without_heredoc_bodies(command: str) -> str:
 _OPERATOR = re.compile(r"&>>|&>\||>>&\||>>&|>>\||>&\||<<<|<\(|>\(|&>|>>|>&|<&|>\||<>|<<|&&|\|\||\|&|;;|[;&|<>()\n]")
 
 
+_OPERATOR_CHARS = frozenset(";&|<>()\n")
+
+
 def _shell_tokens(text: str) -> list[tuple[str, bool]] | None:
-    """`text` split as shlex (posix, no comments) splits it, each token with
-    whether it is an unquoted run of operator characters: a quoted or escaped
-    `">"` is a word (T1042: shlex drops the quotes, so it looked like `>`).
-    None for an unbalanced quote or a trailing backslash."""
+    """`text` split into words as bash splits them (no comments, no `$'…'`;
+    in double quotes `\\` escapes `\\ " $` and a backquote), each with whether it
+    is an unquoted run of operator characters: a quoted or escaped `">"` is a
+    word (T1042: shlex drops the quotes, so it looked like `>`). None for an
+    unbalanced quote or a trailing backslash."""
     tokens: list[tuple[str, bool]] = []
     word: list[str] | None = None
     i, n = 0, len(text)
@@ -448,8 +452,6 @@ def _shell_tokens(text: str) -> list[tuple[str, bool]] | None:
     return tokens
 
 
-_OPERATOR_CHARS = frozenset(";&|<>()\n")
-
 
 def _segments(command: str) -> list[list[str]] | None:
     """The command's simple commands as bash splits them (`;`, `&`, `|`,
@@ -458,10 +460,13 @@ def _segments(command: str) -> list[list[str]] | None:
     tokens = _shell_tokens(_without_heredoc_bodies(command.replace("\\\n", "")))
     if tokens is None:
         return None
-    segments, words, target = [], [], False
+    segments, words, target, last = [], [], False, ""
     for t, operator in tokens:
         if not operator:
-            if target:  # a redirection's file or descriptor
+            if target and last in (">&", "<&") and t.startswith("-") and len(t) > 1:
+                words.append(t[1:])  # bash ends a `>&`/`<&` target at `-`: `<&-gh` closes stdin, runs gh
+                target = False
+            elif target:  # a redirection's file or descriptor
                 target = False
             else:
                 words.append(t)
@@ -471,7 +476,7 @@ def _segments(command: str) -> list[list[str]] | None:
         target = False
         for op in _OPERATOR.findall(t):
             if ("<" in op or ">" in op) and not op.endswith("("):
-                target = True
+                target, last = True, op
                 if words and words[-1].isdigit():  # `2>&1`: the 2 is the descriptor
                     words.pop()
             else:  # a separator, or `<(`/`>(` opening a command: the next word is a command's
