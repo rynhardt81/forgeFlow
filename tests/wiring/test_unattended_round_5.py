@@ -177,6 +177,13 @@ def test_anything_but_the_exact_helper_still_counts_its_dollar(r4_repo, cmd):
 @pytest.mark.parametrize("sep", ["\n", ";", "&", "&&", "||", "|", "|&"])
 @pytest.mark.parametrize("redirect", ["<f.txt", ">/dev/null", ">&2", ">&-", ">>f.txt", "&>f.txt", ">|f.txt"])
 def test_a_separator_glued_to_a_redirect_splits_as_bash_does(sep, redirect):
-    """T1042: `git status;<f sh` is two commands, as `git status; <f sh` is."""
+    """T1042: `git status;<f sh` is two commands, as `git status; <f sh` is. But
+    `&` glued to `>` is bash's `&>` (and `&>>`): one command, its output redirected."""
     glued, spaced = f"git status{sep}{redirect} sh x", f"git status {sep} {redirect} sh x"
-    assert guard._segments(glued) == guard._segments(spaced) == [["git", "status"], ["sh", "x"]], glued
+    if sep == "&" and redirect.startswith(">&"):
+        pass  # `&>&2`: bash and zsh refuse the line (nothing runs), so no split to match
+    elif sep == "&" and redirect.startswith(">"):
+        assert guard._segments(glued) == [["git", "status", "sh", "x"]], glued
+    else:
+        assert guard._segments(glued) == [["git", "status"], ["sh", "x"]], glued
+    assert guard._segments(spaced) == [["git", "status"], ["sh", "x"]], spaced

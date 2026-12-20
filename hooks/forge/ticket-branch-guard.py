@@ -405,16 +405,24 @@ def _segments(command: str) -> list[list[str]] | None:
         if target:  # a redirection's file or descriptor
             target = False
         elif re.fullmatch(r"[;&|<>()\n]+", t):
-            if "<" in t or ">" in t:
-                target = True
-                if words and words[-1].isdigit():  # `2>&1`: the 2 is the descriptor
-                    words.pop()
-                continue
-            segments.append(words)
-            words = []
+            # T1042: shlex returns a run of these as one token (`\n<`, `;>&`,
+            # `|>`); bash reads the operators in it one by one.
+            for op in _OPERATOR.findall(t):
+                if "<" in op or ">" in op:
+                    target = True
+                    if words and words[-1].isdigit():  # `2>&1`: the 2 is the descriptor
+                        words.pop()
+                else:
+                    segments.append(words)
+                    words = []
         else:
             words.append(t)
     return [w for w in segments + [words] if w]
+
+
+# bash's and zsh's operators, longest first, as they read a run of punctuation
+# (zsh's `&>|` and `>>|` clobber; bash refuses both lines, so nothing runs).
+_OPERATOR = re.compile(r"&>>|&>\||>>\||<<<|&>|>>|>&|<&|>\||<>|<<|&&|\|\||\|&|;;|[;&|<>()\n]")
 
 
 def _push_shape(words: list[str], default: str) -> str | None:
