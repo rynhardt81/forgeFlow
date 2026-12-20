@@ -121,6 +121,17 @@ def r4_repo(tmp_path):
     'gh pr < "<(" merge 5',
     "gh pr >'&' merge 5",
     "gh pr <<< \\> merge 5",
+    # a redirect glued to a process substitution: the substitution is its file, the command inside runs
+    "echo hi ><(gh pr merge 5)",
+    "echo hi 2><(gh pr merge 5)",
+    "echo hi &><(gh pr merge 5)",
+    "cat <<<<(gh pr merge 5)",
+    "echo hi >><(gh pr merge 5)",
+    "echo hi <><(gh pr merge 5)",
+    "echo hi >|>(gh pr merge 5)",
+    "echo x >&>(gh pr merge 5)",
+    "echo hi <<(gh pr merge 5)",
+    "echo hi >>(gh pr merge 5)",
 ])
 def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
@@ -214,6 +225,7 @@ def test_a_force_push_inside_process_substitution_is_still_a_force_push(r4_repo)
     "git status\n</dev/null rm AGENTS.md",
     "git status;>/dev/null gh pr create --fill",
     "git status\n<f git push -f origin feature/T001-walking-skeleton",
+    "echo x >&>(rm AGENTS.md)",
 ])
 def test_the_other_hand_written_steps_are_denied_when_glued(r4_repo, cmd):
     """T1042: every _replaced check reads the same split (test the call site)."""
