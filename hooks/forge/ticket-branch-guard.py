@@ -740,9 +740,9 @@ def _without_inert_heredocs(text: str) -> str:
     if _rebinds(out) or re.search(r"[(){}]|\b(?:exec|do|done|then|fi|else|elif|esac|coproc)\b", _QUOTED.sub("", out)):
         return text
     # A written document is never read again in the command: its name appears
-    # once (the write, case ignored as macOS ignores it), and no glob or brace
-    # could name it either.
-    if written and (re.search(r"[*?\[{]", flat) or any(flat.count(posixpath.basename(t).lower()) != 1 for t in written)):
+    # once (the write, case ignored as macOS ignores it), and no glob could
+    # name it either (a brace is refused above).
+    if written and (re.search(r"[*?\[]", flat) or any(flat.count(posixpath.basename(t).lower()) != 1 for t in written)):
         return text
     return out
 

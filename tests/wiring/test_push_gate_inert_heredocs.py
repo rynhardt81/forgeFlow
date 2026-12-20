@@ -58,7 +58,7 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"eval \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\"",
     f"git rebase -x \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\" main",
     f"python3 - <<'EOF'\nimport os; os.system('{HIDDEN}')\nEOF\ngit status",  # python is not a reader
-    f"python3 - <<'EOF'\np = 'a.md'\nEOF\ngit status; echo $X",
+    "python3 - <<'EOF'\np = 'a.md'\nEOF\ngit status; echo $X",
     f"python3 /tmp/run.py <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     # the written file is run later in the command, by any name
     f"cat > /tmp/x.sh <<'EOF'\n{HIDDEN}\nEOF\nbash /tmp/x.sh; git status",
@@ -85,7 +85,7 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     # not a quoted heredoc, or not where bash reads one
     "cat <<EOF > /tmp/x.md\n$(id)\nEOF\ngit status",
     f"echo \"x; cat <<'EOF'\"\n{HIDDEN}\nEOF",                             # inside quotes
-    f"echo \"x; cat <<'EOF' \"\n{HIDDEN}\nEOF",
+    f"echo \"a\ncat <<'EOF'\nb\"; {HIDDEN}\nEOF",                          # a quote spanning lines
     f"git status # ; cat <<'EOF'\n{HIDDEN}\nEOF",                         # inside a comment
     f"cat <<'EOF'\nx\nEOF\n{HIDDEN}\nEOF",                                 # the body ends at the first EOF line
     f"cat <<'EOF'\nx\n\tEOF\nEOF\n{HIDDEN}",                              # without <<- a tabbed line is body
