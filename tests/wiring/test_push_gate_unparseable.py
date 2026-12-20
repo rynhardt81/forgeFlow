@@ -23,12 +23,25 @@ def repo(tmp_path):
 
 
 @pytest.mark.parametrize("cmd", [
-    "gh pr merge 1 \\",                                     # bash runs it, then waits on the continuation
+    "gh pr merge 1 \\",                                     # bash and zsh run it at end of input
     "gh pr merge 1\necho '",                                # bash runs the first line, then fails on the quote
     "rm AGENTS.md\necho '",
     "gh pr create --fill\necho '",
     f"git push --force origin {BRANCH}\necho '",
     "git rebase --onto main a b\necho '",
+    # shapes the coarse split alone missed (T1045 review): a continuation, a redirect first, a -c string, a quoted ;
+    "gh pr \\\nmerge 1\necho '",
+    "gh \\\npr merge 1 \\",
+    "2>/dev/null gh pr merge 5\necho '",
+    "</dev/null gh pr merge 5\necho '",
+    "2>/dev/null gh pr merge 1 \\",
+    ">x rm AGENTS.md\necho '",
+    ">x gh pr create --fill\necho '",
+    f">x git push --force origin {BRANCH}\necho '",
+    'bash -c "gh pr merge 1"\necho \'',
+    "sh -c 'gh pr merge 1'\necho '",
+    'bash -c "gh pr merge 1" \\',
+    "X='a;b' gh pr merge 1\necho '",
 ])
 def test_an_unparseable_line_still_gets_its_deny(repo, cmd):
     assert guard._segments(cmd) is None, cmd              # the case this guards: the splitter gives up
