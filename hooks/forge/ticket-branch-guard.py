@@ -745,7 +745,7 @@ def _without_inert_heredocs(text: str) -> str:
     # command, so quoted counts too).
     if bare is None or _rebinds(out) or re.search(r"[(){}]|\b(?:do|done|then|fi|else|elif|esac)\b", bare) \
             or re.search(r"\b(?:exec|coproc)\b", flat) or _ZSH_REBIND.search(flat) \
-            or any(x.lower() in _ASSIGNS_BY_NAME for w in _segments(out) or [["?"]] for x in w):
+            or any(_rebinding_word(x) for w in _segments(out) or [["?"]] for x in w):
         return text
     # A written document is never run: every other command is one that runs
     # no file, whatever it is named (`echo dm.x | rev | xargs perl` names none),
@@ -765,12 +765,18 @@ _NO_FILE_RUNNERS = {"echo", "ls", "head", "tail", "wc", "cat"}  # not cd: it mov
 # A name rebound by assignment, which _rebinds does not see: a subscripted
 # assignment (zsh `functions[cat]=sh`, `commands[cat]=/bin/sh`, bash
 # `BASH_CMDS[cat]=…`) or a search path in any case (`path=`, `fpath+=`).
-# Builtins that set a variable named in an argument (`printf -v 'functions[cat]' sh`)
-# or load code by name. Refused as any shell word, not only the first: a
-# prefix (`X=1 printf`, `noglob printf`, `time printf`, `! printf`) moves it.
-_ASSIGNS_BY_NAME = {"read", "printf", "print", "mapfile", "readarray", "getopts", "typeset", "declare", "local",
-                    "export", "readonly", "set", "unset", "let", "vared", "zparseopts", "autoload", "zmodload",
-                    "integer", "float", "getln", "pushln", "sysread", "zstat", "strftime", "?"}
+# A builtin that writes a variable by name (`printf -v 'functions[cat]' sh`,
+# `read -A path`, zsh's many more) needs that name as a word of its own, so
+# the name is refused, whichever builtin and prefix stand before it: any
+# subscripted name, and the parameters that pick which program a name runs.
+# Builtins that load code by name are refused as words too.
+_REBINDING_NAMES = {"path", "fpath", "cdpath", "commands", "functions", "aliases", "galiases", "saliases",
+                    "builtins", "bash_cmds", "bash_aliases", "autoload", "zmodload", "enable", "disable", "?"}
+
+
+def _rebinding_word(word: str) -> bool:
+    low = word.lower()
+    return bool(re.search(r"\w\[", word)) or low in _REBINDING_NAMES or low.startswith("dis_")
 _ZSH_REBIND = re.compile(r"(?<![\w$])(?:[a-z_]\w*\[[^\]]*\]|\w*path|functions|commands|\w*aliases|builtins|dis_\w+)\+?=")
 _GIT_READS = {"status", "add", "commit", "log", "diff", "show", "rev-parse", "checkout", "switch", "branch"}
 _GIT_READ_OPTS = {"--", "--oneline", "--stat", "--short", "--porcelain", "--cached", "--name-only",

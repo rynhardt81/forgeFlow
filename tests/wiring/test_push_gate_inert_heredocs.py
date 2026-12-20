@@ -81,6 +81,9 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"X=1 printf -v 'functions[cat]' sh; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"noglob printf -v 'functions[cat]' sh; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"! pri\"ntf\" -v 'functions[cat]' sh; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
+    f"zformat -a 'commands[cat]' : x:/bin/sh; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",   # any builtin, by its target
+    f"wait -p 'BASH_CMDS[cat]'; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
+    f"read -A path < /tmp/p.txt; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"\"typeset\" -A commands; read 'commands[cat]' < /tmp/sh.txt; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     # bash 3.2 reads a quote in the message as opening one: $( ) then ends later
     f"git commit -qm \"$(cat <<'EOF'\nit's\nEOF\n)\" && rg 'a)\" ; {HIDDEN} ; echo \\' f",
