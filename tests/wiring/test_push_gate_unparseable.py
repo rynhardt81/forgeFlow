@@ -86,6 +86,11 @@ def test_an_unparseable_line_with_no_hand_written_step_is_not_denied(repo, cmd):
     "echo $'it\\'s'\necho 'a|gh pr merge 2'",
     # after a $'…' the reading is uncertain, but bash runs this merge: it must at least ask
     "echo $'it\\'s'\nX=\"a;b\" gh pr merge 1\necho \"",
+    # bash runs these merges; no reading splits them right, so the text floor must ask
+    "echo hi # it's \\\ngh pr merge 1",                        # a backslash does not continue a comment
+    "echo $'it\\'s'\n>&2 gh pr merge 2",
+    "# it's\n2>&1 gh pr merge 1",
+    "echo ok # it's\n>&2 rm AGENTS.md",
 ])
 def test_a_step_only_the_coarse_split_finds_asks(repo, cmd):
     """The coarse split cannot tell quoted text from a command, so what only it
