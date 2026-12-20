@@ -76,7 +76,11 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\nrg --pre /tmp/x.md y .",                  # rg --pre runs a program
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncat /tmp/x.md > scripts/hooks/pre-commit; git commit -qm x",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncat /tmp/x.md &> scripts/hooks/pre-commit; git commit -qm x",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncat /tmp/x.md >&scripts/hooks/pre-commit; git commit -qm x",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncat /tmp/x.md <>scripts/hooks/pre-commit; git commit -qm x",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit diff --output=scripts/hooks/pre-commit; git commit -qm x",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit diff --outp=scripts/hooks/pre-commit; git commit -qm x",
+    f"cat > x.md <<'EOF'\n{HIDDEN}\nEOF\ngit add --chm=+x x.md && git checkout -- x.md",
     f"cat > x.md <<'EOF'\n{HIDDEN}\nEOF\ngit add --chmod=+x x.md && git checkout -- x.md",
     f"echo \\\"; (cat <<'EOF') | perl; echo \\\"\n`{HIDDEN}`\nEOF",                    # \" fakes quotes around ( )
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\nls /tmp | rg \"x.m?d\" | perl -ne 'system \"/bin/bash /tmp/$_\"'",

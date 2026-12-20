@@ -746,23 +746,28 @@ def _without_inert_heredocs(text: str) -> str:
     # no file, whatever it is named (`echo dm.x | rev | xargs perl` names none),
     # and no command but the writes sends output to a file (`cat doc > hook`).
     if written:
-        redirects = [t for t in re.findall(r"(?<!>)>>?(?!&)\s*(\S*)", bare) if t != "/dev/null"]
-        if len(redirects) != len(written) or not all(_runs_no_file(w) for w in _segments(out) or [["?"]]):
+        # Every output redirect writes a file (`>&name` too), but `N>&M` and /dev/null.
+        rest = re.sub(r"\d*>&(?:\d+|-)(?![^\s;&|<>()])|\d*>>?\s*/dev/null(?![^\s;&|<>()])", " ", bare)
+        if len(re.findall(r"<>|>>|>", rest)) != len(written) or not all(_runs_no_file(w) for w in _segments(out) or [["?"]]):
             return text
     return out
 
 
 # Commands that read or print files and run none. git only as a plain
 # subcommand (no -c, -C or other global option, no difftool, alias or
-# submodule foreach), never writing a file of its choosing (--output) or
-# setting a mode (--chmod); a hook it runs lives at a fixed name, never a .md/.txt.
+# submodule foreach) with options from an exact list: git accepts any
+# unambiguous prefix of a long option (`--outp=` is --output, which writes
+# anywhere). A hook git runs lives at a fixed name, never a .md/.txt.
 _NO_FILE_RUNNERS = {"cd", "echo", "ls", "head", "tail", "wc", "cat"}
 _GIT_READS = {"status", "add", "commit", "log", "diff", "show", "rev-parse", "checkout", "switch", "branch"}
+_GIT_READ_OPTS = {"--", "--oneline", "--stat", "--short", "--porcelain", "--cached", "--name-only",
+                  "--name-status", "--quiet", "--all", "--no-edit", "--signoff"}
 
 
 def _runs_no_file(words: list[str]) -> bool:
     if words[0] == "git":
-        return words[1:2] != [] and words[1] in _GIT_READS and not any(w.startswith(("--output", "--chmod")) for w in words)
+        return words[1:2] != [] and words[1] in _GIT_READS and all(
+            not w.startswith("-") or w in _GIT_READ_OPTS or re.fullmatch(r"-[qAbmsaF0-9]+", w) for w in words[2:])
     return words[0] in _NO_FILE_RUNNERS or words[:2] == ["python3", ".claude/scripts/forge/forge.py"]
 
 
