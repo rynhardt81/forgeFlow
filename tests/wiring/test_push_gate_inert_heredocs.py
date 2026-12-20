@@ -171,6 +171,14 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat > /Users/x/notes.md <<'EOF'\n$x\nEOF\ngit status",
     # piped on with |& too
     f"cat <<'EOF' |& perl\n`{HIDDEN}`\nEOF\ngit status",
+    # round 2: text the gate rewrites before its scan must not forge an end line inside a body
+    f"cat > /tmp/a.md <<'EOF0'\nEOF$?\ncat > /tmp/b.md <<'Y'\nEOF0\n{HIDDEN}\nY",
+    f"cat > /tmp/a.md <<'EOF'\nEOF$?\ncat > /tmp/b.md <<'Y'\nEOF\n{HIDDEN}\nY",
+    f"cat > /tmp/a.md <<'EOF0'\nEOF$(git config user.name)\ncat > /tmp/b.md <<'Y'\nEOF0\n{HIDDEN}\nY",
+    f"cat > /tmp/a.md <<'EOF'\nf() {{ python3 .claude/scripts/forge/forge.py \"$@\"; }}EOF\ncat > /tmp/b.md <<'Y'\nEOF\n{HIDDEN}\nY",
+    f"cat <<'EOF$?'\nEOF0\ncat <<'B'\nEOF$?\n{HIDDEN}\nB\ngit status",
+    f"cat <<-'E'\n\tf() {{ python3 .claude/scripts/forge/forge.py \"$@\"; }}E\ncat <<'B'\nE\n{HIDDEN}\nB\ngit status",
+    f"git commit -q -F - <<'E0'\nE$?\ncat <<'B'\nE0\n{HIDDEN}\nB\n",
 ])
 def test_a_body_that_can_reach_git_still_asks(repo, cmd):
     assert decide(cmd, repo) in ("ask", "deny"), cmd
@@ -210,3 +218,11 @@ def test_a_dollar_outside_a_dropped_body_still_asks(repo):
     rg/grep pattern `$` main lets through asks there (rg can run a file: --pre)."""
     assert decide("cat <<'EOF'\n$x\nEOF\ngit status; rg 'x$' f", repo) in ("ask", "deny")
     assert decide("cat <<'EOF'\n$x\nEOF\ngit status; echo $x", repo) in ("ask", "deny")
+
+
+def test_a_document_through_a_symlink_into_a_dot_folder_still_asks(repo):
+    """The target's folder is resolved, not only the cwd: `notes -> .claude/commands`."""
+    (Path(repo) / ".claude" / "commands").mkdir(parents=True)
+    (Path(repo) / "notes").symlink_to(".claude/commands")
+    assert decide("cat > notes/x.md <<'E'\n!`$x`\nE\ngit status", repo) in ("ask", "deny")
+    assert decide("cat > x.md <<'E'\n!`$x`\nE\ngit status", repo) is None
