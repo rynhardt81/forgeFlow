@@ -81,6 +81,7 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncat /tmp/x.md <>scripts/hooks/pre-commit; git commit -qm x",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncd scripts/hooks && cat /tmp/x.md >&1\"pre-commit\"; git commit -qm x",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncat /tmp/x.md > /dev/null\"x\"; git status",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\necho \\\\\n> scripts/hooks/pre-commit cat /tmp/x.md; git commit -qm x",  # \\ then newline
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit diff --output=scripts/hooks/pre-commit; git commit -qm x",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit diff --outp=scripts/hooks/pre-commit; git commit -qm x",
     f"cat > x.md <<'EOF'\n{HIDDEN}\nEOF\ngit add --chm=+x x.md && git checkout -- x.md",

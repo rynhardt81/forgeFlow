@@ -733,6 +733,8 @@ def _without_inert_heredocs(text: str) -> str:
         view.append(text[last:a] + put)
         last = b
     out = "".join(view + [text[last:]])
+    if "\\\n" in out:  # a line continuation, or `\\` then a newline: the helpers below join them alike
+        return text
     bare = _outside_quotes(out)
     flat = re.sub(r"['\"\\]", "", out).lower()
     # The reader's output goes where the segment's own operator says: not from
