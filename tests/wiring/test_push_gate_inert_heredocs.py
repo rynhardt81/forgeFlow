@@ -179,6 +179,14 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat <<'EOF$?'\nEOF0\ncat <<'B'\nEOF$?\n{HIDDEN}\nB\ngit status",
     f"cat <<-'E'\n\tf() {{ python3 .claude/scripts/forge/forge.py \"$@\"; }}E\ncat <<'B'\nE\n{HIDDEN}\nB\ngit status",
     f"git commit -q -F - <<'E0'\nE$?\ncat <<'B'\nE0\n{HIDDEN}\nB\n",
+    f"cat <<$?'EOF'\nx\nEOF\ncat <<'Y'\n$?EOF\n{HIDDEN}\nY\ngit status",               # any rewrite value can be forged
+    # a `<<` left in the line (quoted, escaped, <<<) makes the body-stripping word reader drop what follows
+    f"git commit -q -F - <<'A'\n{HIDDEN}\nA\necho \\<<ls\ngit log -1 --format=%B | sh\nls",
+    f"cat > /tmp/x.md <<'A'\n{HIDDEN}\nA\necho \"<<git x\"\nsh /tmp/x.md\ngit status --short",
+    f"cat > /tmp/x.md <<'A'\n{HIDDEN}\nA\necho '<<ls x'\nsh /tmp/x.md\nls",
+    f"cat > /tmp/x.md <<'A'\n{HIDDEN}\nA\ncat <<<ls\nsh /tmp/x.md\nls",
+    # a character the shell and shlex split differently: bash writes a file named "\r1"
+    f"cat > /tmp/x.md <<'A'\n{HIDDEN}\nA\ngit show >&\r1",
 ])
 def test_a_body_that_can_reach_git_still_asks(repo, cmd):
     assert decide(cmd, repo) in ("ask", "deny"), cmd
@@ -226,3 +234,12 @@ def test_a_document_through_a_symlink_into_a_dot_folder_still_asks(repo):
     (Path(repo) / "notes").symlink_to(".claude/commands")
     assert decide("cat > notes/x.md <<'E'\n!`$x`\nE\ngit status", repo) in ("ask", "deny")
     assert decide("cat > x.md <<'E'\n!`$x`\nE\ngit status", repo) is None
+
+
+def test_a_document_from_a_symlinked_dot_folder_cwd_still_asks(repo, tmp_path):
+    """`.claude` linked to a plain folder: Claude Code still reads it as .claude."""
+    plain = tmp_path / "shared"
+    plain.mkdir()
+    (Path(repo) / ".claude").symlink_to(plain)
+    cmd = "cat > x.md <<'EOF'\n!`$x`\nEOF\ngit status"
+    assert guard.decide(cmd, cwd=str(Path(repo) / ".claude"), root=repo) in ("ask", "deny")
