@@ -95,6 +95,15 @@ def r4_repo(tmp_path):
     "GH pr merge 3",                                   # macOS runs it as gh
     "gh api -XPUT repos/o/r/pulls/3/merge",
     "gh api -fmerge_method=squash -X PUT repos/o/r/pulls/3/merge",
+    # T1042: a separator glued to the redirect after it (shlex lexes `\n<` as one token)
+    "git status\n</dev/null gh pr merge 5 --squash",
+    "git status;</dev/null gh pr merge 5",
+    "git status&</dev/null gh pr merge 5",
+    "git status&&>/dev/null gh pr merge 5",
+    "git status||>&2 gh pr merge 5",
+    "git log -1|>/dev/null gh pr merge 5",
+    "git log -1|&>&- gh pr merge 5",
+    "(git status)</dev/null gh pr merge 5",
 ])
 def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
@@ -163,3 +172,11 @@ def test_the_forge_helper_passes_under_any_name(r4_repo):
 ])
 def test_anything_but_the_exact_helper_still_counts_its_dollar(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "ask", cmd
+
+
+@pytest.mark.parametrize("sep", ["\n", ";", "&", "&&", "||", "|", "|&"])
+@pytest.mark.parametrize("redirect", ["<f.txt", ">/dev/null", ">&2", ">&-", ">>f.txt", "&>f.txt", ">|f.txt"])
+def test_a_separator_glued_to_a_redirect_splits_as_bash_does(sep, redirect):
+    """T1042: `git status;<f sh` is two commands, as `git status; <f sh` is."""
+    glued, spaced = f"git status{sep}{redirect} sh x", f"git status {sep} {redirect} sh x"
+    assert guard._segments(glued) == guard._segments(spaced) == [["git", "status"], ["sh", "x"]], glued
