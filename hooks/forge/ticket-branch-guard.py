@@ -398,31 +398,34 @@ _OPERATOR = re.compile(r"&>>|&>\||>>&\||>>&|>>\||>&\||<<<|<\(|>\(|&>|>>|>&|<&|>\
 _OPERATOR_CHARS = frozenset(";&|<>()\n")
 
 
-def _shell_tokens(text: str) -> list[tuple[str, bool]] | None:
+def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
     """`text` split into words as bash splits them (no comments, no `$'…'`;
     in double quotes `\\` escapes `\\ " $` and a backquote), each with whether it
-    is an unquoted run of operator characters: a quoted or escaped `">"` is a
-    word (T1042: shlex drops the quotes, so it looked like `>`). None for an
-    unbalanced quote or a trailing backslash."""
-    tokens: list[tuple[str, bool]] = []
+    is an unquoted run of operator characters (a quoted or escaped `">"` is a
+    word; T1042: shlex drops the quotes, so it looked like `>`) and whether a
+    word starts with an unquoted `-`. None for an unbalanced quote or a
+    trailing backslash."""
+    tokens: list[tuple[str, bool, bool]] = []
     word: list[str] | None = None
+    dash = False
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
         if ch in " \t\r" or ch in _OPERATOR_CHARS:
             if word is not None:
-                tokens.append(("".join(word), False))
+                tokens.append(("".join(word), False, dash))
                 word = None
             if ch in _OPERATOR_CHARS:
                 j = i
                 while j < n and text[j] in _OPERATOR_CHARS:
                     j += 1
-                tokens.append((text[i:j], True))
+                tokens.append((text[i:j], True, False))
                 i = j
                 continue
             i += 1
             continue
-        word = [] if word is None else word
+        if word is None:
+            word, dash = [], ch == "-"
         if ch == "\\":
             if i + 1 == n:
                 return None
@@ -448,7 +451,7 @@ def _shell_tokens(text: str) -> list[tuple[str, bool]] | None:
             word.append(ch)
             i += 1
     if word is not None:
-        tokens.append(("".join(word), False))
+        tokens.append(("".join(word), False, dash))
     return tokens
 
 
@@ -461,9 +464,9 @@ def _segments(command: str) -> list[list[str]] | None:
     if tokens is None:
         return None
     segments, words, target, last = [], [], False, ""
-    for t, operator in tokens:
+    for t, operator, dash in tokens:
         if not operator:
-            if target and last in (">&", "<&") and t.startswith("-") and len(t) > 1:
+            if target and last in (">&", "<&") and dash and len(t) > 1:
                 words.append(t[1:])  # bash ends a `>&`/`<&` target at `-`: `<&-gh` closes stdin, runs gh
                 target = False
             elif target:  # a redirection's file or descriptor
