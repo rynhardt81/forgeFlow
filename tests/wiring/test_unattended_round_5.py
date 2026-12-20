@@ -95,6 +95,64 @@ def r4_repo(tmp_path):
     "GH pr merge 3",                                   # macOS runs it as gh
     "gh api -XPUT repos/o/r/pulls/3/merge",
     "gh api -fmerge_method=squash -X PUT repos/o/r/pulls/3/merge",
+    # T1042: a separator glued to the redirect after it (shlex lexes `\n<` as one token)
+    "git status\n</dev/null gh pr merge 5 --squash",
+    "git status;</dev/null gh pr merge 5",
+    "git status&</dev/null gh pr merge 5",
+    "git status&&>/dev/null gh pr merge 5",
+    "git status||>&2 gh pr merge 5",
+    "git log -1|>/dev/null gh pr merge 5",
+    "git log -1|&>&- gh pr merge 5",
+    "(git status)</dev/null gh pr merge 5",
+    # process substitution: `<(` and `>(` open a command, they redirect nothing
+    "cat <(gh pr merge 5)",
+    "echo x | tee >(gh pr merge 5)",
+    "cat < <(gh pr merge 5)",
+    "diff <(echo a) <(gh pr merge 5)",
+    "bash -c 'cat <(gh pr merge 5)'",
+    # a redirect mid-command keeps it one command: each operator read whole
+    "gh pr >&2 merge 5",
+    "gh pr <&0 merge 5",
+    "gh pr >|f merge 5",
+    "gh pr >>|f merge 5",
+    # quoted or escaped punctuation is a word (a redirect's file, a here-string), never an operator
+    'gh pr <<< ">" merge 5',
+    'gh pr > "|" merge 5',
+    'gh pr < "<(" merge 5',
+    "gh pr >'&' merge 5",
+    "gh pr <<< \\> merge 5",
+    # a redirect glued to a process substitution: the substitution is its file, the command inside runs
+    "echo hi ><(gh pr merge 5)",
+    "echo hi 2><(gh pr merge 5)",
+    "echo hi &><(gh pr merge 5)",
+    "cat <<<<(gh pr merge 5)",
+    "echo hi >><(gh pr merge 5)",
+    "echo hi <><(gh pr merge 5)",
+    "echo hi >|>(gh pr merge 5)",
+    "echo x >&>(gh pr merge 5)",
+    "echo hi <<(gh pr merge 5)",
+    "echo hi >>(gh pr merge 5)",
+    "git status 2>>(gh pr merge 5 --squash)",
+    "git status &>>(gh pr merge 5 --squash)",
+    # bash ends a `<&`/`>&` target at `-`: `<&-gh` closes stdin and runs gh
+    "git status; <&-gh pr merge 1",
+    "git status && >&-gh pr merge 1",
+    "2>&-gh pr merge 1",
+    ">& -gh pr merge 1",
+    "x=1 <&-gh pr merge 1",
+    "<&-bash -c 'gh pr merge 1'",
+    # only an unquoted `-` closes: a quoted or escaped `-log` is the redirect's file
+    'gh pr >&"-log" merge 5',
+    "gh pr >&\\-log merge 5",
+    "gh pr >&'-' merge 5",
+    # zsh never ends the target at `-`: `>&-x` writes a file named -x, and what follows runs
+    ">&-x gh pr merge 1",
+    "2>&-1 gh pr merge 1",
+    ">& -1 gh pr merge 1",
+    "git status; >&-x gh pr merge 1",
+    ">&'-'x gh pr merge 1",
+    "git status >>>(gh pr merge 5)",
+    "git status 2>&>(gh pr merge 5)",
 ])
 def test_the_builds_own_merge_is_denied_naming_the_reason(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
@@ -163,3 +221,50 @@ def test_the_forge_helper_passes_under_any_name(r4_repo):
 ])
 def test_anything_but_the_exact_helper_still_counts_its_dollar(r4_repo, cmd):
     assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "ask", cmd
+
+
+@pytest.mark.parametrize("sep", ["\n", ";", "&", "&&", "||", "|", "|&"])
+@pytest.mark.parametrize("redirect", ["<f.txt", ">/dev/null", ">&2", ">&-", ">>f.txt", "&>f.txt", ">|f.txt"])
+def test_a_separator_glued_to_a_redirect_splits_as_bash_does(sep, redirect):
+    """T1042: `git status;<f sh` is two commands, as `git status; <f sh` is. But
+    `&` glued to `>` is bash's `&>` (and `&>>`): one command, its output redirected."""
+    glued, spaced = f"git status{sep}{redirect} sh x", f"git status {sep} {redirect} sh x"
+    if sep == "&" and redirect.startswith(">&"):
+        pass  # `&>&2`: bash and zsh refuse the line (nothing runs), so no split to match
+    elif sep == "&" and redirect.startswith(">"):
+        assert guard._segments(glued) == [["git", "status", "sh", "x"]], glued
+    else:
+        assert guard._segments(glued) == [["git", "status"], ["sh", "x"]], glued
+    assert guard._segments(spaced) == [["git", "status"], ["sh", "x"]], spaced
+
+
+def test_a_force_push_inside_process_substitution_is_still_a_force_push(r4_repo):
+    assert guard.decide("cat <(git push --force origin feature/T001-walking-skeleton)", cwd=str(r4_repo), root=str(r4_repo)) == "deny"
+
+
+@pytest.mark.parametrize("cmd", [
+    "git status\n</dev/null rm AGENTS.md",
+    "git status;>/dev/null gh pr create --fill",
+    "git status\n<f git push -f origin feature/T001-walking-skeleton",
+    "echo x >&>(rm AGENTS.md)",
+    "git status >>(rm AGENTS.md)",
+    "<&-rm AGENTS.md",
+    ">&-x rm AGENTS.md",
+])
+def test_the_other_hand_written_steps_are_denied_when_glued(r4_repo, cmd):
+    """T1042: every _replaced check reads the same split (test the call site)."""
+    assert guard.decide(cmd, cwd=str(r4_repo), root=str(r4_repo)) == "deny", cmd
+
+
+@pytest.mark.parametrize("cmd,want", [
+    ('echo ">" ";" "|" x', [["echo", ">", ";", "|", "x"]]),
+    ("echo \\; x; ls", [["echo", ";", "x"], ["ls"]]),
+    ("echo 'a|b' | wc", [["echo", "a|b"], ["wc"]]),
+    ('echo "a\\"b" ; ls', [["echo", 'a"b'], ["ls"]]),
+])
+def test_quoted_punctuation_is_a_word(cmd, want):
+    assert guard._segments(cmd) == want, cmd
+
+
+def test_an_unbalanced_quote_does_not_parse():
+    assert guard._segments("echo 'a") is None and guard._segments('echo "a') is None

@@ -389,31 +389,109 @@ def _without_heredoc_bodies(command: str) -> str:
     return "\n".join(kept)
 
 
+# bash's and zsh's operators, longest first, as they read a run of punctuation:
+# zsh's `&>|`, `>>|`, `>>&`, `>&|` clobber or append (bash refuses those lines,
+# so nothing runs), and `<(`/`>(` open a process substitution, a command.
+_OPERATOR = re.compile(r"&>>|&>\||>>&\||>>&|>>\||>&\||<<<|<\(|>\(|&>|>>|>&|<&|>\||<>|<<|&&|\|\||\|&|;;|[;&|<>()\n]")
+
+
+_OPERATOR_CHARS = frozenset(";&|<>()\n")
+
+
+def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
+    """`text` split into words as bash splits them (no comments, no `$'…'`;
+    in double quotes `\\` escapes `\\ " $` and a backquote), each with whether it
+    is an unquoted run of operator characters (a quoted or escaped `">"` is a
+    word; T1042: shlex drops the quotes, so it looked like `>`) and whether a
+    word starts with an unquoted `-`. None for an unbalanced quote or a
+    trailing backslash."""
+    tokens: list[tuple[str, bool, bool]] = []
+    word: list[str] | None = None
+    dash = False
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in " \t\r" or ch in _OPERATOR_CHARS:
+            if word is not None:
+                tokens.append(("".join(word), False, dash))
+                word = None
+            if ch in _OPERATOR_CHARS:
+                j = i
+                while j < n and text[j] in _OPERATOR_CHARS:
+                    j += 1
+                tokens.append((text[i:j], True, False))
+                i = j
+                continue
+            i += 1
+            continue
+        if word is None:
+            word, dash = [], ch == "-"
+        if ch == "\\":
+            if i + 1 == n:
+                return None
+            word.append(text[i + 1])
+            i += 2
+        elif ch == "'":
+            j = text.find("'", i + 1)
+            if j < 0:
+                return None
+            word.append(text[i + 1:j])
+            i = j + 1
+        elif ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\" and i + 1 < n and text[i + 1] in '\\"$`':
+                    i += 1
+                word.append(text[i])
+                i += 1
+            if i == n:
+                return None
+            i += 1
+        else:
+            word.append(ch)
+            i += 1
+    if word is not None:
+        tokens.append(("".join(word), False, dash))
+    return tokens
+
+
+
 def _segments(command: str) -> list[list[str]] | None:
-    """The command's simple commands as bash splits them (`;`, `&`, `|`,
-    newline, parentheses), each a list of words with redirections and
-    heredoc bodies removed; None when it does not parse."""
-    try:
-        lexer = shlex.shlex(_without_heredoc_bodies(command.replace("\\\n", "")), posix=True,
-                            punctuation_chars=";&|<>()\n")
-        lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
-        tokens = list(lexer)
-    except ValueError:
+    """The command's simple commands as bash and zsh split them (`;`, `&`,
+    `|`, newline, parentheses), each a list of words with redirections and
+    heredoc bodies removed; None when it does not parse. Where the two shells
+    differ (`>&-x gh`: bash closes stdout and runs `x gh`, zsh writes a file
+    named -x and runs `gh`), both readings are given."""
+    tokens = _shell_tokens(_without_heredoc_bodies(command.replace("\\\n", "")))
+    if tokens is None:
         return None
-    segments, words, target = [], [], False
-    for t in tokens:
-        if target:  # a redirection's file or descriptor
-            target = False
-        elif re.fullmatch(r"[;&|<>()\n]+", t):
-            if "<" in t or ">" in t:
-                target = True
+    bash, zsh = _split(tokens, True), _split(tokens, False)
+    return bash + [w for w in zsh if w not in bash]
+
+
+def _split(tokens: list[tuple[str, bool, bool]], bash: bool) -> list[list[str]]:
+    segments, words, target, last = [], [], False, ""
+    for t, operator, dash in tokens:
+        if not operator:
+            if bash and target and last in (">&", "<&") and dash and len(t) > 1:
+                words.append(t[1:])  # bash ends a `>&`/`<&` target at an unquoted `-`: `<&-gh` runs gh
+                target = False
+            elif target:  # a redirection's file or descriptor
+                target = False
+            else:
+                words.append(t)
+            continue
+        # T1042: a run of operator characters is read as bash's operators one
+        # by one (`\n<`, `;>&`, `|>`, `<(`), never as one redirect.
+        target = False
+        for op in _OPERATOR.findall(t):
+            if ("<" in op or ">" in op) and not op.endswith("("):
+                target, last = True, op
                 if words and words[-1].isdigit():  # `2>&1`: the 2 is the descriptor
                     words.pop()
-                continue
-            segments.append(words)
-            words = []
-        else:
-            words.append(t)
+            else:  # a separator, or `<(`/`>(` opening a command: the next word is a command's
+                segments.append(words)
+                words, target = [], False
     return [w for w in segments + [words] if w]
 
 
