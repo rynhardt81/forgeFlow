@@ -42,6 +42,9 @@ def repo(tmp_path):
     "sh -c 'gh pr merge 1'\necho '",
     'bash -c "gh pr merge 1" \\',
     "X='a;b' gh pr merge 1\necho '",
+    # a quote spanning lines: no line parses alone, so only the coarse split sees the step
+    "echo 'a\nb'; gh pr merge 1\necho 'x",
+    "echo 'a\nb'; 2>/dev/null gh pr merge 1\necho 'x",
 ])
 def test_an_unparseable_line_still_gets_its_deny(repo, cmd):
     assert guard._segments(cmd) is None, cmd              # the case this guards: the splitter gives up
