@@ -4,7 +4,7 @@ The push gate asks on "a $ or backtick that can expand, in a command that
 runs git". A quoted heredoc (`<<'X'`, `<<"X"`, `<<\\X`) is literal text, so
 its body leaves that check when what reads it only takes it as text: git
 commit's message from stdin, cat printing it, or cat writing it to a .md or
-.txt file the command never names again. The commit message
+.txt file beside only commands that run no file. The commit message
 `-m "$(cat <<'X' … X)"` of a plain git commit is the same. Each widened
 shape has a risky twin that still asks; each check has a twin that only it
 stops (`HIDDEN` holds no word `sh`, so no other check catches it by luck).
@@ -70,6 +70,12 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/X.MD; git status",       # macOS ignores case
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\necho \\\"; /bin/bash /tmp/x.{{md,}}; echo \"a\"",  # \" fakes a quote
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\necho dm.x/pmt/ | rev | xargs perl",      # a name no count sees
+    f"cat > scripts/hooks/pre-commit <<'EOF'\n{HIDDEN}\nEOF\ngit commit -qm x",        # git runs a hook: .md/.txt only
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit -c core.pager=/tmp/x.md log",         # git only as a plain subcommand
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit difftool -x /tmp/x.md",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\nrg --pre /tmp/x.md y .",                  # rg --pre runs a program
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\nrg -z y /tmp",
+    f"echo \\\"; (cat <<'EOF') | perl; echo \"a\"\n`{HIDDEN}`\nEOF",                    # \" fakes a quote around ( )
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\nls /tmp | rg \"x.m?d\" | perl -ne 'system \"/bin/bash /tmp/$_\"'",
     # the output goes on from a group, loop or if, or stdout was moved
     f"\"exec\" > /tmp/x.pl; cat <<'EOF'\n`{HIDDEN}`\nEOF\nperl /tmp/x.pl; git status",

@@ -53,9 +53,9 @@ string when it is an argument of rg or grep whose output reaches only
 programs that read text; every other `$` counts, since git -c alias, rebase
 -x, trap, let and a zsh glob qualifier all run a quoted string as code;
 T1026: nor one in a quoted heredoc's body that git commit reads as its
-message, cat prints, or cat writes to a .md/.txt file the command never
-names again, or in git commit's `-m "$(cat <<'X' … X)"`; not when the
-command pipes it on or rebinds a name), a `git config` write other than exactly `git config forge.<key> <value>`
+message, cat prints, or cat writes to a .md/.txt file beside only commands
+that run no file, or in git commit's `-m "$(cat <<'X' … X)"`; not when the
+command pipes it on, groups, loops, runs exec or rebinds a name), a `git config` write other than exactly `git config forge.<key> <value>`
 (T1022; the value holds no `$`, quote, backtick or operator, and a
 forge.check.* value is a test or typecheck runner with plain words, starting
 no program but a check tool, as the Stop hook runs it in a shell at every
@@ -608,11 +608,11 @@ def _inert_segment(segment: str, programs: set[str]) -> bool:
 # only when what reads it is one of these, as the whole simple command, not
 # piped on: git commit taking the message from stdin; cat printing it; cat
 # writing it to a .md or .txt file (a temp folder, or relative with no `..`
-# and no dot-folder) that nothing else in the command names. The commit
-# message `-m "$(cat <<'X' … X)"` of a plain git commit is the same text, held
-# in one argument. Not python or any other file cat writes: a program may run
-# that code later in the command, by a name no list can hold (`/bin/bash f`,
-# `make`, `bun test`), so those bodies keep asking.
+# and no dot-folder), when every other command in the line runs no file
+# (_runs_no_file). The commit message `-m "$(cat <<'X' … X)"` of a plain git
+# commit is the same text, held in one argument. Not python or any other file
+# cat writes: a program may run that code later in the command, by a name no
+# list can hold (`/bin/bash f`, `make`, `bun test`), so those bodies keep asking.
 _COMMIT_OPTS = r"(?: (?:-[qas]+|--quiet|--all|--signoff))*"
 _HEREDOC_MARK = re.compile(r"<<(-?)[ \t]*(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\"|\\([A-Za-z_]\w*))(?=[\s;&|<>()]|$)")
 _COMMIT_MSG = re.compile(r"-[qas]*m \"\$\(cat <<'([A-Za-z_]\w*)'\n(.*?)\n\1\n\)\"(?=[\s;&|)]|$)", re.DOTALL)
@@ -743,21 +743,24 @@ def _without_inert_heredocs(text: str) -> str:
             or re.search(r"\b(?:exec|coproc)\b", flat):
         return text
     # A written document is never run: every other command is one that runs
-    # no file, its name appears once, quoted or not (the write; case ignored,
-    # as macOS ignores it), and no glob could name it.
-    if written and (re.search(r"[*?\[]", flat) or any(flat.count(posixpath.basename(t).lower()) != 1 for t in written)
-                    or not all(_runs_no_file(w) for w in _segments(out) or [["?"]])):
+    # no file, whatever it is named (`echo dm.x | rev | xargs perl` names none).
+    if written and not all(_runs_no_file(w) for w in _segments(out) or [["?"]]):
         return text
     return out
 
 
-# Programs that read or print files and never run one (git's own ways to run
-# code, such as -c core.pager, need no heredoc and are judged as before).
-_NO_FILE_RUNNERS = {"git", "cd", "echo", "ls", "head", "tail", "wc", "rg", "grep", "cat"}
+# Commands that read or print files and run none. git only as a plain
+# subcommand (no -c, -C or other global option, no difftool, alias or
+# submodule foreach); a hook it runs lives at a fixed name, never a .md/.txt.
+_NO_FILE_RUNNERS = {"cd", "echo", "ls", "head", "tail", "wc", "cat"}
+_GIT_READS = {"status", "add", "commit", "log", "diff", "show", "rev-parse", "checkout", "switch", "branch"}
 
 
 def _runs_no_file(words: list[str]) -> bool:
-    return words[0] in _NO_FILE_RUNNERS or words[:2] == ["python3", ".claude/scripts/forge/forge.py"]
+    if words[0] in ("rg", "grep"):  # --pre runs a program on each file; -z/--search-zip runs a decompressor
+        return not any(w.startswith(("--pre", "--search-zip")) or re.fullmatch(r"-[A-Za-z]*z[A-Za-z]*", w) for w in words)
+    return words[0] in _NO_FILE_RUNNERS or (words[0] == "git" and words[1:2] and words[1] in _GIT_READS) \
+        or words[:2] == ["python3", ".claude/scripts/forge/forge.py"]
 
 
 def _outside_quotes(text: str) -> str | None:
