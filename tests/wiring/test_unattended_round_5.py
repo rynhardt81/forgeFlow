@@ -134,6 +134,13 @@ def r4_repo(tmp_path):
     "echo hi >>(gh pr merge 5)",
     "git status 2>>(gh pr merge 5 --squash)",
     "git status &>>(gh pr merge 5 --squash)",
+    # bash ends a `<&`/`>&` target at `-`: `<&-gh` closes stdin and runs gh
+    "git status; <&-gh pr merge 1",
+    "git status && >&-gh pr merge 1",
+    "2>&-gh pr merge 1",
+    ">& -gh pr merge 1",
+    "x=1 <&-gh pr merge 1",
+    "<&-bash -c 'gh pr merge 1'",
     "git status >>>(gh pr merge 5)",
     "git status 2>&>(gh pr merge 5)",
 ])
@@ -231,6 +238,7 @@ def test_a_force_push_inside_process_substitution_is_still_a_force_push(r4_repo)
     "git status\n<f git push -f origin feature/T001-walking-skeleton",
     "echo x >&>(rm AGENTS.md)",
     "git status >>(rm AGENTS.md)",
+    "<&-rm AGENTS.md",
 ])
 def test_the_other_hand_written_steps_are_denied_when_glued(r4_repo, cmd):
     """T1042: every _replaced check reads the same split (test the call site)."""
