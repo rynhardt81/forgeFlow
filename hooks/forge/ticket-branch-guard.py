@@ -395,37 +395,89 @@ def _without_heredoc_bodies(command: str) -> str:
 _OPERATOR = re.compile(r"&>>|&>\||>>&\||>>&|>>\||>&\||<<<|<\(|>\(|&>|>>|>&|<&|>\||<>|<<|&&|\|\||\|&|;;|[;&|<>()\n]")
 
 
+def _shell_tokens(text: str) -> list[tuple[str, bool]] | None:
+    """`text` split as shlex (posix, no comments) splits it, each token with
+    whether it is an unquoted run of operator characters: a quoted or escaped
+    `">"` is a word (T1042: shlex drops the quotes, so it looked like `>`).
+    None for an unbalanced quote or a trailing backslash."""
+    tokens: list[tuple[str, bool]] = []
+    word: list[str] | None = None
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in " \t\r" or ch in _OPERATOR_CHARS:
+            if word is not None:
+                tokens.append(("".join(word), False))
+                word = None
+            if ch in _OPERATOR_CHARS:
+                j = i
+                while j < n and text[j] in _OPERATOR_CHARS:
+                    j += 1
+                tokens.append((text[i:j], True))
+                i = j
+                continue
+            i += 1
+            continue
+        word = [] if word is None else word
+        if ch == "\\":
+            if i + 1 == n:
+                return None
+            word.append(text[i + 1])
+            i += 2
+        elif ch == "'":
+            j = text.find("'", i + 1)
+            if j < 0:
+                return None
+            word.append(text[i + 1:j])
+            i = j + 1
+        elif ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\" and i + 1 < n and text[i + 1] in '\\"$`':
+                    i += 1
+                word.append(text[i])
+                i += 1
+            if i == n:
+                return None
+            i += 1
+        else:
+            word.append(ch)
+            i += 1
+    if word is not None:
+        tokens.append(("".join(word), False))
+    return tokens
+
+
+_OPERATOR_CHARS = frozenset(";&|<>()\n")
+
+
 def _segments(command: str) -> list[list[str]] | None:
     """The command's simple commands as bash splits them (`;`, `&`, `|`,
     newline, parentheses), each a list of words with redirections and
     heredoc bodies removed; None when it does not parse."""
-    try:
-        lexer = shlex.shlex(_without_heredoc_bodies(command.replace("\\\n", "")), posix=True,
-                            punctuation_chars=";&|<>()\n")
-        lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
-        tokens = list(lexer)
-    except ValueError:
+    tokens = _shell_tokens(_without_heredoc_bodies(command.replace("\\\n", "")))
+    if tokens is None:
         return None
     segments, words, target = [], [], False
-    for t in tokens:
-        if target and not re.fullmatch(r"[;&|<>()\n]+", t):  # a redirection's file or descriptor
-            target = False
-        elif re.fullmatch(r"[;&|<>()\n]+", t):
-            # T1042: shlex returns a run of these as one token (`\n<`, `;>&`,
-            # `|>`, `<(`); bash reads the operators in it one by one.
-            target = False
-            for op in _OPERATOR.findall(t):
-                if ("<" in op or ">" in op) and not op.endswith("("):
-                    target = True
-                    if words and words[-1].isdigit():  # `2>&1`: the 2 is the descriptor
-                        words.pop()
-                else:
-                    segments.append(words)
-                    words = []
-        else:
-            words.append(t)
+    for t, operator in tokens:
+        if not operator:
+            if target:  # a redirection's file or descriptor
+                target = False
+            else:
+                words.append(t)
+            continue
+        # T1042: a run of operator characters is read as bash's operators one
+        # by one (`\n<`, `;>&`, `|>`, `<(`), never as one redirect.
+        target = False
+        for op in _OPERATOR.findall(t):
+            if ("<" in op or ">" in op) and not op.endswith("("):
+                target = True
+                if words and words[-1].isdigit():  # `2>&1`: the 2 is the descriptor
+                    words.pop()
+            else:  # a separator, or `<(`/`>(` opening a command
+                segments.append(words)
+                words = []
     return [w for w in segments + [words] if w]
-
 
 
 def _push_shape(words: list[str], default: str) -> str | None:
