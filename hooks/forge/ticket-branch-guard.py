@@ -877,10 +877,12 @@ def _live_expansion(command: str, cwd: str = "") -> bool:
     `<(`/`>(` or an unbalanced quote."""
     # The heredoc cut reads the command as written, before any rewrite: a
     # rewritten `$?` or `$(git config K)` could forge a marker or an end line
-    # (`<<$?'EOF'`, `EOF$?`). The rewrites then apply to what is left.
+    # (`<<$?'EOF'`, `EOF$?`). The rewrites then apply to what is left, as "0":
+    # removed outright, a backslash before them would escape the next `$`
+    # (`\$?$(id)` runs id).
     text = _without_inert_heredocs(command, cwd)
-    text = _SAFE_EXPANSION.sub("", text)
-    text = _FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED else "", text).replace("$?", "")
+    text = _SAFE_EXPANSION.sub("0", text)
+    text = _FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED else "", text).replace("$?", "0")
     if not re.search(r"[$`]", text):
         return False
     starts, ops, inert = [0], [], set()  # each simple command's start; the operator after it
