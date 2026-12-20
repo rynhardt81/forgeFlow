@@ -624,7 +624,11 @@ _NAMES_STEP = re.compile(
 
 
 def _names_step(command: str) -> bool:
-    return bool(_NAMES_STEP.search(re.sub(r"[\"'\\]", "", command)))
+    """Quotes and backslashes dropped, on the text as written and with every
+    backslash-newline and empty `$''`/`$""` joined (bash joins `g\\⏎h` into
+    gh); both, since joining alone reads `echo a\\\\⏎rm` as `arm`."""
+    joined = re.sub(r"\\\n|\$(?=[\"'])", "", command)
+    return any(_NAMES_STEP.search(re.sub(r"[\"'\\]", "", t)) for t in (command, joined))
 
 
 def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
