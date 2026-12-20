@@ -42,6 +42,9 @@ def repo(tmp_path):
     "sh -c 'gh pr merge 1'\necho '",
     'bash -c "gh pr merge 1" \\',
     "X='a;b' gh pr merge 1\necho '",
+    # a heredoc the stripper matched, or a here-string, does not stop the line reading
+    "cat <<EOF\nbody\nEOF\ngh pr merge 1\necho '",
+    "cat <<<x\ngh pr merge 1\necho '",
 ])
 def test_an_unparseable_line_still_gets_its_deny(repo, cmd):
     assert guard._segments(cmd) is None, cmd              # the case this guards: the splitter gives up
