@@ -743,24 +743,27 @@ def _without_inert_heredocs(text: str) -> str:
             or re.search(r"\b(?:exec|coproc)\b", flat):
         return text
     # A written document is never run: every other command is one that runs
-    # no file, whatever it is named (`echo dm.x | rev | xargs perl` names none).
-    if written and not all(_runs_no_file(w) for w in _segments(out) or [["?"]]):
-        return text
+    # no file, whatever it is named (`echo dm.x | rev | xargs perl` names none),
+    # and no command but the writes sends output to a file (`cat doc > hook`).
+    if written:
+        redirects = [t for t in re.findall(r"(?<!>)>>?(?!&)\s*(\S*)", bare) if t != "/dev/null"]
+        if len(redirects) != len(written) or not all(_runs_no_file(w) for w in _segments(out) or [["?"]]):
+            return text
     return out
 
 
 # Commands that read or print files and run none. git only as a plain
 # subcommand (no -c, -C or other global option, no difftool, alias or
-# submodule foreach); a hook it runs lives at a fixed name, never a .md/.txt.
+# submodule foreach), never writing a file of its choosing (--output) or
+# setting a mode (--chmod); a hook it runs lives at a fixed name, never a .md/.txt.
 _NO_FILE_RUNNERS = {"cd", "echo", "ls", "head", "tail", "wc", "cat"}
 _GIT_READS = {"status", "add", "commit", "log", "diff", "show", "rev-parse", "checkout", "switch", "branch"}
 
 
 def _runs_no_file(words: list[str]) -> bool:
-    if words[0] in ("rg", "grep"):  # --pre runs a program on each file; -z/--search-zip runs a decompressor
-        return not any(w.startswith(("--pre", "--search-zip")) or re.fullmatch(r"-[A-Za-z]*z[A-Za-z]*", w) for w in words)
-    return words[0] in _NO_FILE_RUNNERS or (words[0] == "git" and words[1:2] and words[1] in _GIT_READS) \
-        or words[:2] == ["python3", ".claude/scripts/forge/forge.py"]
+    if words[0] == "git":
+        return words[1:2] != [] and words[1] in _GIT_READS and not any(w.startswith(("--output", "--chmod")) for w in words)
+    return words[0] in _NO_FILE_RUNNERS or words[:2] == ["python3", ".claude/scripts/forge/forge.py"]
 
 
 def _outside_quotes(text: str) -> str | None:

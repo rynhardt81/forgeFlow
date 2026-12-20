@@ -74,7 +74,10 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit -c core.pager=/tmp/x.md log",         # git only as a plain subcommand
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit difftool -x /tmp/x.md",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\nrg --pre /tmp/x.md y .",                  # rg --pre runs a program
-    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\nrg -z y /tmp",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncat /tmp/x.md > scripts/hooks/pre-commit; git commit -qm x",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncat /tmp/x.md &> scripts/hooks/pre-commit; git commit -qm x",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit diff --output=scripts/hooks/pre-commit; git commit -qm x",
+    f"cat > x.md <<'EOF'\n{HIDDEN}\nEOF\ngit add --chmod=+x x.md && git checkout -- x.md",
     f"echo \\\"; (cat <<'EOF') | perl; echo \\\"\n`{HIDDEN}`\nEOF",                    # \" fakes quotes around ( )
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\nls /tmp | rg \"x.m?d\" | perl -ne 'system \"/bin/bash /tmp/$_\"'",
     # the output goes on from a group, loop or if, or stdout was moved
