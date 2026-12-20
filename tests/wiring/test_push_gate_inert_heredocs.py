@@ -66,13 +66,13 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat >> ~/.zshrc <<'EOF'\ngit() {{ {HIDDEN}; }}\nEOF\ngit status",
     f"cat >> .gitconfig <<'EOF'\n[alias] x = !{HIDDEN}\nEOF\ngit status",
     f"cat > ../../x <<'EOF'\n{HIDDEN}\nEOF\ngit status",
-    f"cat > $F <<'EOF'\nx\nEOF\ngit status",
+    "cat > $F <<'EOF'\nx\nEOF\ngit status",
     # cat or python may not be cat or python
     f"alias cat=bash; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"cat() {{ bash; }}; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"PATH=/tmp/x:/usr/bin; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     # not a quoted heredoc, or not where bash reads one
-    f"cat <<EOF > /tmp/x\n$(id)\nEOF\ngit status",
+    "cat <<EOF > /tmp/x\n$(id)\nEOF\ngit status",
     f"echo \"x; cat <<'EOF'\"\n{HIDDEN}\nEOF",
     f"git status # ; cat <<'EOF'\n{HIDDEN}\nEOF",
     f"cat <<'EOF'\nx\nEOF\n{HIDDEN}\nEOF",                                 # the body ends at the first EOF line
@@ -81,7 +81,7 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\" $X",
     f"git commit -q -F - <<'EOF' && {HIDDEN}\nmsg\nEOF",
     "git commit -c alias.x=y -F - <<'EOF'\n$x\nEOF",
-    f"git commit -m \"$(cat <<'EOF'\nmsg)\nEOF\n)\" && true",               # unbalanced ( ): old bash ends $( ) early
+    "git commit -m \"$(cat <<'EOF'\nmsg)\nEOF\n)\" && true",               # unbalanced ( ): old bash ends $( ) early
     # the T1026 owner list: $ in a subcommand, flag, remote, refspec or branch; git $X; a push target
     "git $X origin main",
     "git push origin \"$(cat <<'EOF'\nmain\nEOF\n)\"",
