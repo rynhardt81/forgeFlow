@@ -736,8 +736,9 @@ def _without_inert_heredocs(text: str) -> str:
     flat = re.sub(r"['\"\\]", "", out).lower()
     # The reader's output goes where the segment's own operator says: not from
     # inside a group, loop or if (`(cat <<X) | perl`, `done | perl`), and not
-    # after `exec` has moved stdout.
-    if _rebinds(out) or re.search(r"[(){}]|\b(?:exec|do|done|then|fi|else|elif|esac|coproc)\b", _QUOTED.sub("", out)):
+    # after `exec` has moved stdout. Read with quote characters dropped, quoted
+    # text included: a stripper of quoted strings can be fooled by `\"`.
+    if _rebinds(out) or re.search(r"[(){}]|\b(?:exec|do|done|then|fi|else|elif|esac|coproc)\b", flat):
         return text
     # A written document is never read again in the command: its name appears
     # once (the write, case ignored as macOS ignores it), and no glob could
