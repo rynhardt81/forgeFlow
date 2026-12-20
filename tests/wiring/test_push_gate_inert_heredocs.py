@@ -3,10 +3,11 @@
 The push gate asks on "a $ or backtick that can expand, in a command that
 runs git". A quoted heredoc (`<<'X'`, `<<"X"`, `<<\\X`) is literal text, so
 its body leaves that check when what reads it only takes it as text: git
-commit's message from stdin, cat to the screen or a plain path, python's
-program from stdin (whose body names no way to reach a shell). The commit
-message `-m "$(cat <<'X' … X)"` of a plain git commit is the same. Each
-widened shape has a risky twin that still asks.
+commit's message from stdin, cat printing it, or cat writing it to a .md or
+.txt file the command never names again. The commit message
+`-m "$(cat <<'X' … X)"` of a plain git commit is the same. Each widened
+shape has a risky twin that still asks; each check has a twin that only it
+stops (`HIDDEN` holds no word `sh`, so no other check catches it by luck).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import pytest
 import test_unattended_round_4 as r4
 
 guard = r4.guard
-HIDDEN = "A=pu; B=sh; git $A$B origin main"  # a push with no "push" text: only the $ check sees it
+HIDDEN = "A=pu; B=s; C=h; git $A$B$C origin main"  # a push with no "push" text: only the $ check sees it
 
 
 @pytest.fixture
@@ -41,8 +42,7 @@ def decide(cmd, repo):
     "cat >> docs/notes.md <<'EOF'\n$x `y`\nEOF\ngit add docs",
     "cat <<'EOF'\n$x\nEOF\ngit status",
     "cat <<-\\EOF\n\t$x\n\tEOF\ngit status",
-    "python3 - <<'EOF'\np='a.md'; s=open(p).read().replace('$x', '`y`'); open(p, 'w').write(s)\nEOF\ngit diff --stat",
-    "cat > /tmp/a.md <<'A'\n$a\nA\ncat > /tmp/b.md <<'B'\n`b`\nB\ngit status",
+    "cat > /tmp/a.md <<'A'\n$a\nA\ncat > /tmp/b.txt <<'B'\n`b`\nB\ngit status",
     "cat > /tmp/a.md <<'A' && cat > /tmp/b.md <<'B'\n$a\nA\n`b`\nB\ngit status",  # two on one line, bodies in order
 ])
 def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
@@ -50,33 +50,37 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
 
 
 @pytest.mark.parametrize("cmd", [
-    # the reader runs the body as shell code
+    # the reader runs the body, or its output, as code
     f"bash <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"cat <<'EOF' | sh\n{HIDDEN}\nEOF\ngit status",
-    f"cat <<'EOF' | perl\n`{HIDDEN}`\nEOF\ngit status",                    # piped on to any program
+    f"cat <<'EOF' | perl\n`{HIDDEN}`\nEOF\ngit status",                    # piped on: only the pipe check
     f"sh -c \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\"",
     f"eval \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\"",
     f"git rebase -x \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\" main",
-    f"python3 /tmp/run.py <<'EOF'\n{HIDDEN}\nEOF\ngit status",               # stdin is data to an unread program
-    f"python3 - <<'EOF'\nimport os; os.system('{HIDDEN}')\nEOF\ngit status",
-    f"cat > /tmp/x.py <<'EOF'\nimport subprocess; subprocess.run('{HIDDEN}', shell=True)\nEOF\npython3 /tmp/x.py",
-    # the written file is run, or read by a shell later
+    f"python3 - <<'EOF'\nimport os; os.system('{HIDDEN}')\nEOF\ngit status",  # python is not a reader
+    f"python3 - <<'EOF'\np = 'a.md'\nEOF\ngit status; echo $X",
+    f"python3 /tmp/run.py <<'EOF'\n{HIDDEN}\nEOF\ngit status",
+    # the written file is run later in the command, by any name
     f"cat > /tmp/x.sh <<'EOF'\n{HIDDEN}\nEOF\nbash /tmp/x.sh; git status",
-    f"cat > /tmp/x.sh <<'EOF'\n{HIDDEN}\nEOF\nchmod +x /tmp/x.sh && /tmp/x.sh; git status",
+    f"cat > /tmp/x.py <<'EOF'\nimport os; os.system('{HIDDEN}')\nEOF\npython3 /tmp/x.py",
+    f"cat > /tmp/Makefile <<'EOF'\nall:\n\t{HIDDEN}\nEOF\nmake -C /tmp; git status",  # only the .md/.txt rule
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/x.md; git status",      # only the named-again rule
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/?.md; git status",       # only the glob rule
     f"cat >> ~/.zshrc <<'EOF'\ngit() {{ {HIDDEN}; }}\nEOF\ngit status",
     f"cat >> .gitconfig <<'EOF'\n[alias] x = !{HIDDEN}\nEOF\ngit status",
-    f"cat > ../../x <<'EOF'\n{HIDDEN}\nEOF\ngit status",
+    f"cat >> .git/info/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit status",                       # a dot-folder
     "cat > $F <<'EOF'\nx\nEOF\ngit status",
-    # cat or python may not be cat or python
-    f"alias cat=bash; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
-    f"cat() {{ bash; }}; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
+    # cat may not be cat
+    f"alias cat=perl; cat <<'EOF'\n`{HIDDEN}`\nEOF\ngit status",                       # only the rebind check
+    f"cat() {{ perl; }}; cat <<'EOF'\n`{HIDDEN}`\nEOF\ngit status",
     f"PATH=/tmp/x:/usr/bin; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     # not a quoted heredoc, or not where bash reads one
-    "cat <<EOF > /tmp/x\n$(id)\nEOF\ngit status",
-    f"echo \"x; cat <<'EOF'\"\n{HIDDEN}\nEOF",
-    f"git status # ; cat <<'EOF'\n{HIDDEN}\nEOF",
+    "cat <<EOF > /tmp/x.md\n$(id)\nEOF\ngit status",
+    f"echo \"x; cat <<'EOF'\"\n{HIDDEN}\nEOF",                             # inside quotes
+    f"git status # ; cat <<'EOF'\n{HIDDEN}\nEOF",                         # inside a comment
     f"cat <<'EOF'\nx\nEOF\n{HIDDEN}\nEOF",                                 # the body ends at the first EOF line
     f"cat <<'EOF'\nx\n\tEOF\nEOF\n{HIDDEN}",                              # without <<- a tabbed line is body
+    f"cat <<-'EOF'\n\tx\n\tEOF\n{HIDDEN}\nEOF",                           # with <<- a tabbed EOF ends it
     # a $ outside the message still counts
     "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\" $X",
     f"git commit -q -F - <<'EOF' && {HIDDEN}\nmsg\nEOF",

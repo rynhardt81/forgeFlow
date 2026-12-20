@@ -53,9 +53,9 @@ string when it is an argument of rg or grep whose output reaches only
 programs that read text; every other `$` counts, since git -c alias, rebase
 -x, trap, let and a zsh glob qualifier all run a quoted string as code;
 T1026: nor one in a quoted heredoc's body that git commit reads as its
-message, cat writes to the screen or a plain path, or python reads as its
-program, or in git commit's `-m "$(cat <<'X' … X)"`, unless the command
-pipes it on, could run the written text, or rebinds a name), a `git config` write other than exactly `git config forge.<key> <value>`
+message, cat prints, or cat writes to a .md/.txt file the command never
+names again, or in git commit's `-m "$(cat <<'X' … X)"`; not when the
+command pipes it on or rebinds a name), a `git config` write other than exactly `git config forge.<key> <value>`
 (T1022; the value holds no `$`, quote, backtick or operator, and a
 forge.check.* value is a test or typecheck runner with plain words, starting
 no program but a check tool, as the Stop hook runs it in a shell at every
@@ -606,53 +606,45 @@ def _inert_segment(segment: str, programs: set[str]) -> bool:
 # T1026: a quoted heredoc (`<<'X'`, `<<"X"`, `<<\X`) is literal text, so a `$`
 # or backtick in its body cannot expand. Its body leaves the expansion check
 # only when what reads it is one of these, as the whole simple command, not
-# piped on: git commit taking the message from stdin; cat writing to the
-# screen or to a plain path (temp folder, or relative with no `..` and no
-# dot-folder: never a git config or a shell rc file); python reading its
-# program from stdin. The commit message `-m "$(cat <<'X' … X)"` of a plain
-# git commit is the same text, held in one argument.
+# piped on: git commit taking the message from stdin; cat printing it; cat
+# writing it to a .md or .txt file (a temp folder, or relative with no `..`
+# and no dot-folder) that nothing else in the command names. The commit
+# message `-m "$(cat <<'X' … X)"` of a plain git commit is the same text, held
+# in one argument. Not python or any other file cat writes: a program may run
+# that code later in the command, by a name no list can hold (`/bin/bash f`,
+# `make`, `bun test`), so those bodies keep asking.
 _COMMIT_OPTS = r"(?: (?:-[qas]+|--quiet|--all|--signoff))*"
 _HEREDOC_MARK = re.compile(r"<<(-?)[ \t]*(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\"|\\([A-Za-z_]\w*))(?=[\s;&|<>()]|$)")
 _COMMIT_MSG = re.compile(r"-[qas]*m \"\$\(cat <<'([A-Za-z_]\w*)'\n(.*?)\n\1\n\)\"(?=[\s;&|)]|$)", re.DOTALL)
-_TARGET = r"[A-Za-z0-9._/@%+,:=-]+"
-_READERS = {
-    "commit": re.compile(rf"\s*git commit{_COMMIT_OPTS} (?:-F ?-|--file[= ]-){_COMMIT_OPTS}\s*"),
-    "cat": re.compile(rf"\s*cat(?: -)?(?: *>>? *({_TARGET}))?\s*"),
-    "python": re.compile(rf"\s*python3?(?: -(?: {_TARGET})*)?\s*"),
-}
-# A body cat writes or python runs may be run as code later. These name the
-# ways code reaches a shell; a body that names one keeps asking. The gate
-# never read python or a written file's code (a push spelled with string
-# operations passes without any `$`); this keeps the `$` asks main made there.
-_REACHES_SHELL = re.compile(r"system|popen|subprocess|spawn|exec|pty|shell|eval|compile|import_module|__import__"
-                            r"|getattr|ctypes|fork|chmod|child_process|\$`|\bos\.|\bsh\b", re.IGNORECASE)
-# A word that runs a file or text as shell code: a heredoc body written to a
-# file and then run by one of these is shell code, so nothing is dropped.
+_COMMIT_READER = re.compile(rf"\s*git commit{_COMMIT_OPTS} (?:-F ?-|--file[= ]-){_COMMIT_OPTS}\s*")
+_CAT_READER = re.compile(r"\s*cat(?: -)?(?: *>>? *([A-Za-z0-9._/@%+,:=-]+))?\s*")
+# A second layer only: a word that runs text as shell code.
 _RUNS_CODE = re.compile(r"(?<![\w./-])(?:bash|sh|zsh|dash|ksh|fish|xargs|exec|chmod|source|eval|trap)(?![\w-])")
 _TEMP_DIRS = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
 
 
-def _plain_target(path: str | None) -> bool:
-    if path is None:
-        return True
+def _doc_target(path: str) -> bool:
+    """A .md or .txt file in a temp folder, or relative with no `..` and no
+    dot-folder (never .git, .claude, a shell rc file)."""
     parts = path.split("/")
-    if any(p == ".." or p.startswith(".") for p in parts):
+    if not re.search(r"[^/]\.(md|txt)$", path) or any(p == ".." or p.startswith(".") for p in parts):
         return False
     return not path.startswith("/") or path.startswith(_TEMP_DIRS)
 
 
-def _reader_ok(segment: str, piped: bool, bodies: list[str]) -> bool:
-    """The simple command around a quoted heredoc (its marker blanked) is a
-    reader that only takes the body as text, and its output goes on to no
-    other program."""
+def _reader(segment: str, piped: bool) -> str | None:
+    """The simple command around a quoted heredoc (its marker blanked) as a
+    reader that only takes the body as text, its output going on to no
+    other program: "" for git commit or cat printing it, the file name for
+    cat writing a document; None for anything else."""
     if piped:
-        return False
-    if _READERS["commit"].fullmatch(segment):
-        return True
-    m = _READERS["cat"].fullmatch(segment)
-    if (m and _plain_target(m.group(1))) or _READERS["python"].fullmatch(segment):
-        return not any(_REACHES_SHELL.search(b) for b in bodies)
-    return False
+        return None
+    if _COMMIT_READER.fullmatch(segment):
+        return ""
+    m = _CAT_READER.fullmatch(segment)
+    if m and (m.group(1) is None or _doc_target(m.group(1))):
+        return m.group(1) or ""
+    return None
 
 
 def _without_inert_heredocs(text: str) -> str:
@@ -726,20 +718,29 @@ def _without_inert_heredocs(text: str) -> str:
         i += 1
     if quote or pending or not cuts:
         return text
+    written = []
     for start, end, piped, ks in segments:
         words, last = "", start
         for k in ks:
             words += text[last:marks[k][3]] + " "
             last = marks[k][4]
-        if not _reader_ok(words + text[last:end], piped, [marks[k][2] for k in ks]):
+        target = _reader(words + text[last:end], piped)
+        if target is None:
             return text
+        if target:
+            written.append(target)
     cuts += [(mk[3], mk[4], " ") for mk in marks]
     view, last = [], 0
     for a, b, put in sorted(cuts):
         view.append(text[last:a] + put)
         last = b
     out = "".join(view + [text[last:]])
-    if _RUNS_CODE.search(re.sub(r"['\"\\]", "", out)) or _rebinds(out):
+    flat = re.sub(r"['\"\\]", "", out)
+    if _RUNS_CODE.search(flat) or _rebinds(out):
+        return text
+    # A written document is never read again in the command: its name appears
+    # once (the write), and no glob could name it either.
+    if written and (re.search(r"[*?\[]", flat) or any(flat.count(posixpath.basename(t)) != 1 for t in written)):
         return text
     return out
 
