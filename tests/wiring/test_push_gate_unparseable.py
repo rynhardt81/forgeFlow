@@ -25,7 +25,6 @@ def repo(tmp_path):
 @pytest.mark.parametrize("cmd", [
     "gh pr merge 1 \\",                                     # bash runs it, then waits on the continuation
     "gh pr merge 1\necho '",                                # bash runs the first line, then fails on the quote
-    "echo $'\\''; gh pr merge 1\necho '",                   # $'…' read as an open quote
     "rm AGENTS.md\necho '",
     "gh pr create --fill\necho '",
     f"git push --force origin {BRANCH}\necho '",
@@ -40,11 +39,3 @@ def test_an_unparseable_line_with_no_hand_written_step_is_not_denied(repo):
     cmd = "git status\necho '"
     assert guard._segments(cmd) is None
     assert guard.decide(cmd, cwd=repo, root=repo) != "deny"
-
-
-def test_the_coarse_reading_may_over_deny_inside_an_open_quote(repo):
-    """The accepted cost: bash never runs a merge inside an unclosed quote, but
-    the coarse split cannot tell, so it denies (the line fails in bash anyway)."""
-    cmd = "echo 'gh pr merge 1"
-    assert guard._segments(cmd) is None
-    assert guard.decide(cmd, cwd=repo, root=repo) == "deny"

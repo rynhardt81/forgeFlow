@@ -582,13 +582,25 @@ def _merges(words: list[str], depth: int = 0) -> bool:
     return False
 
 
+def _coarse_segments(command: str) -> list[list[str]]:
+    """T1045: for a line `_segments` cannot parse. Cut at every operator
+    character, quotes and backslashes dropped: it can only find more commands
+    than bash runs (words inside an unclosed quote), never fewer."""
+    text = re.sub(r"[\"'\\]", "", _without_heredoc_bodies(command))
+    return [w for w in (part.split() for part in re.split(r"[;&|\n()<>]", text)) if w]
+
+
 def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
     """T1024: the deny reason when the command hand-writes a step a forge
     command does: `gh pr create`/`gh pr new`; a force push or `git rebase
     --onto` of a ticket branch; the forge CLI beside a `cd` (or from outside
     the project root); a ticket-branch push in a chain the gate asks on.
-    T1027: `gh pr merge` and `rm AGENTS.md`."""
-    segments = _segments(command) or []
+    T1027: `gh pr merge` and `rm AGENTS.md`. T1045: a line the splitter cannot
+    parse is judged on a coarse split, never as no commands: bash still runs
+    every line before the one it cannot finish."""
+    segments = _segments(command)
+    if segments is None:
+        segments = _coarse_segments(command)
     if any(_merges(w) for w in segments):
         return f"hand-written gh pr merge: {_MERGE}"
     if any(w[0] == "rm" and {x for x in w[1:] if x not in ("-f", "--")} in ({"AGENTS.md"}, {"./AGENTS.md"})
