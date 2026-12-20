@@ -591,15 +591,15 @@ def _line_segments(command: str) -> list[list[str]]:
     """T1045: for a line `_segments` cannot parse, each line parsed on its own,
     as written and with backslash-newlines joined: bash runs every line before
     the one it cannot finish, and these readings are as exact as `_segments`.
-    Lines after one still holding `<<` are left out: they may be the body of
-    a heredoc the stripper did not match (`<<'END-BODY'`), text, not commands."""
+    Lines after a `<<` the body stripper did not match (`<<'END-BODY'`) are
+    left out: they may be that heredoc's body, text, not commands."""
     out: list[list[str]] = []
     body_free = _without_heredoc_bodies(command)
     for text in (body_free, body_free.replace("\\\n", "")):
         for line in text.split("\n"):
             out += [w for w in _segments(line.rstrip().rstrip("\\")) or [] if w not in out]
-            if "<<" in line:
-                break
+            if re.search(r"(?<!<)<<(?!<)", line) and not _HEREDOC.search(line):
+                break  # a heredoc the stripper did not match: what follows may be its body
     return out
 
 
