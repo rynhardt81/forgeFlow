@@ -734,18 +734,30 @@ def _without_inert_heredocs(text: str) -> str:
         last = b
     out = "".join(view + [text[last:]])
     bare = _outside_quotes(out)
-    # The reader's output goes where the segment's own operator says: not from
-    # inside a group, loop or if (`(cat <<X) | perl`, `done | perl`), and not
-    # after `exec` has moved stdout.
-    if bare is None or _rebinds(out) or re.search(r"[(){}]|\b(?:exec|do|done|then|fi|else|elif|esac|coproc)\b", bare):
-        return text
-    # A written document is never read again in the command: its name appears
-    # once, quoted or not (the write; case ignored, as macOS ignores it), and
-    # no glob could name it either (a brace is refused above).
     flat = re.sub(r"['\"\\]", "", out).lower()
-    if written and (re.search(r"[*?\[]", bare) or any(flat.count(posixpath.basename(t).lower()) != 1 for t in written)):
+    # The reader's output goes where the segment's own operator says: not from
+    # inside a group, loop or if (`(cat <<X) | perl`, `done | perl`; reserved
+    # words count only unquoted), and not after `exec` has moved stdout (a
+    # command, so quoted counts too).
+    if bare is None or _rebinds(out) or re.search(r"[(){}]|\b(?:do|done|then|fi|else|elif|esac)\b", bare) \
+            or re.search(r"\b(?:exec|coproc)\b", flat):
+        return text
+    # A written document is never run: every other command is one that runs
+    # no file, its name appears once, quoted or not (the write; case ignored,
+    # as macOS ignores it), and no glob could name it.
+    if written and (re.search(r"[*?\[]", flat) or any(flat.count(posixpath.basename(t).lower()) != 1 for t in written)
+                    or not all(_runs_no_file(w) for w in _segments(out) or [["?"]])):
         return text
     return out
+
+
+# Programs that read or print files and never run one (git's own ways to run
+# code, such as -c core.pager, need no heredoc and are judged as before).
+_NO_FILE_RUNNERS = {"git", "cd", "echo", "ls", "head", "tail", "wc", "rg", "grep", "cat"}
+
+
+def _runs_no_file(words: list[str]) -> bool:
+    return words[0] in _NO_FILE_RUNNERS or words[:2] == ["python3", ".claude/scripts/forge/forge.py"]
 
 
 def _outside_quotes(text: str) -> str | None:

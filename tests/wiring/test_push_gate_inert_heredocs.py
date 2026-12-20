@@ -69,7 +69,10 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/x.{{md,}}; git status",   # a brace names it
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/X.MD; git status",       # macOS ignores case
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\necho \\\"; /bin/bash /tmp/x.{{md,}}; echo \"a\"",  # \" fakes a quote
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\necho dm.x/pmt/ | rev | xargs perl",      # a name no count sees
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\nls /tmp | rg \"x.m?d\" | perl -ne 'system \"/bin/bash /tmp/$_\"'",
     # the output goes on from a group, loop or if, or stdout was moved
+    f"\"exec\" > /tmp/x.pl; cat <<'EOF'\n`{HIDDEN}`\nEOF\nperl /tmp/x.pl; git status",
     f"(cat <<'EOF') | perl\n`{HIDDEN}`\nEOF\ngit status",
     f"{{\ncat <<'EOF'\n`{HIDDEN}`\nEOF\n}} | perl; git status",
     f"while true; do\ncat <<'EOF'\n`{HIDDEN}`\nEOF\nbreak\ndone | perl; git status",
