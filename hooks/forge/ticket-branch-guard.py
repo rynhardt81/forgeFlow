@@ -651,7 +651,8 @@ def _without_inert_heredocs(text: str) -> str:
     expansion check alone. Unchanged when anything is not modelled: an
     unquoted `#`, a backtick or `$(` outside single quotes (they count as
     live anyway), a heredoc that is not quoted, has no end line or sits in a
-    reader not allowed, a rebound name, or a written document named again."""
+    reader not allowed, a rebound name, or a written document beside a
+    command that may run a file or write one."""
     cuts: list[tuple[int, int, str]] = []  # (start, end, replacement) in `text`
     marks: list[list] = []                 # per marker: [delimiter, <<-, body, start, end]
     pending: list[int] = []                # markers whose body starts at the next newline
@@ -665,7 +666,8 @@ def _without_inert_heredocs(text: str) -> str:
         elif ch == "\\":
             i += 1
         elif quote == "" and ch == "-" and (m := _COMMIT_MSG.match(text, i)) \
-                and re.fullmatch(rf"\s*git commit{_COMMIT_OPTS} ", text[seg:i]) and _inert_body(m.group(2), m.group(1)):
+                and re.fullmatch(rf"\s*git commit{_COMMIT_OPTS} ", text[seg:i]) and _inert_body(m.group(2), m.group(1)) \
+                and not re.search(r"['\"`\\#]", m.group(2)):  # bash 3.2 scans $( ) for quotes: one in the body moves its end
             cuts.append((i, m.end(), '-m "M"'))
             i = m.end()
             continue
@@ -742,7 +744,7 @@ def _without_inert_heredocs(text: str) -> str:
     # words count only unquoted), and not after `exec` has moved stdout (a
     # command, so quoted counts too).
     if bare is None or _rebinds(out) or re.search(r"[(){}]|\b(?:do|done|then|fi|else|elif|esac)\b", bare) \
-            or re.search(r"\b(?:exec|coproc)\b", flat):
+            or re.search(r"\b(?:exec|coproc)\b", flat) or _ZSH_REBIND.search(flat):
         return text
     # A written document is never run: every other command is one that runs
     # no file, whatever it is named (`echo dm.x | rev | xargs perl` names none),
@@ -758,7 +760,11 @@ def _without_inert_heredocs(text: str) -> str:
 # submodule foreach) with options from an exact list: git accepts any
 # unambiguous prefix of a long option (`--outp=` is --output, which writes
 # anywhere). A hook git runs lives at a fixed name, never a .md/.txt.
-_NO_FILE_RUNNERS = {"cd", "echo", "ls", "head", "tail", "wc", "cat"}
+_NO_FILE_RUNNERS = {"echo", "ls", "head", "tail", "wc", "cat"}  # not cd: it moves a relative target anywhere
+# A name rebound by assignment, which _rebinds does not see: a subscripted
+# assignment (zsh `functions[cat]=sh`, `commands[cat]=/bin/sh`, bash
+# `BASH_CMDS[cat]=…`) or a search path in any case (`path=`, `fpath+=`).
+_ZSH_REBIND = re.compile(r"(?<![\w$])(?:[a-z_]\w*\[[^\]]*\]|\w*path|functions|commands|\w*aliases|builtins|dis_\w+)\+?=")
 _GIT_READS = {"status", "add", "commit", "log", "diff", "show", "rev-parse", "checkout", "switch", "branch"}
 _GIT_READ_OPTS = {"--", "--oneline", "--stat", "--short", "--porcelain", "--cached", "--name-only",
                   "--name-status", "--quiet", "--all", "--no-edit", "--signoff"}

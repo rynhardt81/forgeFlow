@@ -37,7 +37,7 @@ def decide(cmd, repo):
 @pytest.mark.parametrize("cmd", [
     "git add -A && git commit -q -F - <<'EOF'\nfix: `rg` costs $5\nEOF",
     "git add -A && git commit -q --file=- <<\"EOF\"\n$x\nEOF\ngit log --oneline -1",
-    "git add -A && git commit -qm \"$(cat <<'EOF'\nfeat: `x` and $HOME\n\nTask: T1\nEOF\n)\" && git log --oneline -1",
+    "git add -A && git commit -qm \"$(cat <<'EOF'\nfeat: $HOME costs $5\n\nTask: T1\nEOF\n)\" && git log --oneline -1",
     "cat > /tmp/notes.md <<'EOF'\n# $x `y`\nEOF\ngit status",
     "cat >> docs/notes.md <<'EOF'\n$x `y`\nEOF\ngit add docs",
     "cat <<'EOF'\n$x\nEOF\ngit status",
@@ -65,10 +65,20 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat > /tmp/x.sh <<'EOF'\n{HIDDEN}\nEOF\nbash /tmp/x.sh; git status",
     f"cat > /tmp/x.py <<'EOF'\nimport os; os.system('{HIDDEN}')\nEOF\npython3 /tmp/x.py",
     f"cat > /tmp/Makefile <<'EOF'\nall:\n\t{HIDDEN}\nEOF\nmake -C /tmp; git status",  # only the .md/.txt rule
-    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/x.md; git status",      # only the named-again rule
-    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/?.md; git status",       # only the glob rule
-    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/x.{{md,}}; git status",   # a brace names it
-    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/X.MD; git status",       # macOS ignores case
+    # the document is run by a program not on the no-file list, by any spelling
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/x.md; git status",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/?.md; git status",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/x.{{md,}}; git status",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/X.MD; git status",
+    f"cd .claude/commands && cat > x.md <<'EOF'\n!`{HIDDEN}`\nEOF\ngit status",          # cd moves the target
+    # zsh and bash rebind a name by assignment, with no alias or function word
+    f"functions[cat]=sh\ncat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
+    f"commands[cat]=/bin/sh; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
+    f"functions[git]=sh; git commit -q -F - <<'EOF'\n{HIDDEN}\nEOF",
+    f"BASH_CMDS[cat]=/bin/sh; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
+    f"path[1]=/tmp/evil; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
+    # bash 3.2 reads a quote in the message as opening one: $( ) then ends later
+    f"git commit -qm \"$(cat <<'EOF'\nit's\nEOF\n)\" && rg 'a)\" ; {HIDDEN} ; echo \\' f",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\necho \\\"; /bin/bash /tmp/x.{{md,}}; echo \"a\"",  # \" fakes a quote
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\necho dm.x/pmt/ | rev | xargs perl",      # a name no count sees
     f"cat > scripts/hooks/pre-commit <<'EOF'\n{HIDDEN}\nEOF\ngit commit -qm x",        # git runs a hook: .md/.txt only
@@ -136,8 +146,8 @@ def test_a_body_that_can_reach_git_still_asks(repo, cmd):
     ("cat <<\\EOF\n$(printf MAR; printf K) $HOME\nEOF", None),
     ("cat <<-'EOF'\n\t$(printf MAR; printf K) $HOME\n\tEOF", None),
     # The commit message form: the shell runs it as printf's argument, the gate judges it as git commit's.
-    ("printf '%s' \"$(cat <<'EOF'\n$(printf MAR; printf K) `printf MA; printf RK` $HOME\nEOF\n)\"",
-     "git commit -qm \"$(cat <<'EOF'\n$(printf MAR; printf K) `printf MA; printf RK` $HOME\nEOF\n)\""),
+    ("printf '%s' \"$(cat <<'EOF'\n$(printf MAR; printf K) $HOME\nEOF\n)\"",
+     "git commit -qm \"$(cat <<'EOF'\n$(printf MAR; printf K) $HOME\nEOF\n)\""),
 ])
 def test_what_the_gate_calls_inert_the_shell_prints_literally(shell, cmd, gated):
     """Run the forms the gate drops: bash and zsh print the body unexpanded."""
