@@ -733,19 +733,39 @@ def _without_inert_heredocs(text: str) -> str:
         view.append(text[last:a] + put)
         last = b
     out = "".join(view + [text[last:]])
-    flat = re.sub(r"['\"\\]", "", out).lower()
+    bare = _outside_quotes(out)
     # The reader's output goes where the segment's own operator says: not from
     # inside a group, loop or if (`(cat <<X) | perl`, `done | perl`), and not
-    # after `exec` has moved stdout. Read with quote characters dropped, quoted
-    # text included: a stripper of quoted strings can be fooled by `\"`.
-    if _rebinds(out) or re.search(r"[(){}]|\b(?:exec|do|done|then|fi|else|elif|esac|coproc)\b", flat):
+    # after `exec` has moved stdout.
+    if bare is None or _rebinds(out) or re.search(r"[(){}]|\b(?:exec|do|done|then|fi|else|elif|esac|coproc)\b", bare):
         return text
     # A written document is never read again in the command: its name appears
-    # once (the write, case ignored as macOS ignores it), and no glob could
-    # name it either (a brace is refused above).
-    if written and (re.search(r"[*?\[]", flat) or any(flat.count(posixpath.basename(t).lower()) != 1 for t in written)):
+    # once, quoted or not (the write; case ignored, as macOS ignores it), and
+    # no glob could name it either (a brace is refused above).
+    flat = re.sub(r"['\"\\]", "", out).lower()
+    if written and (re.search(r"[*?\[]", bare) or any(flat.count(posixpath.basename(t).lower()) != 1 for t in written)):
         return text
     return out
+
+
+def _outside_quotes(text: str) -> str | None:
+    """The characters bash reads unquoted: single- and double-quoted text and
+    every backslash-escaped character dropped. None for an unclosed quote."""
+    out, quote, i = [], "", 0
+    while i < len(text):
+        ch = text[i]
+        if quote == "'":
+            quote = "" if ch == "'" else quote
+        elif ch == "\\":
+            i += 1  # an escaped character, in double quotes or out, is never syntax
+        elif quote == '"':
+            quote = "" if ch == '"' else quote
+        elif ch in "'\"":
+            quote = ch
+        else:
+            out.append(ch)
+        i += 1
+    return None if quote else "".join(out)
 
 
 def _live_expansion(command: str) -> bool:
