@@ -54,10 +54,13 @@ def test_an_unparseable_line_still_gets_its_deny(repo, cmd):
     assert guard.decide(cmd, cwd=repo, root=repo) == "deny", cmd
 
 
-def test_an_unparseable_line_with_no_hand_written_step_is_not_denied(repo):
-    cmd = "git status\necho '"
-    assert guard._segments(cmd) is None
-    assert guard.decide(cmd, cwd=repo, root=repo) != "deny"
+@pytest.mark.parametrize("cmd", [
+    "git status\necho '",
+    "echo \\\ngh pr merge 1\n# it's documentation",          # a continuation: echo prints the words
+])
+def test_an_unparseable_line_with_no_hand_written_step_is_not_denied(repo, cmd):
+    assert guard._segments(cmd) is None, cmd
+    assert guard.decide(cmd, cwd=repo, root=repo) != "deny", cmd
 
 
 @pytest.mark.parametrize("cmd", [
@@ -67,8 +70,7 @@ def test_an_unparseable_line_with_no_hand_written_step_is_not_denied(repo):
     "echo $'it\\'s' \"x; gh pr merge 5\"",
     # a heredoc the body stripper does not match (`END-BODY`): its lines may be body text, never denied
     "cat > /tmp/b <<'END-BODY'\nDon't do it\ngh pr merge 12 when green\nEND-BODY",
-    # text, not commands: a continuation, or a multi-line quote, before a comment holding an apostrophe
-    "echo \\\ngh pr merge 1\n# it's documentation",
+    # text, not commands: a multi-line quote before a comment holding an apostrophe
     'git commit -m "x\ngh pr merge 1 is forbidden\n" # it\'s',
 ])
 def test_a_step_only_the_coarse_split_finds_asks(repo, cmd):

@@ -403,13 +403,15 @@ _OPERATOR = re.compile(r"&>>|&>\||>>&\||>>&|>>\||>&\||<<<|<\(|>\(|&>|>>|>&|<&|>\
 _OPERATOR_CHARS = frozenset(";&|<>()\n")
 
 
-def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
+def _shell_tokens(text: str, lenient: bool = False) -> list[tuple[str, bool, bool]] | None:
     """`text` split into words as bash splits them (no comments, no `$'…'`;
     in double quotes `\\` escapes `\\ " $` and a backquote), each with whether it
     is an unquoted run of operator characters (a quoted or escaped `">"` is a
     word; T1042: shlex drops the quotes, so it looked like `>`) and whether a
     word starts with an unquoted `-`. None for an unbalanced quote or a
-    trailing backslash."""
+    trailing backslash, unless `lenient` (T1045): then an unclosed quote runs
+    to the end of the text and a trailing backslash is dropped, so what comes
+    before the point bash fails at is read as bash reads it."""
     tokens: list[tuple[str, bool, bool]] = []
     word: list[str] | None = None
     dash = False
@@ -433,11 +435,15 @@ def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
             word, dash = [], ch == "-"
         if ch == "\\":
             if i + 1 == n:
+                if lenient:
+                    break
                 return None
             word.append(text[i + 1])
             i += 2
         elif ch == "'":
             j = text.find("'", i + 1)
+            if j < 0 and lenient:
+                j = n
             if j < 0:
                 return None
             word.append(text[i + 1:j])
@@ -449,7 +455,7 @@ def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
                     i += 1
                 word.append(text[i])
                 i += 1
-            if i == n:
+            if i == n and not lenient:
                 return None
             i += 1
         else:
@@ -461,13 +467,13 @@ def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
 
 
 
-def _segments(command: str) -> list[list[str]] | None:
+def _segments(command: str, lenient: bool = False) -> list[list[str]] | None:
     """The command's simple commands as bash and zsh split them (`;`, `&`,
     `|`, newline, parentheses), each a list of words with redirections and
     heredoc bodies removed; None when it does not parse. Where the two shells
     differ (`>&-x gh`: bash closes stdout and runs `x gh`, zsh writes a file
     named -x and runs `gh`), both readings are given."""
-    tokens = _shell_tokens(_without_heredoc_bodies(command.replace("\\\n", "")))
+    tokens = _shell_tokens(_without_heredoc_bodies(command.replace("\\\n", "")), lenient)
     if tokens is None:
         return None
     bash, zsh = _split(tokens, True), _split(tokens, False)
@@ -587,25 +593,9 @@ def _merges(words: list[str], depth: int = 0) -> bool:
     return False
 
 
-def _line_segments(command: str) -> list[list[str]]:
-    """T1045: for a line `_segments` cannot parse, each line parsed on its own,
-    as written and with backslash-newlines joined: bash runs every line before
-    the one it cannot finish, and these readings are as exact as `_segments`.
-    Lines after a `<<` the body stripper did not match (`<<'END-BODY'`) are
-    left out: they may be that heredoc's body, text, not commands."""
-    out: list[list[str]] = []
-    body_free = _without_heredoc_bodies(command)
-    for text in (body_free, body_free.replace("\\\n", "")):
-        for line in text.split("\n"):
-            out += [w for w in _segments(line.rstrip().rstrip("\\")) or [] if w not in out]
-            if re.search(r"(?<!<)<<(?!<)", line) and not _HEREDOC.search(line):
-                break  # a heredoc the stripper did not match: what follows may be its body
-    return out
-
-
 def _coarse_segments(command: str) -> list[list[str]]:
-    """T1045: a coarse split, for what no line read alone shows (a quote that
-    spans lines): cut at every operator character, quotes and backslashes
+    """T1045: a coarse split, for what the lenient reading cannot show (a
+    comment holding an apostrophe opens a "quote"): cut at every operator character, quotes and backslashes
     dropped, plus each part after `<`/`>` without its first word (the
     redirect's target). It cannot tell quoted text from a command, so what
     only it finds asks, never denies."""
@@ -626,12 +616,11 @@ def _replaced(command: str, verdict: str | None, cwd: str, segments: list[list[s
     --onto` of a ticket branch; the forge CLI beside a `cd` (or from outside
     the project root); a ticket-branch push in a chain the gate asks on.
     T1027: `gh pr merge` and `rm AGENTS.md`. T1045: a line the splitter cannot
-    parse is judged line by line, never as no commands: bash still runs every
-    line before the one it cannot finish. `segments` overrides the reading."""
+    parse is read leniently (an unclosed quote runs to the end), never as no
+    commands: bash still runs every line before the one it cannot finish.
+    `segments` overrides the reading."""
     if segments is None:
-        segments = _segments(command)
-    if segments is None:
-        segments = _line_segments(command)
+        segments = _segments(command) or _segments(command, lenient=True) or []
     if any(_merges(w) for w in segments):
         return f"hand-written gh pr merge: {_MERGE}"
     if any(w[0] == "rm" and {x for x in w[1:] if x not in ("-f", "--")} in ({"AGENTS.md"}, {"./AGENTS.md"})
