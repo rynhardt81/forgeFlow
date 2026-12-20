@@ -193,6 +193,9 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"git add -A && git commit -q -F - <<'EOF'\n{HIDDEN}\nEOF\ncat .git/COMMIT_EDITMSG > scripts/hooks/pre-commit; git commit -qm x",
     f"git add -A && git commit -qm \"$(cat <<'EOF'\n{HIDDEN}\nEOF\n)\" && git show -s > scripts/hooks/pre-commit && git commit -qm y",
     f"cat > /tmp/x.md <<'EOF'\nimport os; os.system('{HIDDEN}')\nEOF\npython3 /tmp/x.md",       # python3, not only forge's CLI
+    # a removed `$?` must not leave a backslash escaping the next `$` (on main before T1026 too)
+    "git status; echo \\$?$(id)",
+    "git status; echo \\$(git config a.b)$(id)",
 ])
 def test_a_body_that_can_reach_git_still_asks(repo, cmd):
     assert decide(cmd, repo) in ("ask", "deny"), cmd
