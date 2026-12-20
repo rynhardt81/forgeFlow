@@ -44,6 +44,7 @@ def decide(cmd, repo):
     "cat <<-\\EOF\n\t$x\n\tEOF\ngit status",
     "cat > /tmp/a.md <<'A'\n$a\nA\ncat > /tmp/b.txt <<'B'\n`b`\nB\ngit status",
     "cat > /tmp/a.md <<'A' && cat > /tmp/b.md <<'B'\n$a\nA\n`b`\nB\ngit status",  # two on one line, bodies in order
+    "cat >> docs/a.md <<'EOF'\n$x\nEOF\ngit status 2>&1 | tail -1; git diff --stat >/dev/null",  # fd copies, /dev/null
 ])
 def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     assert decide(cmd, repo) is None, cmd
@@ -78,6 +79,8 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncat /tmp/x.md &> scripts/hooks/pre-commit; git commit -qm x",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncat /tmp/x.md >&scripts/hooks/pre-commit; git commit -qm x",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncat /tmp/x.md <>scripts/hooks/pre-commit; git commit -qm x",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncd scripts/hooks && cat /tmp/x.md >&1\"pre-commit\"; git commit -qm x",
+    f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ncat /tmp/x.md > /dev/null\"x\"; git status",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit diff --output=scripts/hooks/pre-commit; git commit -qm x",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\ngit diff --outp=scripts/hooks/pre-commit; git commit -qm x",
     f"cat > x.md <<'EOF'\n{HIDDEN}\nEOF\ngit add --chm=+x x.md && git checkout -- x.md",

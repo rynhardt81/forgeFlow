@@ -746,9 +746,7 @@ def _without_inert_heredocs(text: str) -> str:
     # no file, whatever it is named (`echo dm.x | rev | xargs perl` names none),
     # and no command but the writes sends output to a file (`cat doc > hook`).
     if written:
-        # Every output redirect writes a file (`>&name` too), but `N>&M` and /dev/null.
-        rest = re.sub(r"\d*>&(?:\d+|-)(?![^\s;&|<>()])|\d*>>?\s*/dev/null(?![^\s;&|<>()])", " ", bare)
-        if len(re.findall(r"<>|>>|>", rest)) != len(written) or not all(_runs_no_file(w) for w in _segments(out) or [["?"]]):
+        if _file_writes(out) != len(written) or not all(_runs_no_file(w) for w in _segments(out) or [["?"]]):
             return text
     return out
 
@@ -769,6 +767,25 @@ def _runs_no_file(words: list[str]) -> bool:
         return words[1:2] != [] and words[1] in _GIT_READS and all(
             not w.startswith("-") or w in _GIT_READ_OPTS or re.fullmatch(r"-[qAbmsaF0-9]+", w) for w in words[2:])
     return words[0] in _NO_FILE_RUNNERS or words[:2] == ["python3", ".claude/scripts/forge/forge.py"]
+
+
+def _file_writes(text: str) -> int | None:
+    """How many output redirects in `text` write a file, read on words as bash
+    splits them, quotes removed (`>&1"x"` writes the file 1x): all but a copy
+    to a descriptor (`2>&1`, `>&-`) and /dev/null. None when it does not parse."""
+    try:
+        lexer = shlex.shlex(text.replace("\\\n", ""), posix=True, punctuation_chars=";&|<>()\n")
+        lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    count = 0
+    for k, t in enumerate(tokens):
+        if ">" in t and re.fullmatch(r"[;&|<>()\n]+", t):
+            target = tokens[k + 1] if k + 1 < len(tokens) else ""
+            dup = t.endswith(">&") and re.fullmatch(r"\d+|-", target)
+            count += not (dup or target == "/dev/null")
+    return count
 
 
 def _outside_quotes(text: str) -> str | None:
