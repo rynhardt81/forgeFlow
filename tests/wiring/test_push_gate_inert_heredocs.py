@@ -4,10 +4,12 @@ The push gate asks on "a $ or backtick that can expand, in a command that
 runs git". A quoted heredoc (`<<'X'`, `<<"X"`, `<<\\X`) is literal text, so
 its body leaves that check when what reads it only takes it as text: git
 commit's message from stdin, cat printing it, or cat writing it to a .md or
-.txt file beside only commands that run no file. The commit message
-`-m "$(cat <<'X' … X)"` of a plain git commit is the same. Each widened
-shape has a risky twin that still asks; each check has a twin that only it
-stops (`HIDDEN` holds no word `sh`, so no other check catches it by luck).
+.txt file. The commit message `-m "$(cat <<'X' … X)"` of a plain git
+commit is the same. In every case each other command in the line must run no
+file. Each widened shape has a risky twin that still asks; most checks have a
+twin only they stop, but the overlapping rebind checks and the second-layer
+bails do not (see the PR's mutation notes). `HIDDEN` holds no word `sh`, so
+no other check catches it by luck.
 """
 
 from __future__ import annotations
@@ -64,7 +66,7 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     # the written file is run later in the command, by any name
     f"cat > /tmp/x.sh <<'EOF'\n{HIDDEN}\nEOF\nbash /tmp/x.sh; git status",
     f"cat > /tmp/x.py <<'EOF'\nimport os; os.system('{HIDDEN}')\nEOF\npython3 /tmp/x.py",
-    f"cat > /tmp/Makefile <<'EOF'\nall:\n\t{HIDDEN}\nEOF\nmake -C /tmp; git status",  # only the .md/.txt rule
+    f"cat > /tmp/Makefile <<'EOF'\nall:\n\t{HIDDEN}\nEOF\nmake -C /tmp; git status",  # the .md/.txt rule and the no-file rule (make)
     # the document is run by a program not on the no-file list, by any spelling
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/x.md; git status",
     f"cat > /tmp/x.md <<'EOF'\n{HIDDEN}\nEOF\n/bin/bash /tmp/?.md; git status",
@@ -81,7 +83,7 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     f"X=1 printf -v 'functions[cat]' sh; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"noglob printf -v 'functions[cat]' sh; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"! pri\"ntf\" -v 'functions[cat]' sh; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
-    f"zformat -a 'commands[cat]' : x:/bin/sh; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",   # any builtin, by its target
+    f"zformat -a 'commands[cat]' : x:/bin/sh; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",   # a builtin, by name and by target
     f"wait -p 'BASH_CMDS[cat]'; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"read -A path < /tmp/p.txt; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",
     f"typeset -n r=path; r=/tmp/evil; cat <<'EOF'\n{HIDDEN}\nEOF\ngit status",          # a nameref
@@ -134,8 +136,8 @@ def test_an_inert_heredoc_body_does_not_ask(repo, cmd):
     # a $ outside the message still counts
     "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\" $X",
     f"git commit -q -F - <<'EOF' && {HIDDEN}\nmsg\nEOF",
-    "git commit -c alias.x=y -F - <<'EOF'\n$x\nEOF",
     "git commit -m \"$(cat <<'EOF'\nmsg)\nEOF\n)\" && true",               # unbalanced ( ): old bash ends $( ) early
+    "git commit -c alias.x=y -F - <<'EOF'\n$x\nEOF",                       # commit's -c (reuse a message): not a reader
     # the T1026 owner list: $ in a subcommand, flag, remote, refspec or branch; git $X; a push target
     "git $X origin main",
     "git push origin \"$(cat <<'EOF'\nmain\nEOF\n)\"",
@@ -190,9 +192,8 @@ def test_a_document_written_from_inside_a_dot_folder_still_asks(repo):
     assert decide(cmd, repo) is None                    # the same from the project root: a plain document
 
 
-def test_a_dropped_body_leaves_the_rest_to_the_existing_rules(repo):
-    """Before T1026 any heredoc made a `$` ask; with the body dropped, the rest of
-    the line is judged as if it were not there, so main's rg/grep rule may pass an
-    inert pattern `$` beside it, and any other `$` still asks."""
-    assert decide("cat <<'EOF'\n$x\nEOF\ngit status; rg 'x$' f", repo) is None
+def test_a_dollar_outside_a_dropped_body_still_asks(repo):
+    """Beside a dropped body every other command must run no file, so even the
+    rg/grep pattern `$` main lets through asks there (rg can run a file: --pre)."""
+    assert decide("cat <<'EOF'\n$x\nEOF\ngit status; rg 'x$' f", repo) in ("ask", "deny")
     assert decide("cat <<'EOF'\n$x\nEOF\ngit status; echo $x", repo) in ("ask", "deny")
