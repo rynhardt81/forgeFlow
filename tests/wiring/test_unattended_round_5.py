@@ -86,7 +86,7 @@ def r4_repo(tmp_path):
     "gh api --method=put repos/o/r/pulls/3/merge",
     "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
     "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
-    # the security review's cases: a path to gh, a piped script, an unparsable -c, a trailing slash, a query file
+    # the security review's cases: a path to gh, a piped script, a trailing slash, a query file
     "/opt/homebrew/bin/gh pr merge 3",
     "env /usr/local/bin/gh pr merge 3",
     # (an unparsable -c string asks since T1046: test_push_gate_one_scan.py)
