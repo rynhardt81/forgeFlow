@@ -394,12 +394,14 @@ _FORCE_OPTS = {"-f", "--force", "--force-with-lease", "--force-if-includes"}
 _OPERATOR = re.compile(r"&>>|&>\||>>&\||>>&|>>\||>&\||<<<|<\(|>\(|&>|>>|>&|<&|>\||<>|<<|&&|\|\||\|&|;;|[;&|<>()\n]")
 
 
+_OPERATOR_CHARS = frozenset(";&|<>()\n")
+
+
 # T1046: one left-to-right scan reads a line as bash and zsh do. Three passes
 # (join `\`-newlines, drop heredoc bodies by regex, split words) each misread
 # what another had not seen yet: `echo a\\`-newline joined an escaped
 # backslash, `<<EOF` inside quotes or a comment dropped the lines after it,
 # and a `#` comment holding an apostrophe opened a quote.
-_OPERATOR_CHARS = frozenset(";&|<>()\n")
 
 
 def _heredoc_end(text: str, i: int, delim: str, quoted: bool, tabs: bool) -> int:
@@ -432,7 +434,11 @@ def _lex(text: str, i: int, nested: int):
     """Words and operator runs from `i` (see _shell_tokens). `nested`: inside
     a `$(` in double quotes (how many deep), which ends at its unmatched `)`; returns
     (tokens, index after it). None for what this scan does not read: an
-    unbalanced quote or `$(`, a trailing backslash, `$'…'`, `$((` or `((`."""
+    unbalanced quote or `$(`, a trailing backslash, `$'…'`, `$((`, `((`, `$[`,
+    an unquoted `${` or backquote (in double quotes, one holding a quote, `\\`
+    or `$(`), a `$` before a continuation, `<<` in a subscript, a heredoc that
+    never ends, and a `#` at a word start inside `(` (zsh reads `(#i)` as a
+    pattern, bash as a comment)."""
     tokens: list[tuple[str, bool, bool]] = []
     word: list[str] | None = None
     dash = quoted = False
@@ -454,6 +460,8 @@ def _lex(text: str, i: int, nested: int):
         if ch == "\\" and text.startswith("\n", i + 1):
             i += 2  # a continuation: joins, outside quotes, wherever it sits
             continue
+        if word is None and ch == "#" and depth > 0:
+            return None  # inside `(`: zsh may read `(#i)` as a pattern, bash a comment
         if word is None and ch == "#":
             j = text.find("\n", i)  # a comment, to its newline (a `\` there continues nothing)
             i = n if j < 0 else j
@@ -470,13 +478,14 @@ def _lex(text: str, i: int, nested: int):
             run = text[i:j]
             if "((" in run:
                 return None  # arithmetic, `((x<<2))`: not read
-            if nested:
-                for k, c in enumerate(run):
-                    depth += (c == "(") - (c == ")")
-                    if depth < 0:
-                        if run[:k]:
-                            tokens.append((run[:k], True, False))
-                        return tokens, i + k + 1
+            for k, c in enumerate(run):
+                depth += (c == "(") - (c == ")")
+                if depth < 0 and not nested:
+                    depth = 0
+                elif depth < 0:
+                    if run[:k]:
+                        tokens.append((run[:k], True, False))
+                    return tokens, i + k + 1
             ops = _OPERATOR.findall(run)
             for op in ops:
                 if op == "<<":
@@ -533,6 +542,15 @@ def _lex(text: str, i: int, nested: int):
                     continue
                 if text[i] == "$" and text.startswith("\\\n", i + 1):
                     return None  # `$`, a continuation, then `(`: the shells join them
+                if text.startswith("${", i) or text[i] == "`":
+                    # read to its end; a quote, `\\` or `$(` inside is not what it is outside
+                    close, start = ("}", i + 2) if text[i] == "$" else ("`", i + 1)
+                    j = text.find(close, start)
+                    if j < 0 or re.search(r"[\"'`\\]|\$\(|\$\{", text[start:j]):
+                        return None
+                    word.append(text[i:j + 1])
+                    i = j + 1
+                    continue
                 if text.startswith("$$", i):  # the shell's pid: `"$$("` opens no `$(`
                     word.append("$$")
                     i += 2

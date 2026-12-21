@@ -54,6 +54,13 @@ CASES = [
     ("bash -c 'X=${ID}; gh api graphql -f query=\"mutation{enablePullRequestAutoMerge(input:{pullRequestId:1}){clientMutationId}}\"'", "ask"),
     ("BASH -c 'echo ${HOME}; g\\h pr merge 1'", "ask"),          # any case, any -c spelling
     ("bash -o posix -c 'echo ${HOME}; g\\h pr merge 1'", "ask"),
+    # ${…} or backquotes in double quotes holding a quote; zsh's (#i) patterns
+    ("echo \"${x:-\" # \"}\"; gh pr merge 1", "ask"),
+    ("echo \"${x:-'\"'}\" '; gh pr merge 1 #'", "ask"),         # nothing runs: an ask, never a deny
+    ("echo \"`echo \"a\"`\"; gh pr merge 1", "ask"),
+    ("echo \"${HOME}\"; gh pr merge 1", "deny"),                  # a plain ${…} in quotes still reads
+    ("[[ a == (#i)A ]]; gh pr merge 1", "ask"),
+    ("case a in (#i)A) true;; esac; gh pr merge 1", "ask"),
     # no step runs: never a deny
     ("cat > /tmp/b <<'END-BODY'\nit is fine\ngh pr merge 12 when green\nEND-BODY", None),
     ("cat <<EOF\na\\\nEOF\ngh pr merge 1\nEOF", None),             # an unquoted body joins a\-EOF
