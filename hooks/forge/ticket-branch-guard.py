@@ -231,6 +231,8 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     if replaced:
         _WHY[0] = f"{replaced}{_DENY_TAIL}"
         return "deny"
+    if verdict not in ("ask", "deny") and _segments(command) is None and _names_step(command):
+        return _ask("a line the gate cannot parse names a hand-written step")
     return verdict
 
 
@@ -580,6 +582,47 @@ def _merges(words: list[str], depth: int = 0) -> bool:
                 return bool(_NAMES_MERGE.search(words[flag + 1]))
             return any(_merges(w, depth + 1) for w in inner)
     return False
+
+
+# T1045: the hand-written steps `_replaced` denies, as text: on a line the
+# splitter cannot parse (an unclosed quote, a trailing backslash), any of them
+# anywhere asks. bash still runs every line before the one it cannot finish,
+# and no reading of an unparseable line is exact, so no splitting and no
+# lead-word test: no literal spelling of a step runs unasked (an expansion
+# that builds one, `${x:-g}h`, is missed here as on a line that parses), and
+# text is never denied.
+# Each step as words in order: a forward search per word, never `.*`, so a
+# huge line costs one pass (`gh.*pr.*create` backtracks past the hook's 5 s).
+_STEP_WORDS = [[re.compile(w, re.IGNORECASE) for w in words] for words in (
+    [r"\bgh\b", r"\bmerge"], [r"pulls/[^/\s]*/merge|mergePullRequest|enablePullRequestAutoMerge"],
+    [r"\brm\b", r"\bAGENTS\.md"], [r"\bgh\b", r"\bpr\b", r"\b(?:create|new)\b"],
+    [r"\bpush\b", r"\s-\w*f|--force|\s\+"], [r"\brebase\b", r"--onto"])]
+
+
+def _in_order(text: str, words: list[re.Pattern[str]]) -> bool:
+    pos = 0
+    for word in words:
+        m = word.search(text, pos)
+        if not m:
+            return False
+        pos = m.end()
+    return True
+
+
+def _names_step(command: str) -> bool:
+    """Quotes and backslashes dropped, on the text as written and with every
+    backslash-newline and empty `$""` joined, backslashes paired first
+    (bash joins `g\\⏎h` into gh, but `a\\\\⏎` is an escaped backslash
+    then a newline). Both texts, since a join can also glue two words. Any
+    `$'` asks (its escapes can spell any step: `$'\\x67'h` is gh), and so
+    does a `#` beside a continuation."""
+    unwrapped = re.sub(r"\\\\|\\\n", lambda m: m.group(0) if m.group(0) == "\\\\" else "", command)
+    # a comment ends at its newline even after a backslash, so a join could
+    # glue it to the next word (`# it's\\⏎g\\⏎h` runs gh): ask on both
+    if "$'" in unwrapped or ("#" in command and unwrapped != command):
+        return True
+    joined = re.sub(r"\$(?=\")", "", unwrapped)
+    return any(_in_order(re.sub(r"[\"'\\]", "", t), words) for t in (command, joined) for words in _STEP_WORDS)
 
 
 def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
