@@ -614,9 +614,12 @@ def _names_step(command: str) -> bool:
     backslash-newline and empty `$""` joined, backslashes paired first
     (bash joins `g\\⏎h` into gh, but `a\\\\⏎` is an escaped backslash
     then a newline). Both texts, since a join can also glue two words. Any
-    `$'` asks: its escapes can spell any step (`$'\\x67'h` is gh)."""
+    `$'` asks (its escapes can spell any step: `$'\\x67'h` is gh), and so
+    does a `#` beside a continuation."""
     unwrapped = re.sub(r"\\\\|\\\n", lambda m: m.group(0) if m.group(0) == "\\\\" else "", command)
-    if "$'" in unwrapped:
+    # a comment ends at its newline even after a backslash, so a join could
+    # glue it to the next word (`# it's\\⏎g\\⏎h` runs gh): ask on both
+    if "$'" in unwrapped or ("#" in command and unwrapped != command):
         return True
     joined = re.sub(r"\$(?=\")", "", unwrapped)
     return any(_in_order(re.sub(r"[\"'\\]", "", t), words) for t in (command, joined) for words in _STEP_WORDS)
