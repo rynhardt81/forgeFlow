@@ -1310,25 +1310,58 @@ _CURL_SHORT_T = re.compile(rf"-[^-{_CURL_VALUE_LETTERS}]*T.*", re.DOTALL)
 _EMPTY_EXPANSION = re.compile(r"\$(?:\{[^}]*\}|[0-9]|[A-Za-z_]\w*|[@*#?$!-])")  # `$1file` is $1, then file
 
 
+def _curl_set(word: str, i: int):
+    """(index after the set, its alternatives) for a curl `{a,b}` at `i`, a
+    backslash escaping the next character (`{fi\\le:…}` is `file:`); None
+    when it never closes."""
+    alts, cur, k = [], [], i + 1
+    while k < len(word):
+        ch = word[k]
+        if ch == "\\" and k + 1 < len(word):
+            cur.append(word[k + 1])
+            k += 2
+            continue
+        if ch in ",}":
+            alts.append("".join(cur)[:5])
+            cur = []
+            if ch == "}":
+                return k + 1, alts
+        else:
+            cur.append(ch)
+        k += 1
+    return None
+
+
 def _spells_file_url(word: str) -> bool:
     """Some expansion of the word's curl globs (`{a,b}` sets, `[a-z]` ranges)
     starts with `file:` (any case): `file:/x`, `{file:/x,http://y}`,
     `[f-f]ile:/x`. A JSON body (`{a:1}` once quotes are gone) spells none.
-    Pruned at the first character that leaves `file:`, so it stays short."""
-    def walk(i: int, pre: str) -> bool:
+    A state is (position, prefix so far); a prefix is kept only while it
+    starts `file:`, so there are at most six per position and no recursion."""
+    stack, seen = [(0, "")], set()
+    while stack:
+        i, pre = stack.pop()
         if len(pre) >= 5 or not "file:".startswith(pre.lower()):
-            return pre[:5].lower() == "file:"
-        if i >= len(word):
-            return False
-        c, close = word[i], {"{": "}", "[": "]"}.get(word[i])
-        j = word.find(close, i) if close else -1
-        if c == "{" and j > 0:
-            return any(walk(j + 1, pre + alt) for alt in word[i + 1:j].split(","))
-        span = re.fullmatch(r"(.)-(.)(?::\d+)?", word[i + 1:j]) if c == "[" and j > 0 else None
-        if span:
-            return any(walk(j + 1, pre + chr(k)) for k in range(ord(span[1]), ord(span[2]) + 1))
-        return walk(i + 1, pre + c)
-    return walk(0, "")
+            if pre[:5].lower() == "file:":
+                return True
+            continue
+        if (i, pre) in seen or i >= len(word):
+            continue
+        seen.add((i, pre))
+        c = word[i]
+        j = word.find("]", i) if c == "[" else -1
+        span = re.fullmatch(r"(.)-(.)(?::\d+)?", word[i + 1:j]) if j > 0 else None
+        alts = _curl_set(word, i) if c == "{" else None
+        if c == "\\" and i + 1 < len(word):
+            stack.append((i + 2, pre + word[i + 1]))  # curl: a backslash makes the next one literal
+        elif alts:
+            end, options = alts
+            stack += [(end, pre + alt[:5]) for alt in options]
+        elif span:
+            stack += [(j + 1, pre + chr(k)) for k in range(ord(span[1]), min(ord(span[2]), ord(span[1]) + 256) + 1)]
+        else:
+            stack.append((i + 1, pre + c))
+    return False
 
 
 def _curl_local_file(words: List[str]) -> str:
@@ -1349,8 +1382,11 @@ def _curl_local_file(words: List[str]) -> str:
                 proto = token.partition("=")[2] if "=" in token else (words[i + 1] if i + 1 < len(words) else "")
                 if proto.lower() not in ("http", "https"):
                     return f"curl: --proto-default {proto} can read local files; not allowed"
-            if _spells_file_url(token.partition("=")[2] if name == "--url" else token):
+            target = token.partition("=")[2] if name == "--url" else token
+            if _spells_file_url(target):
                 return "curl: a file: URL (or a glob that can spell one) reads a local file; not allowed"
+        if re.search(r"\$\w*?file:", raw, re.IGNORECASE):  # `"$X"file:/x` reads here as `$Xfile:/x`
+            return "curl: an expansion before file: can make a file: URL; not allowed"
         if (expand_next or raw.startswith("--expand-url=")) and "{{" in raw:
             return "curl: a {{variable}} in --expand-url can spell a file: URL; not allowed"
         expand_next = raw == "--expand-url"
@@ -1381,18 +1417,24 @@ def _curl_values(tokens: List[str]) -> List[Tuple[str, str]]:
     found, options = [], _CURL_AT | _CURL_ENCODED | _CURL_FORM
     for i, raw in enumerate(tokens):
         nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
-        token = _EMPTY_EXPANSION.sub("", raw) if raw.startswith("$") else raw  # `${1}-d @f`
-        if token.startswith("--"):
-            name, eq, value = token.partition("=")
-            expanded = name.startswith("--expand-")
-            name = re.sub(r"^--expand-", "--", name)  # curl 8.3+: `--expand-data @f` reads f too
-            if name in options:
-                value = value if eq else nxt
-                # a {{var}} there may hold `@file` (`--variable f=@x`): read it as a `$`
-                found.append((name, "$" + value if expanded and "{{" in value else value))
-        elif m := re.fullmatch(r"-[^-dFH]*([dFH])(.*)", token, re.DOTALL):
-            found.append((f"-{m.group(1)}", m.group(2) or nxt))
+        for token in dict.fromkeys((raw, _EMPTY_EXPANSION.sub("", raw))):  # `${1}-d @f`, `--da${1}ta @f`
+            found += _curl_value(token, nxt, options)
     return found
+
+
+def _curl_value(token: str, nxt: str, options: set) -> List[Tuple[str, str]]:
+    """_curl_values for one reading of one word."""
+    if token.startswith("--"):
+        name, eq, value = token.partition("=")
+        expanded = name.startswith("--expand-")
+        name = re.sub(r"^--expand-", "--", name)  # curl 8.3+: `--expand-data @f` reads f too
+        if name in options:
+            value = value if eq else nxt
+            # a {{var}} there may hold `@file` (`--variable f=@x`): read it as a `$`
+            return [(name, "$" + value if expanded and "{{" in value else value)]
+    elif m := re.fullmatch(r"-[^-dFH]*([dFH])(.*)", token, re.DOTALL):
+        return [(f"-{m.group(1)}", m.group(2) or nxt)]
+    return []
 
 
 def _curl_reads_file(option: str, value: str) -> bool:
