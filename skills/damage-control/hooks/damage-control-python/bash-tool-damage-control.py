@@ -1305,51 +1305,55 @@ _CURL_FORM = {"-F", "--form"}
 # after one (`-XTRACE`) the T is that value.
 _CURL_VALUE_LETTERS = "AbcCdDeEFhHKmoPQrtTuUwxXyYz"
 _CURL_SHORT_T = re.compile(rf"-[^-{_CURL_VALUE_LETTERS}]*T.*", re.DOTALL)
-_CURL_SHORT_VALUED = re.compile(rf"-[^-{_CURL_VALUE_LETTERS}]*([{_CURL_VALUE_LETTERS}])")
-# Options whose value is text curl sends, never a URL it fetches: the glob
-# check skips it (`-d '{"a":1}'` is a JSON body).
-_CURL_TEXT = _CURL_AT | _CURL_ENCODED | _CURL_FORM | {
-    "--data-raw", "--form-string", "--write-out", "--referer", "--user-agent", "--user",
-    "--request", "--cookie", "--oauth2-bearer", "--proxy-user"}
-_CURL_TEXT_LETTERS = "dHFweAuXb"
+# A shell expansion that may be empty (`$1`, `${X}`, `$@`): a word is also
+# checked without them, so `${1}-sT f` and `$X""file:/x` are read as curl reads them.
+_EMPTY_EXPANSION = re.compile(r"\$(?:\{[^}]*\}|[0-9]|[A-Za-z_]\w*|[@*#?$!-])")  # `$1file` is $1, then file
+
+
+def _spells_file_url(word: str) -> bool:
+    """Some expansion of the word's curl globs (`{a,b}` sets, `[a-z]` ranges)
+    starts with `file:` (any case): `file:/x`, `{file:/x,http://y}`,
+    `[f-f]ile:/x`. A JSON body (`{a:1}` once quotes are gone) spells none.
+    Pruned at the first character that leaves `file:`, so it stays short."""
+    def walk(i: int, pre: str) -> bool:
+        if len(pre) >= 5 or not "file:".startswith(pre.lower()):
+            return pre[:5].lower() == "file:"
+        if i >= len(word):
+            return False
+        c, close = word[i], {"{": "}", "[": "]"}.get(word[i])
+        j = word.find(close, i) if close else -1
+        if c == "{" and j > 0:
+            return any(walk(j + 1, pre + alt) for alt in word[i + 1:j].split(","))
+        span = re.fullmatch(r"(.)-(.)(?::\d+)?", word[i + 1:j]) if c == "[" and j > 0 else None
+        if span:
+            return any(walk(j + 1, pre + chr(k)) for k in range(ord(span[1]), ord(span[2]) + 1))
+        return walk(i + 1, pre + c)
+    return walk(0, "")
 
 
 def _curl_local_file(words: List[str]) -> str:
     """The refusal for curl arguments that upload or read a local file, or "".
-    On every word, whatever the option model says it is: -T in a short
-    bundle, an --upload-file prefix (refused defensively: curl 8.7 takes no
-    prefix and no `--opt=value`, others may), --proto-default other than
-    http(s), each also as `--expand-…` (curl 8.3+); a file: URL in any case
-    (`${X}` removed first); a `{{var}}` in an --expand-url value. On a URL
-    position only (not a text option's value): a glob in the scheme that can
-    spell file: (`{file:…,http://x}`, `[f-f]ile:`)."""
-    text_value = expand_next = False
-    for i, token in enumerate(words):
-        option = token.startswith("-") and token != "-"
-        name = re.sub(r"^--expand-", "--", token.partition("=")[0]) if option else ""
-        if option and (_CURL_SHORT_T.fullmatch(token) or (len(name) >= 4 and "--upload-file".startswith(name))):
-            return f"curl: {token} uploads a local file; uploads from a file are not allowed"
-        if len(name) > len("--proto") and "--proto-default".startswith(name):
-            proto = token.partition("=")[2] if "=" in token else (words[i + 1] if i + 1 < len(words) else "")
-            if proto.lower() not in ("http", "https"):
-                return f"curl: --proto-default {proto} can read local files; not allowed"
-        bare = re.sub(r"\$\{\w+\}", "", token)  # `${HOST}:8080` is an expansion, not a glob
-        url = bare.partition("=")[2] if name == "--url" and "=" in token else bare
-        if re.match(r"file:", url, re.IGNORECASE):
-            return "curl: a file: URL reads a local file; not allowed"
-        if (expand_next or token.startswith("--expand-url=")) and "{{" in token:
+    Every word, read as written and with empty-able expansions removed: -T in
+    a short bundle, an --upload-file prefix (refused defensively: curl 8.7
+    takes no prefix and no `--opt=value`, others may), --proto-default other
+    than http(s), each also as `--expand-…` (curl 8.3+); a word whose globs
+    can spell a file: URL; a `{{var}}` in an --expand-url value."""
+    expand_next = False
+    for i, raw in enumerate(words):
+        for token in {raw, _EMPTY_EXPANSION.sub("", raw)}:
+            option = token.startswith("-") and token != "-"
+            name = re.sub(r"^--expand-", "--", token.partition("=")[0]) if option else ""
+            if option and (_CURL_SHORT_T.fullmatch(token) or (len(name) >= 4 and "--upload-file".startswith(name))):
+                return f"curl: {raw} uploads a local file; uploads from a file are not allowed"
+            if len(name) > len("--proto") and "--proto-default".startswith(name):
+                proto = token.partition("=")[2] if "=" in token else (words[i + 1] if i + 1 < len(words) else "")
+                if proto.lower() not in ("http", "https"):
+                    return f"curl: --proto-default {proto} can read local files; not allowed"
+            if _spells_file_url(token.partition("=")[2] if name == "--url" else token):
+                return "curl: a file: URL (or a glob that can spell one) reads a local file; not allowed"
+        if (expand_next or raw.startswith("--expand-url=")) and "{{" in raw:
             return "curl: a {{variable}} in --expand-url can spell a file: URL; not allowed"
-        expand_next = token == "--expand-url"
-        if not text_value and (not option or url is not bare):
-            scheme = url.split("://", 1)[0] if "://" in url else url.split(":", 1)[0] if ":" in url else ""
-            # a scheme a glob can spell: letters, glob characters, `,` and `-` only
-            # (`{api,cdn}.example.com:8080` is a host; `[::1]:8080` an IPv6 one)
-            if re.fullmatch(r"[A-Za-z{}\[\],-]*[{}\[\]][A-Za-z{}\[\],-]*", scheme) \
-                    and not re.match(r"\[[0-9A-Za-z:.%]+\]", url):
-                return "curl: a glob in a URL's scheme can spell file: and read a local file; not allowed"
-        short = _CURL_SHORT_VALUED.fullmatch(token) if option else None
-        text_value = option and "=" not in token and (
-            name in _CURL_TEXT or bool(short and short.group(1) in _CURL_TEXT_LETTERS))
+        expand_next = raw == "--expand-url"
     return ""
 
 
@@ -1375,8 +1379,9 @@ def _curl_values(tokens: List[str]) -> List[Tuple[str, str]]:
     purpose: an unrelated `grep -F "$X"` beside a curl is refused as well
     (errs closed; T1049's checks use _curl_words instead)."""
     found, options = [], _CURL_AT | _CURL_ENCODED | _CURL_FORM
-    for i, token in enumerate(tokens):
+    for i, raw in enumerate(tokens):
         nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+        token = _EMPTY_EXPANSION.sub("", raw) if raw.startswith("$") else raw  # `${1}-d @f`
         if token.startswith("--"):
             name, eq, value = token.partition("=")
             expanded = name.startswith("--expand-")
