@@ -55,6 +55,9 @@ CASES = [
     ("bash -c 'gh pr merge 3 \"'", "ask"),                          # unparsable -c: nothing runs; was a text deny
     ("cat <<123\n$(gh pr merge 1)\n123", "ask"),                    # an unquoted body runs its $(…)
     ("cat <<'123'\n$(gh pr merge 1)\n123", None),                   # a quoted body does not
+    ("cat <<EOF\n${ gh pr merge 1; }\nEOF", "ask"),                  # ${ cmd; } in an unquoted body
+    ("cat <<EOF\n${HOME}\nEOF\ngh pr merge 1", "deny"),              # a plain ${…} in a body reads
+    ("cat <<(<<EOF cat\n'\nEOF\n)\ngh pr merge 1 #'", "ask"),        # <<( beside another <<: refused
     ("bash -c 'X=${ID}; gh api graphql -f query=\"mutation{enablePullRequestAutoMerge(input:{pullRequestId:1}){clientMutationId}}\"'", "ask"),
     ("BASH -c 'echo ${HOME}; g\\h pr merge 1'", "ask"),          # any case, any -c spelling
     ("bash -o posix -c 'echo ${HOME}; g\\h pr merge 1'", "ask"),

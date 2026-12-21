@@ -458,8 +458,9 @@ def _heredoc_end(text: str, i: int, delim: str, quoted: bool, tabs: bool) -> int
             return i
         if (line.lstrip("\t") if tabs else line).startswith(delim + ")"):
             return -1  # bash 3.2 ends a body inside `$(` at `EOF)`, zsh does not: refused anywhere
-        if not quoted and ("$(" in line or "`" in line):
-            return -1  # an unquoted body runs its substitutions: refused, T1045's floor asks
+        if not quoted and ("$(" in line or "`" in line or any(
+                not _PLAIN_BRACE.match(line, m.start()) for m in re.finditer(r"\$\{", line))):
+            return -1  # an unquoted body runs its substitutions (`${ cmd; }` too): refused, the floor asks
     return -1
 
 
@@ -555,6 +556,8 @@ def _lex(text: str, i: int, nested: int):
                         tokens.append((run[:k], True, False))
                     return tokens, subs, i + k + 1, commented
             ops = _OPERATOR.findall(run)
+            if re.search(r"(?<!<)<<\(", run) and ops.count("<<") > 1:
+                return None  # `<<(` beside another `<<`: not read
             for op in ops if not re.search(r"(?<!<)<<\(", run) else []:  # zsh: `<<(` is `< <(…)`
                 if op == "<<":
                     if adjacent and adjacent.count("[") > adjacent.count("]"):
