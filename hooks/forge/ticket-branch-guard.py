@@ -371,79 +371,147 @@ _PUSH_OPTS = {"-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--por
 _FORCE_OPTS = {"-f", "--force", "--force-with-lease", "--force-if-includes"}
 
 
-# A heredoc's start: `<<EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"` (not `<<<`, and
-# not a delimiter with more after its quote, such as `<<'EOF'X`).
-_HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2(?![\w'\"])")
-
-
-def _without_heredoc_bodies(command: str) -> str:
-    """The command with each heredoc's body and end line removed (a PR body
-    written to a file holds any text: apostrophes, `gh pr create`)."""
-    lines, kept, i = command.split("\n"), [], 0
-    while i < len(lines):
-        kept.append(lines[i])
-        starts = _HEREDOC.finditer(lines[i])
-        i += 1
-        for m in starts:
-            while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != m.group(3):
-                i += 1
-            i += 1
-    return "\n".join(kept)
-
-
 # bash's and zsh's operators, longest first, as they read a run of punctuation:
 # zsh's `&>|`, `>>|`, `>>&`, `>&|` clobber or append (bash refuses those lines,
 # so nothing runs), and `<(`/`>(` open a process substitution, a command.
 _OPERATOR = re.compile(r"&>>|&>\||>>&\||>>&|>>\||>&\||<<<|<\(|>\(|&>|>>|>&|<&|>\||<>|<<|&&|\|\||\|&|;;|[;&|<>()\n]")
 
 
+# T1046: one left-to-right scan reads a line as bash and zsh do. Three passes
+# (join `\`-newlines, drop heredoc bodies by regex, split words) each misread
+# what another had not seen yet: `echo a\\`-newline joined an escaped
+# backslash, `<<EOF` inside quotes or a comment dropped the lines after it,
+# and a `#` comment holding an apostrophe opened a quote.
 _OPERATOR_CHARS = frozenset(";&|<>()\n")
 
 
-def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
-    """`text` split into words as bash splits them (no comments, no `$'…'`;
-    in double quotes `\\` escapes `\\ " $` and a backquote), each with whether it
-    is an unquoted run of operator characters (a quoted or escaped `">"` is a
-    word; T1042: shlex drops the quotes, so it looked like `>`) and whether a
-    word starts with an unquoted `-`. None for an unbalanced quote or a
-    trailing backslash."""
+def _heredoc_end(text: str, i: int, delim: str, quoted: bool, tabs: bool) -> int:
+    """Where the text after a heredoc's body and end line resumes: the body
+    starts at `i` (after the newline that ends the `<<` line) and ends at the
+    first line equal to `delim` (leading tabs dropped for `<<-`). Unless the
+    delimiter was quoted, a `\\`-newline in the body joins two lines first, so
+    `a\\`-newline-`EOF` does not end it (bash and zsh alike). No end: the rest
+    of the text is body."""
+    n = len(text)
+    while i < n:
+        j, line = i, []
+        while j < n and text[j] != "\n":
+            if not quoted and text[j] == "\\" and j + 1 < n:
+                if text[j + 1] == "\n":
+                    j += 2
+                    continue
+                line.append(text[j])
+                j += 1
+            line.append(text[j])
+            j += 1
+        line = "".join(line)
+        i = j + 1
+        if (line.lstrip("\t") if tabs else line) == delim:
+            return i
+    return n
+
+
+def _lex(text: str, i: int, nested: bool):
+    """Words and operator runs from `i` (see _shell_tokens). `nested`: inside
+    a `$(` in double quotes, which ends at its unmatched `)`; returns
+    (tokens, index after it). None for what this scan does not read: an
+    unbalanced quote or `$(`, a trailing backslash, `$'…'`, `$((` or `((`."""
     tokens: list[tuple[str, bool, bool]] = []
     word: list[str] | None = None
-    dash = False
-    i, n = 0, len(text)
+    dash = quoted = False
+    heredocs: list[tuple[str, bool, bool]] = []  # delimiter, quoted, <<- : bodies start at the next newline
+    want = []  # the `<<`s still waiting for their delimiter word (True for `<<-`)
+    depth, n = 0, len(text)
+
+    def end_word() -> None:
+        nonlocal word
+        if word is not None:
+            value = "".join(word)
+            tokens.append((value, False, dash))
+            if want:
+                heredocs.append((value, quoted, want.pop(0)))
+            word = None
+
     while i < n:
         ch = text[i]
+        if ch == "\\" and text.startswith("\n", i + 1):
+            i += 2  # a continuation: joins, outside quotes, wherever it sits
+            continue
+        if word is None and ch == "#":
+            j = text.find("\n", i)  # a comment, to its newline (a `\` there continues nothing)
+            i = n if j < 0 else j
+            continue
         if ch in " \t\r" or ch in _OPERATOR_CHARS:
-            if word is not None:
-                tokens.append(("".join(word), False, dash))
-                word = None
-            if ch in _OPERATOR_CHARS:
-                j = i
-                while j < n and text[j] in _OPERATOR_CHARS:
-                    j += 1
-                tokens.append((text[i:j], True, False))
-                i = j
+            end_word()
+            if ch not in _OPERATOR_CHARS:
+                i += 1
                 continue
-            i += 1
+            j = i
+            while j < n and text[j] in _OPERATOR_CHARS and not (heredocs and text[j - 1:j] == "\n" and j > i):
+                j += 1
+            run = text[i:j]
+            if "((" in run:
+                return None  # arithmetic, `((x<<2))`: not read
+            if nested:
+                for k, c in enumerate(run):
+                    depth += (c == "(") - (c == ")")
+                    if depth < 0:
+                        if run[:k]:
+                            tokens.append((run[:k], True, False))
+                        return tokens, i + k + 1
+            ops = _OPERATOR.findall(run)
+            for op in ops:
+                if op == "<<":
+                    want.append(False)
+            if want and run.endswith("<<") and text[j:j + 1] == "-":
+                want[-1] = True
+                j += 1
+            tokens.append((run, True, False))
+            i = j
+            if run.endswith("\n") and heredocs:
+                for delim, q, tabs in heredocs:
+                    i = _heredoc_end(text, i, delim, q, tabs)
+                heredocs.clear()
             continue
         if word is None:
-            word, dash = [], ch == "-"
+            word, dash, quoted = [], ch == "-", False
         if ch == "\\":
             if i + 1 == n:
                 return None
             word.append(text[i + 1])
+            quoted = True
             i += 2
         elif ch == "'":
             j = text.find("'", i + 1)
             if j < 0:
                 return None
             word.append(text[i + 1:j])
+            quoted = True
             i = j + 1
+        elif ch == "$" and text[i + 1:i + 2] == "'":
+            return None  # ANSI-C `$'…'`: its escapes can spell anything; T1045's floor asks
+        elif ch == "$" and text[i + 1:i + 2] == '"':
+            i += 1  # `$"…"` is the string itself (a translation lookup)
+        elif ch == "$" and text.startswith("$((", i):
+            return None
         elif ch == '"':
+            quoted = True
             i += 1
             while i < n and text[i] != '"':
-                if text[i] == "\\" and i + 1 < n and text[i + 1] in '\\"$`':
-                    i += 1
+                if text[i] == "\\" and i + 1 < n and text[i + 1] in '\\"$`\n':
+                    if text[i + 1] != "\n":
+                        word.append(text[i + 1])
+                    i += 2
+                    continue
+                if text.startswith("$(", i):
+                    if text.startswith("$((", i):
+                        return None
+                    inner = _lex(text, i + 2, True)
+                    if inner is None:
+                        return None
+                    word.append(text[i:inner[1]])
+                    i = inner[1]
+                    continue
                 word.append(text[i])
                 i += 1
             if i == n:
@@ -452,10 +520,23 @@ def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
         else:
             word.append(ch)
             i += 1
-    if word is not None:
-        tokens.append(("".join(word), False, dash))
-    return tokens
+    if nested:
+        return None  # a `$(` never closed
+    end_word()
+    return tokens, i
 
+
+def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
+    """`text` split into words as bash splits them, each with whether it is an
+    unquoted run of operator characters (a quoted or escaped `">"` is a word;
+    T1042: shlex drops the quotes, so it looked like `>`) and whether a word
+    starts with an unquoted `-`. Continuations, `#` comments and heredoc bodies
+    are read in the same scan (T1046), so each sees the others' quoting. In
+    double quotes `\\` escapes `\\ " $`, a backquote and a newline, and a `$(`
+    is read to its `)` (a commit message heredoc inside it may hold a quote).
+    None when the scan cannot read the line (_lex)."""
+    lexed = _lex(text, 0, False)
+    return None if lexed is None else lexed[0]
 
 
 def _segments(command: str) -> list[list[str]] | None:
@@ -464,7 +545,7 @@ def _segments(command: str) -> list[list[str]] | None:
     heredoc bodies removed; None when it does not parse. Where the two shells
     differ (`>&-x gh`: bash closes stdout and runs `x gh`, zsh writes a file
     named -x and runs `gh`), both readings are given."""
-    tokens = _shell_tokens(_without_heredoc_bodies(command.replace("\\\n", "")))
+    tokens = _shell_tokens(command)
     if tokens is None:
         return None
     bash, zsh = _split(tokens, True), _split(tokens, False)
