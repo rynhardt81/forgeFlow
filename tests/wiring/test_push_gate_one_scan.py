@@ -54,6 +54,8 @@ CASES = [
     ("bash -c 'echo ${HOME}; echo gh pr merge 1'", "ask"),          # ... never a deny on printed text
     ("bash -c 'gh pr merge 3 \"'", "ask"),                          # unparsable -c: nothing runs; was a text deny
     ("bash -c \"echo \\${HOME}; g\\\\\nh pr merge 1\"", "ask"),       # the floor reads the decoded -c string
+    ("bash -c \"echo \\${HOME}; g\\\\\nh pr merge 1\" # note", "ask"),  # ... with a comment too
+    ("cat <\\\n<'EOF'\ngh pr merge 1\nEOF", "ask"),                  # an operator split by a continuation
     ("cat <<123\n$(gh pr merge 1)\n123", "ask"),                    # an unquoted body runs its $(…)
     ("cat <<'123'\n$(gh pr merge 1)\n123", None),                   # a quoted body does not
     ("cat <<EOF\n${ gh pr merge 1; }\nEOF", "ask"),                  # ${ cmd; } in an unquoted body

@@ -273,9 +273,9 @@ def _unread(command: str, depth: int = 0) -> list[str]:
     the line unparseable); or a `bash -c` string in it is unread (T1046:
     `bash -c 'echo ${HOME}; g\\h pr merge 1'`)."""
     segments = _segments(command)
-    if segments is None or _commented(command):
+    if segments is None:
         return [command]
-    texts: list[str] = []
+    texts = [command] if _commented(command) else []  # and still look inside its -c strings
     for words in segments:
         # every word after the first shell's name, not only the one after -c
         # (`BASH -xc`, `-o x -c`); nested past three shells: unread
@@ -548,6 +548,8 @@ def _lex(text: str, i: int, nested: int):
             while j < n and text[j] in _OPERATOR_CHARS and not (heredocs and text[j - 1:j] == "\n" and j > i):
                 j += 1
             run = text[i:j]
+            if text.startswith("\\\n", j) and text[j + 2:j + 3] in _OPERATOR_CHARS:
+                return None  # an operator split by a continuation (`<\\`-newline-`<`): not read
             if "((" in run or ((want or heredocs) and ("(" in run or ")" in run)):
                 # arithmetic `((x<<2))`; or a `(`/`)` while a heredoc waits for its
                 # delimiter or body (`echo $(cat <<E)`: the shells end it empty at `)`)
