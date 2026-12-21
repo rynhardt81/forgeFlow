@@ -1373,6 +1373,8 @@ def _curl_local_file(words: List[str]) -> str:
     can spell a file: URL; a `{{var}}` in an --expand-url value."""
     expand_next = False
     for i, raw in enumerate(words):
+        if raw.startswith("-") and re.search(r"[$`]", raw.partition("=")[0]):
+            return f"curl: an expansion inside the option {raw} can spell an upload; not allowed"
         for token in {raw, _EMPTY_EXPANSION.sub("", raw)}:
             option = token.startswith("-") and token != "-"
             name = re.sub(r"^--expand-", "--", token.partition("=")[0]) if option else ""
