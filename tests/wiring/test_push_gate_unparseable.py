@@ -46,39 +46,22 @@ def repo(tmp_path):
     "sh -c 'gh pr merge 1'\necho '",
     'bash -c "gh pr merge 1" \\',
     "X='a;b' gh pr merge 1\necho '",
-    # a heredoc the stripper matched, or a here-string, does not hide the step's text
+    # a heredoc, or a here-string, on an unparseable line does not hide the step's text
     "cat <<EOF\nbody\nEOF\ngh pr merge 1\necho '",
     "cat <<<x\ngh pr merge 1\necho '",
     # a quote spanning lines: bash runs the step after it
     "echo 'a\nb'; gh pr merge 1\necho 'x",
     "echo 'a\nb'; 2>/dev/null gh pr merge 1\necho 'x",
-    # a comment holding an apostrophe ends at its line: the next line runs
-    "echo hi # it's\ngh pr merge 1",
     # a trailing space and backslash adds no empty word to the step
     "rm AGENTS.md \\",
     f"git push -f origin {BRANCH} \\",
-    # a redirect first, on the line after a comment holding an apostrophe
-    "# it's\n2>&1 gh pr merge 1",
-    "echo ok # it's\n>&2 rm AGENTS.md",
-    # valid lines the splitter does not model (`#` holding an apostrophe, `$'…'`): quoted text, nothing runs
-    'rg "foo|gh pr merge" docs # it\'s',
-    'git commit -m "x" # don\'t (gh pr merge)',
+    # a valid line the scan refuses (`$'…'`): quoted text, nothing runs; asking is the cost
     "echo $'it\\'s' \"x; gh pr merge 5\"",
-    # a heredoc the body stripper does not match (`END-BODY`): its lines may be body text, never denied
-    "cat > /tmp/b <<'END-BODY'\nDon't do it\ngh pr merge 12 when green\nEND-BODY",
-    # text, not commands: a multi-line quote before a comment holding an apostrophe
-    'git commit -m "x\ngh pr merge 1 is forbidden\n" # it\'s',
-    # comment text and an unmatched heredoc's body are never read as commands (bash prints ok / runs cat)
-    'echo ok # example: ; gh pr merge 1 "',
-    "cat > /dev/null <<'END-BODY'\nrun: ; gh pr merge 3\nit's\nEND-BODY",
-    # quoted text after a comment or $'…' holding an apostrophe (nothing runs)
-    "# won't\ngit commit -m 'fix; gh pr create later'",
-    "# it's\necho ';gh pr merge 1'",
+    # quoted text after a $'…' holding an apostrophe (nothing runs)
     "echo $'it\\'s'\necho 'a|gh pr merge 2'",
     # bash runs this merge; the gate does not read the line, so the text search must ask
     "echo $'it\\'s'\nX=\"a;b\" gh pr merge 1\necho \"",
     # bash runs these steps; the gate does not read the line, so the text search must ask
-    "echo hi # it's \\\ngh pr merge 1",                        # a backslash does not continue a comment
     "echo $'it\\'s'\n>&2 gh pr merge 2",
     # a step word split by a backslash-newline or an empty $"" (bash joins both); $'' asks on its own
     "echo $'it\\'s'\ng\\\nh pr merge 1",
@@ -94,11 +77,6 @@ def repo(tmp_path):
     # $'…' can spell a step in escapes no text search sees: an unparseable line holding one asks
     "$'\\x67'h pr merge 1\necho '",
     "$\\\n'\\x67'h pr merge 1\necho '",                     # $, a continuation, then the quote
-    # a comment ends at its newline even after a backslash: joining would glue it to the step
-    "# it's\\\ng\\\nh pr merge 1",
-    "# it's\\\nr\\\nm AGENTS.md",
-    # text that names a step asks too: the cost of not reading the line (bash only echoes this)
-    "echo \\\ngh pr merge 1\n# it's documentation",
 ])
 def test_an_unparseable_line_naming_a_step_asks(repo, cmd):
     assert guard._segments(cmd) is None, cmd              # the case this guards: the splitter gives up

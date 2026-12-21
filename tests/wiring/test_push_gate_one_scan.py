@@ -43,11 +43,36 @@ CASES = [
     ("echo $[1<<EOF]\ngh pr merge 1", "ask"),
     ("a[1<<EOF]=x\ngh pr merge 1", "ask"),
     ("gh pr merge 1 <<EOF\nbody", "ask"),                         # a heredoc never ended: refused
+    ("echo `echo \"`; gh pr merge 1", "ask"),                      # a quote inside backquotes: refused
+    ("echo ${x:-$(echo a)} # c\ngh pr merge 1", "ask"),            # a $( inside ${…}: refused
+    ("echo $${ # c\ngh pr merge 1", "deny"),                       # $$ then {: no ${, the # is a comment
+    ("echo $${ # ; gh pr merge 1", None),                          # ... so the merge is comment text
     # no step runs: never a deny
     ("cat > /tmp/b <<'END-BODY'\nit is fine\ngh pr merge 12 when green\nEND-BODY", None),
     ("cat <<EOF\na\\\nEOF\ngh pr merge 1\nEOF", None),             # an unquoted body joins a\-EOF
     ("git commit -m \"$(cat <<'EOF'\nfix: it's \"quoted\"\ngh pr merge 1\nEOF\n)\"", None),
     ("echo a#b gh pr merge 1", None),
+]
+
+# T1045's lines that now parse: run in bash and zsh, each pinned to what ran.
+FROM_T1045 = [
+    ("echo hi # it's\ngh pr merge 1", "deny"),
+    ("# it's\n2>&1 gh pr merge 1", "deny"),
+    ("echo ok # it's\n>&2 rm AGENTS.md", "deny"),
+    ("echo hi # it's \\\ngh pr merge 1", "deny"),               # a comment's backslash continues nothing
+    ("# it's\\\ng\\\nh pr merge 1", "deny"),
+    ("# it's\\\nr\\\nm AGENTS.md", "deny"),
+    # comment text, quoted text and a heredoc body: nothing runs, no ask any more
+    ('rg "foo|gh pr merge" docs # it\'s', None),
+    ('git commit -m "x" # don\'t (gh pr merge)', None),
+    ("cat > /tmp/b <<'END-BODY'\nDon't do it\ngh pr merge 12 when green\nEND-BODY", None),
+    ('git commit -m "x\ngh pr merge 1 is forbidden\n" # it\'s', None),
+    ('echo ok # example: ; gh pr merge 1 "', None),
+    ("cat > /dev/null <<'END-BODY'\nrun: ; gh pr merge 3\nit's\nEND-BODY", None),
+    ("# it's\necho ';gh pr merge 1'", None),
+    ("echo \\\ngh pr merge 1\n# it's documentation", None),       # echo prints the words
+    # main's own rule: `gh pr create` text in a multi-line command asks, comment or not
+    ("# won't\ngit commit -m 'fix; gh pr create later'", "ask"),
 ]
 
 
@@ -57,7 +82,7 @@ def repo(tmp_path):
     return str(work)
 
 
-@pytest.mark.parametrize(("cmd", "want"), CASES)
+@pytest.mark.parametrize(("cmd", "want"), CASES + FROM_T1045)
 def test_each_line_gets_what_the_shells_run(repo, cmd, want):
     assert guard.decide(cmd, cwd=repo, root=repo) == want, cmd
 
