@@ -248,12 +248,13 @@ def _inner_step(command: str) -> bool:
 
 def _step_words(words: list[str], depth: int = 0) -> bool:
     """A create, push or `rebase --onto` in one simple command, or in a shell
-    `-c` string in it (three deep; deeper asks)."""
+    `-c` string in it (three deep; deeper, or a string the scan refuses, asks)."""
     names = [posixpath.basename(w).lower() for w in words]
     shell = next((i for i, n in enumerate(names) if n in _SHELLS), None)
-    if shell is not None and (depth >= 3 or any(
-            _step_words(inner, depth + 1) for w in words[shell + 1:] for inner in _segments(w) or [])):
-        return True
+    for w in words[shell + 1:] if shell is not None else []:
+        inner = _segments(w)
+        if depth >= 3 or inner is None or any(_step_words(x, depth + 1) for x in inner):
+            return True  # an unread -c string asks too: this path only asks
     # broad, as this only asks: past any prefix, option or `-C dir`
     git = names.index("git") + 1 if "git" in names else None
     gh = names.index("gh") + 1 if "gh" in names else None
