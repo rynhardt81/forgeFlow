@@ -94,6 +94,9 @@ def repo(tmp_path):
     # $'…' can spell a step in escapes no text search sees: an unparseable line holding one asks
     "$'\\x67'h pr merge 1\necho '",
     "$\\\n'\\x67'h pr merge 1\necho '",                     # $, a continuation, then the quote
+    # a comment ends at its newline even after a backslash: joining would glue it to the step
+    "# it's\\\ng\\\nh pr merge 1",
+    "# it's\\\nr\\\nm AGENTS.md",
     # text that names a step asks too: the cost of not reading the line (bash only echoes this)
     "echo \\\ngh pr merge 1\n# it's documentation",
 ])
