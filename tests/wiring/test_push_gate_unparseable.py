@@ -91,6 +91,8 @@ def repo(tmp_path):
     # an escaped backslash-newline before a step word split by a real continuation
     "echo a\\\\\ng\\\nh pr merge 1\necho '",
     "echo a\\\\\ng\\\nh pr merge 1 \\",
+    # $'…' can spell a step in escapes no text search sees: an unparseable line holding one asks
+    "$'\\x67'h pr merge 1\necho '",
     # text that names a step asks too: the cost of not reading the line (bash only echoes this)
     "echo \\\ngh pr merge 1\n# it's documentation",
 ])
