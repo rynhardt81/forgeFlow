@@ -85,6 +85,7 @@ CASES = [
     ("r=\"$(git push -f origin feature/x)\"", "ask"),
     ("r=\"$(env git -C . push origin main)\"", "ask"),
     ("r=\"$(/usr/bin/gh pr -R o/r create --fill)\"", "ask"),
+    ("r=\"$(bash -c 'git pu\\\nsh origin main')\"", "ask"),
     # a heredoc started inside an unquoted $( or <(: the shells end it empty at `)`
     ("echo $(cat <<1X)\ngh pr merge 1\n1X", "ask"),
     ("x=$(cat <<\"PR.md\")\ngh pr merge 1\nPR.md", "ask"),

@@ -243,19 +243,24 @@ def _inner_step(command: str) -> bool:
     """Owner, 21 Dec 2026: inside a double-quoted `$(…)` a create, push or
     `rebase --onto` asks (`_replaced` denies only a merge and rm AGENTS.md there)."""
     outer = _segments(command, inner=False) or []
-    for words in _segments(command) or []:
-        if words in outer:
-            continue
-        names = [posixpath.basename(w).lower() for w in words]
-        # broad, as this only asks: past any prefix, option or `-C dir`
-        git = names.index("git") + 1 if "git" in names else None
-        gh = names.index("gh") + 1 if "gh" in names else None
-        if git and ("push" in names[git:] or ("rebase" in names[git:] and any(
-                x.split("=")[0] == "--onto" for x in words[git:]))):
-            return True
-        if gh and "pr" in names[gh:] and {"create", "new"} & set(names[gh:]):
-            return True
-    return False
+    return any(_step_words(w) for w in _segments(command) or [] if w not in outer)
+
+
+def _step_words(words: list[str], depth: int = 0) -> bool:
+    """A create, push or `rebase --onto` in one simple command, or in a shell
+    `-c` string in it (three deep; deeper asks)."""
+    names = [posixpath.basename(w).lower() for w in words]
+    shell = next((i for i, n in enumerate(names) if n in _SHELLS), None)
+    if shell is not None and (depth >= 3 or any(
+            _step_words(inner, depth + 1) for w in words[shell + 1:] for inner in _segments(w) or [])):
+        return True
+    # broad, as this only asks: past any prefix, option or `-C dir`
+    git = names.index("git") + 1 if "git" in names else None
+    gh = names.index("gh") + 1 if "gh" in names else None
+    if git and ("push" in names[git:] or ("rebase" in names[git:] and any(
+            x.split("=")[0] == "--onto" for x in words[git:]))):
+        return True
+    return bool(gh and "pr" in names[gh:] and {"create", "new"} & set(names[gh:]))
 
 
 def _unread(command: str, depth: int = 0) -> bool:
