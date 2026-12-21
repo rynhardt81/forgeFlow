@@ -430,15 +430,22 @@ def _heredoc_end(text: str, i: int, delim: str, quoted: bool, tabs: bool) -> int
     return -1
 
 
+def _before(text: str, i: int) -> str:
+    """The character before `i`, past any `\\`-newlines (they join)."""
+    while text[i - 2:i] == "\\\n":
+        i -= 2
+    return text[i - 1:i]
+
+
 def _lex(text: str, i: int, nested: int):
     """Words and operator runs from `i` (see _shell_tokens). `nested`: inside
     a `$(` in double quotes (how many deep), which ends at its unmatched `)`; returns
     (tokens, index after it). None for what this scan does not read: an
     unbalanced quote or `$(`, a trailing backslash, `$'…'`, `$((`, `((`, `$[`,
-    an unquoted `${` or backquote (in double quotes, one holding a quote, `\\`
+    a backquote, an unquoted `${` (in double quotes, one holding a quote, `\\`
     or `$(`), a `$` before a continuation, `<<` in a subscript, a heredoc that
-    never ends, and a `#` at a word start inside `(` (zsh reads `(#i)` as a
-    pattern, bash as a comment)."""
+    never ends, and a `#` at a word start inside or right after `(…)` (zsh
+    reads `(#i)` and `(a)#` as patterns, bash as a comment)."""
     tokens: list[tuple[str, bool, bool]] = []
     word: list[str] | None = None
     dash = quoted = False
@@ -460,8 +467,8 @@ def _lex(text: str, i: int, nested: int):
         if ch == "\\" and text.startswith("\n", i + 1):
             i += 2  # a continuation: joins, outside quotes, wherever it sits
             continue
-        if word is None and ch == "#" and depth > 0:
-            return None  # inside `(`: zsh may read `(#i)` as a pattern, bash a comment
+        if word is None and ch == "#" and (depth > 0 or _before(text, i) == ")"):
+            return None  # in or right after `(…)`: zsh may read `(#i)`, `(a)#` as a pattern, bash a comment
         if word is None and ch == "#":
             j = text.find("\n", i)  # a comment, to its newline (a `\` there continues nothing)
             i = n if j < 0 else j
@@ -542,11 +549,12 @@ def _lex(text: str, i: int, nested: int):
                     continue
                 if text[i] == "$" and text.startswith("\\\n", i + 1):
                     return None  # `$`, a continuation, then `(`: the shells join them
-                if text.startswith("${", i) or text[i] == "`":
-                    # read to its end; a quote, `\\` or `$(` inside is not what it is outside
-                    close, start = ("}", i + 2) if text[i] == "$" else ("`", i + 1)
-                    j = text.find(close, start)
-                    if j < 0 or re.search(r"[\"'`\\]|\$\(|\$\{", text[start:j]):
+                if text[i] == "`":
+                    return None  # a command substitution no rule judges: T1045's text search asks
+                if text.startswith("${", i):
+                    # read to its `}`; a quote, `\\` or `$(` inside is not what it is outside
+                    j = text.find("}", i + 2)
+                    if j < 0 or re.search(r"[\"'`\\]|\$\(|\$\{", text[i + 2:j]):
                         return None
                     word.append(text[i:j + 1])
                     i = j + 1

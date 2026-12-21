@@ -57,10 +57,13 @@ CASES = [
     # ${…} or backquotes in double quotes holding a quote; zsh's (#i) patterns
     ("echo \"${x:-\" # \"}\"; gh pr merge 1", "ask"),
     ("echo \"${x:-'\"'}\" '; gh pr merge 1 #'", "ask"),         # nothing runs: an ask, never a deny
-    ("echo \"`echo \"a\"`\"; gh pr merge 1", "ask"),
+    ("echo \"`echo a`\"; gh pr merge 1", "ask"),
     ("echo \"${HOME}\"; gh pr merge 1", "deny"),                  # a plain ${…} in quotes still reads
     ("[[ a == (#i)A ]]; gh pr merge 1", "ask"),
     ("case a in (#i)A) true;; esac; gh pr merge 1", "ask"),
+    ("[[ a == (a)# ]]; gh pr merge 1", "ask"),
+    ("[[ a == (a)\\\n# ]]; gh pr merge 1", "ask"),
+    ("echo \"`gh pr merge 1`\"", "ask"),
     # no step runs: never a deny
     ("cat > /tmp/b <<'END-BODY'\nit is fine\ngh pr merge 12 when green\nEND-BODY", None),
     ("cat <<EOF\na\\\nEOF\ngh pr merge 1\nEOF", None),             # an unquoted body joins a\-EOF
