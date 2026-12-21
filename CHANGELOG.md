@@ -71,6 +71,7 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ### Fixed
 
+- **damage-control's curl check refuses an upload however `-T` is written** (T1049). It refused `-T` and `--upload-file` only as exact words, and `file://` only with two slashes. Now refused, among curl's own words: `-T` in a short bundle (`-sT f`, `-fsSLT f`, `-Tf`); any prefix curl takes for `--upload-file` (`--upl`, `--upload`, `--up=f`); a `file:` URL in any case, with or without slashes or `--url=`; a URL whose scheme holds a glob (`{file:…,http://x}`, `[f-f]ile:`); and `--proto-default` other than `http`/`https`. A `T` after an option that takes a value is that value (`-XTRACE`). Another program's words beside curl are not read (`lsof -iTCP:3300; curl …`). No recorded command changes verdict.
 - **The push gate reads continuations, comments and heredocs in one scan** (T1046). Three passes ran in turn: join every backslash-newline, drop heredoc bodies by regex, split words. Each misread what another had not seen yet, so bash ran a merge the gate never saw:
   - `echo a\\` then a newline: the escaped backslash was joined to the next line;
   - `# x \` then a newline: the backslash continued the comment;
