@@ -80,6 +80,9 @@ CASES = [
     ("echo \"${X:-main}\"; gh pr merge 1", "deny"),
     ("r=\"$(gh pr create --fill)\"", "ask"),                       # inside $(…): only merge and rm deny (owner)
     ("r=\"$(rm AGENTS.md)\"", "deny"),
+    ("r=\"$(g\\\nh pr create --fill)\"", "ask"),                  # an ask of its own, not a text match
+    ("r=\"$(git rebase --o\"\"nto main a b)\"", "ask"),
+    ("r=\"$(git push -f origin feature/x)\"", "ask"),
     # a heredoc started inside an unquoted $( or <(: the shells end it empty at `)`
     ("echo $(cat <<1X)\ngh pr merge 1\n1X", "ask"),
     ("x=$(cat <<\"PR.md\")\ngh pr merge 1\nPR.md", "ask"),

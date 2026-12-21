@@ -234,7 +234,18 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
         return "deny"
     if verdict not in ("ask", "deny") and _unread(command) and _names_step(command):
         return _ask("a line the gate cannot parse names a hand-written step")
+    if verdict not in ("ask", "deny") and _inner_step(command):
+        return _ask("a gh pr create, git push or rebase --onto inside a double-quoted $(…)")
     return verdict
+
+
+def _inner_step(command: str) -> bool:
+    """Owner, 21 Dec 2026: inside a double-quoted `$(…)` a create, push or
+    `rebase --onto` asks (`_replaced` denies only a merge and rm AGENTS.md there)."""
+    outer = _segments(command, inner=False) or []
+    return any(w[:2] == ["gh", "pr"] and w[2:3] in (["create"], ["new"]) or w[:2] == ["git", "push"]
+               or (w[0] == "git" and "rebase" in w and any(x.split("=")[0] == "--onto" for x in w))
+               for w in _segments(command) or [] if w not in outer)
 
 
 def _unread(command: str, depth: int = 0) -> bool:
