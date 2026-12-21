@@ -140,6 +140,13 @@ def test_deep_nesting_is_refused_not_a_crash():
     assert guard._segments(line) is None
 
 
+def test_many_substitutions_stay_fast():
+    line = 'x="' + "".join(f"$(echo a{i})" for i in range(10000)) + '"'
+    start = time.monotonic()
+    guard._segments(line)
+    assert time.monotonic() - start < 0.5
+
+
 def test_many_shell_names_stay_fast():
     start = time.monotonic()
     guard._unread("sh " * 10000 + "x")

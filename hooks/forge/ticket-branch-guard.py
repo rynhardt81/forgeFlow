@@ -242,8 +242,8 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
 def _inner_step(command: str) -> bool:
     """Owner, 21 Dec 2026: inside a double-quoted `$(…)` a create, push or
     `rebase --onto` asks (`_replaced` denies only a merge and rm AGENTS.md there)."""
-    outer = _segments(command, inner=False) or []
-    return any(_step_words(w) for w in _segments(command) or [] if w not in outer)
+    outer = {tuple(w) for w in _segments(command, inner=False) or []}
+    return any(_step_words(w) for w in _segments(command) or [] if tuple(w) not in outer)
 
 
 def _step_words(words: list[str], depth: int = 0) -> bool:
@@ -457,7 +457,7 @@ def _heredoc_end(text: str, i: int, delim: str, quoted: bool, tabs: bool) -> int
         if (line.lstrip("\t") if tabs else line) == delim:
             return i
         if (line.lstrip("\t") if tabs else line).startswith(delim + ")"):
-            return -1  # bash 3.2 ends a body inside `$(` at `EOF)`, zsh does not: refused
+            return -1  # bash 3.2 ends a body inside `$(` at `EOF)`, zsh does not: refused anywhere
     return -1
 
 
@@ -489,8 +489,9 @@ def _lex(text: str, i: int, nested: int):
     does not read: an unbalanced quote, an unclosed `$(` in double quotes, a
     trailing backslash, `$'…'`, `((`, `$[`, a backquote, an unquoted `${` (in
     double quotes, any but _PLAIN_BRACE), a `$` before a continuation, `<<` in
-    a subscript, a heredoc delimiter that is not _PLAIN_DELIMITER, a heredoc
-    that never ends, a `(` or `)` while a heredoc is pending, and a `#` at a
+    a subscript, `<< (` or `<<(`, a heredoc delimiter that is not
+    _PLAIN_DELIMITER, a heredoc that never ends or holds a line `EOF)`, a `(`
+    or `)` while a heredoc is pending, `$(` nested past 20, and a `#` at a
     word start that does not follow _COMMENT_AFTER outside `(…)` (zsh reads
     `(#i)`, `(a)#`, `<1-5>#` as patterns, bash as comments)."""
     tokens: list[tuple[str, bool, bool]] = []
@@ -674,7 +675,8 @@ def _segments(command: str, inner: bool = True) -> list[list[str]] | None:
     if tokens is None:
         return None
     bash, zsh = _split(tokens, True), _split(tokens, False)
-    return bash + [w for w in zsh if w not in bash]
+    seen = {tuple(w) for w in bash}  # a set: a list here is quadratic on 40,000 commands
+    return bash + [w for w in zsh if tuple(w) not in seen]
 
 
 def _split(tokens: list[tuple[str, bool, bool]], bash: bool) -> list[list[str]]:
