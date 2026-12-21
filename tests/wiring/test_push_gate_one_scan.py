@@ -50,7 +50,11 @@ CASES = [
     ("echo $\\\n{x}; gh pr merge 1", "ask"),                       # $, a continuation, {: joined, refused
     ("echo \"$\\\n(gh pr merge 1)\"", "ask"),
     ("bash -c 'echo ${HOME}; g\\h pr merge 1'", "ask"),          # a -c string the scan refuses: judged as text
-    ("bash -c \"bash -c 'echo ${HOME}; gh pr merge 1'\"", "deny"),   # main's text fallback for a -c string
+    ("bash -c \"bash -c 'echo ${HOME}; gh pr merge 1'\"", "ask"),    # an unread -c string: text, so an ask
+    ("bash -c 'echo ${HOME}; echo gh pr merge 1'", "ask"),          # ... never a deny on printed text
+    ("bash -c 'gh pr merge 3 \"'", "ask"),                          # unparsable -c: nothing runs; was a text deny
+    ("cat <<123\n$(gh pr merge 1)\n123", "ask"),                    # an unquoted body runs its $(…)
+    ("cat <<'123'\n$(gh pr merge 1)\n123", None),                   # a quoted body does not
     ("bash -c 'X=${ID}; gh api graphql -f query=\"mutation{enablePullRequestAutoMerge(input:{pullRequestId:1}){clientMutationId}}\"'", "ask"),
     ("BASH -c 'echo ${HOME}; g\\h pr merge 1'", "ask"),          # any case, any -c spelling
     ("bash -o posix -c 'echo ${HOME}; g\\h pr merge 1'", "ask"),
@@ -74,7 +78,8 @@ CASES = [
     ("[[ 5 == <1-5># ]]; gh pr merge 1", "ask"),                    # zsh: a pattern
     ("cat <<a<(b)\nx\na\ngh pr merge 1\n", "ask"),                 # a delimiter running into <(
     ("cat << (b)\ngh pr merge 1\n", "ask"),
-    ("cat <<(echo b)\ngh pr merge 1\necho\n", "ask"),
+    ("cat <<(echo b)\ngh pr merge 1\necho\n", "deny"),              # zsh: < <(…), then the merge runs
+    ("echo hi <<(gh pr merge 5)", "deny"),
     ("echo \"${x#a}\"; gh pr merge 1", "deny"),                    # a plain trim reads
     ("echo \"${x:-\"a\"}\"; gh pr merge 1", "ask"),               # a quote inside: refused
     ("echo \"${X:-main}\"; gh pr merge 1", "deny"),

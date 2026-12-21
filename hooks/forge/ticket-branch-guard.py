@@ -458,6 +458,8 @@ def _heredoc_end(text: str, i: int, delim: str, quoted: bool, tabs: bool) -> int
             return i
         if (line.lstrip("\t") if tabs else line).startswith(delim + ")"):
             return -1  # bash 3.2 ends a body inside `$(` at `EOF)`, zsh does not: refused anywhere
+        if not quoted and ("$(" in line or "`" in line):
+            return -1  # an unquoted body runs its substitutions: refused, T1045's floor asks
     return -1
 
 
@@ -489,7 +491,7 @@ def _lex(text: str, i: int, nested: int):
     does not read: an unbalanced quote, an unclosed `$(` in double quotes, a
     trailing backslash, `$'…'`, `((`, `$[`, a backquote, an unquoted `${` (in
     double quotes, any but _PLAIN_BRACE), a `$` before a continuation, `<<` in
-    a subscript, `<< (` or `<<(`, a heredoc delimiter that is not
+    a subscript, `<< (`, a heredoc delimiter that is not
     _PLAIN_DELIMITER, a heredoc that never ends or holds a line `EOF)`, a `(`
     or `)` while a heredoc is pending, `$(` nested past 20, and a `#` at a
     word start that does not follow _COMMENT_AFTER outside `(…)` (zsh reads
@@ -540,8 +542,7 @@ def _lex(text: str, i: int, nested: int):
             while j < n and text[j] in _OPERATOR_CHARS and not (heredocs and text[j - 1:j] == "\n" and j > i):
                 j += 1
             run = text[i:j]
-            if "((" in run or ((want or heredocs) and ("(" in run or ")" in run)) \
-                    or re.search(r"(?<!<)<<\(", run):
+            if "((" in run or ((want or heredocs) and ("(" in run or ")" in run)):
                 # arithmetic `((x<<2))`; or a `(`/`)` while a heredoc waits for its
                 # delimiter or body (`echo $(cat <<E)`: the shells end it empty at `)`)
                 return None
@@ -554,7 +555,7 @@ def _lex(text: str, i: int, nested: int):
                         tokens.append((run[:k], True, False))
                     return tokens, subs, i + k + 1, commented
             ops = _OPERATOR.findall(run)
-            for op in ops:
+            for op in ops if not re.search(r"(?<!<)<<\(", run) else []:  # zsh: `<<(` is `< <(…)`
                 if op == "<<":
                     if adjacent and adjacent.count("[") > adjacent.count("]"):
                         return None  # `a[1<<EOF]`: arithmetic in a subscript, not a heredoc
@@ -755,7 +756,6 @@ _PREFIXES = {"env", "command", "builtin", "nohup", "exec", "time", "nice", "time
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 _API_MERGE = re.compile(r"(^|/)pulls/[^/\s]+/merge(?![\w-])|mergePullRequest|enablePullRequestAutoMerge",
                         re.IGNORECASE)
-_NAMES_MERGE = re.compile(r"\bgh\b.*\bmerge", re.IGNORECASE | re.DOTALL)
 
 
 def _merges(words: list[str], depth: int = 0) -> bool:
@@ -787,7 +787,7 @@ def _merges(words: list[str], depth: int = 0) -> bool:
                 return False
             inner = _segments(words[flag + 1])
             if inner is None:
-                return bool(_NAMES_MERGE.search(words[flag + 1]))
+                return False  # unread: T1045's floor judges its text and asks (T1046: text never denies)
             return any(_merges(w, depth + 1) for w in inner)
     return False
 

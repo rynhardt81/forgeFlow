@@ -89,7 +89,7 @@ def r4_repo(tmp_path):
     # the security review's cases: a path to gh, a piped script, an unparsable -c, a trailing slash, a query file
     "/opt/homebrew/bin/gh pr merge 3",
     "env /usr/local/bin/gh pr merge 3",
-    "bash -c 'gh pr merge 3 \"'",
+    # (an unparsable -c string asks since T1046: test_push_gate_one_scan.py)
     "gh api -X PUT repos/o/r/pulls/3/merge/",
     "gh api -X PUT 'repos/o/r/pulls/3/merge?x=1'",
     "GH pr merge 3",                                   # macOS runs it as gh
