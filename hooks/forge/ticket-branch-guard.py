@@ -329,7 +329,7 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     # expand in an rg or grep pattern (_live_expansion).
     if has_push and re.search(r"[$`]", command):
         return _ask("a $ or backtick beside the word push")
-    if has_git and _live_expansion(_SAFE_EXPANSION.sub("", command)):
+    if has_git and _live_expansion(_SAFE_EXPANSION.sub(r'\1""', command)):
         return _ask("a $ or backtick that can expand, in a command that runs git")
     # Repointing origin redirects an allowed push: a `git config` or `git remote`
     # write, an inline URL/include key (`git -c url.X.insteadOf=...`), or a
@@ -729,8 +729,13 @@ def _live_expansion(command: str) -> bool:
     anywhere, only to programs that read text (_inert_segment). Everything
     else counts: a backtick, any other `$`, and what the scan does not model:
     an unquoted `<<` (a heredoc), `#` (a comment can hold a quote), `<(`/`>(`
-    or an unbalanced quote."""
-    text = _FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED else "", command).replace("$?", "")
+    or an unbalanced quote. A skipped `$?` (as `$(git config K)` before this
+    runs, _SAFE_EXPANSION) becomes `""`, and only where its `$` is unescaped
+    (T1043): `\\$?` is literal text and stays, so its backslash is never handed
+    to the next `$`; `""` adds nothing to the word before it (`hash""` is still
+    `hash`, `--pre""` still `--pre`) and makes no fd (`>&""`)."""
+    text = _FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED else "", command)
+    text = re.sub(_UNESCAPED + r"\$\?", r'\1""', text)
     if not re.search(r"[$`]", text):
         return False
     starts, ops, inert = [0], [], set()  # each simple command's start; the operator after it
@@ -970,7 +975,9 @@ def _bare_push_ok(cwd: str) -> bool:
     return tracks_same or (mode == "current" and remote in (None, "origin"))
 
 
-_SAFE_EXPANSION = re.compile(r"\$\(git config [\w.-]+\)")
+# A `$` with an even run of backslashes before it (none counts): unescaped.
+_UNESCAPED = r"(?<!\\)((?:\\\\)*)"
+_SAFE_EXPANSION = re.compile(_UNESCAPED + r"\$\(git config [\w.-]+\)")
 _COMMIT_HEREDOC = re.compile(
     r"git commit(?: -[\w-]+)* -m \"\$\(cat <<'(\w+)'\n(.*)\n\1\n\)\"\s*", re.DOTALL)
 
