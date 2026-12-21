@@ -432,6 +432,13 @@ def _heredoc_end(text: str, i: int, delim: str, quoted: bool, tabs: bool) -> int
     return -1
 
 
+# What the scan reads; anything else in these places is refused (T1046).
+_PLAIN_DELIMITER = re.compile(r"[\w.-]+|'[\w.-]+'|\"[\w.-]+\"")  # `EOF`, `'END-BODY'`, `"PR_BODY"`
+_PLAIN_BRACE = re.compile(  # `${X:-main}`, `${f%%:*}`, `${a[1]}`, `${p//a/b}`; no quote, `\\`, `$` or backquote
+    r"\$\{[A-Za-z_]\w*(?:\[[\w@*]*\])?(?:(?::?[-=+?]|##?|%%?|//?)[^\"'`\\$}]*)?\}")
+_COMMENT_AFTER = ("", " ", "\t", "\n", ";", "&", "|")  # a `#` after these, outside `(…)`, starts a comment
+
+
 def _before(text: str, i: int) -> str:
     """The character before `i`, past any `\\`-newlines (they join)."""
     while text[i - 2:i] == "\\\n":
@@ -444,10 +451,11 @@ def _lex(text: str, i: int, nested: int):
     a `$(` in double quotes (how many deep), which ends at its unmatched `)`; returns
     (tokens, index after it). None for what this scan does not read: an
     unbalanced quote or `$(`, a trailing backslash, `$'…'`, `$((`, `((`, `$[`,
-    a backquote, an unquoted `${` (in double quotes, one holding a quote, `\\`
-    or `$(`), a `$` before a continuation, `<<` in a subscript, a heredoc that
-    never ends, and a `#` at a word start inside or right after `(…)` (zsh
-    reads `(#i)` and `(a)#` as patterns, bash as a comment)."""
+    a backquote, an unquoted `${` (in double quotes, any but _PLAIN_BRACE), a
+    `$` before a continuation, `<<` in a subscript, a heredoc delimiter that is
+    not _PLAIN_DELIMITER, a heredoc that never ends, and a `#` at a word start
+    that does not follow _COMMENT_AFTER outside `(…)` (zsh reads `(#i)`,
+    `(a)#`, `<1-5>#` as patterns, bash as comments)."""
     tokens: list[tuple[str, bool, bool]] = []
     word: list[str] | None = None
     dash = quoted = False
@@ -456,31 +464,35 @@ def _lex(text: str, i: int, nested: int):
     subs: list[tuple[str, bool, bool]] = []  # the commands inside a double-quoted `$(…)`: judged too
     depth, n = 0, len(text)
 
-    def end_word() -> None:
+    def end_word(end: int) -> bool:
+        """False for a heredoc delimiter the scan does not read: not a plain
+        word, bare or wholly quoted, or one running on into `(`, `<`, `>`."""
         nonlocal word
         if word is not None:
             value = "".join(word)
             tokens.append((value, False, dash))
             if want:
+                if not _PLAIN_DELIMITER.fullmatch(text[start:end]) or text[end:end + 1] in ("(", "<", ">"):
+                    return False
                 heredocs.append((value, quoted, want.popleft()))
             word = None
+        return True
 
     while i < n:
         ch = text[i]
         if ch == "\\" and text.startswith("\n", i + 1):
             i += 2  # a continuation: joins, outside quotes, wherever it sits
             continue
-        if word is None and ch == "#" and (depth > 0 or _before(text, i) in ("(", ")", "<", ">")):
-            return None  # in `(…)` or right after `(`, `)`, `<`, `>`: zsh's `(#i)`, `(a)#`, `<1-5>#` are patterns, bash's a comment
+        if word is None and ch == "#" and (depth > 0 or _before(text, i) not in _COMMENT_AFTER):
+            return None  # zsh reads `(#i)`, `(a)#`, `<1-5>#` as patterns, bash as comments
         if word is None and ch == "#":
             j = text.find("\n", i)  # a comment, to its newline (a `\` there continues nothing)
             i = n if j < 0 else j
             continue
         if ch in " \t" or ch in _OPERATOR_CHARS:  # not \r: bash keeps it in the word
             adjacent = word is not None and "".join(word)
-            if want and word is not None and ch == "(":
-                return None  # `<<$(x)`, zsh's `<<a(b)`: the shells' delimiter goes on past the `(`
-            end_word()
+            if not end_word(i):
+                return None
             if ch not in _OPERATOR_CHARS:
                 i += 1
                 continue
@@ -488,8 +500,8 @@ def _lex(text: str, i: int, nested: int):
             while j < n and text[j] in _OPERATOR_CHARS and not (heredocs and text[j - 1:j] == "\n" and j > i):
                 j += 1
             run = text[i:j]
-            if "((" in run:
-                return None  # arithmetic, `((x<<2))`: not read
+            if "((" in run or (want and "(" in run):
+                return None  # arithmetic, `((x<<2))`, or `<< (x)`: not read
             for k, c in enumerate(run):
                 depth += (c == "(") - (c == ")")
                 if depth < 0 and not nested:
@@ -517,7 +529,7 @@ def _lex(text: str, i: int, nested: int):
                 heredocs.clear()
             continue
         if word is None:
-            word, dash, quoted = [], ch == "-", False
+            word, dash, quoted, start = [], ch == "-", False, i
         if ch == "\\":
             if i + 1 == n:
                 return None
@@ -540,8 +552,6 @@ def _lex(text: str, i: int, nested: int):
         elif ch == "$" and text[i + 1:i + 2] == "'":
             return None  # ANSI-C `$'…'`: its escapes can spell anything; T1045's floor asks
         elif ch == "$" and text[i + 1:i + 2] == '"':
-            if want:
-                return None  # `<<$"EOF"`: bash ends the body at EOF, zsh at $EOF
             i += 1  # `$"…"` is the string itself (a translation lookup)
         elif ch == "$" and text.startswith("$((", i):
             return None
@@ -559,12 +569,11 @@ def _lex(text: str, i: int, nested: int):
                 if text[i] == "`":
                     return None  # a command substitution no rule judges: T1045's text search asks
                 if text.startswith("${", i):
-                    # read to its `}`; a quote, `\\` or `$(` inside is not what it is outside
-                    j = text.find("}", i + 2)
-                    if j < 0 or re.search(r"[\"'`\\]|\$\(|\$\{", text[i + 2:j]):
-                        return None
-                    word.append(text[i:j + 1])
-                    i = j + 1
+                    m = _PLAIN_BRACE.match(text, i)
+                    if not m:
+                        return None  # a quote, `#` or `$(` inside is not what it is outside
+                    word.append(m.group(0))
+                    i = m.end()
                     continue
                 if text.startswith("$$", i):  # the shell's pid: `"$$("` opens no `$(`
                     word.append("$$")
@@ -588,9 +597,8 @@ def _lex(text: str, i: int, nested: int):
         else:
             word.append(ch)
             i += 1
-    if nested:
-        return None  # a `$(` never closed
-    end_word()
+    if nested or not end_word(i):
+        return None  # a `$(` never closed, or a delimiter the scan does not read
     return tokens + subs, i
 
 

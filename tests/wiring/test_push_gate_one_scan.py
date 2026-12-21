@@ -72,6 +72,11 @@ CASES = [
     ("echo \"$(echo a # )\"\ngh pr merge 1 # \"\n)\"", "deny"),
     ("x=$(cat <<EOF\nbody\nEOF)\ngh pr merge 1\nEOF\n", "ask"),      # bash 3.2 ends the body at EOF)
     ("[[ 5 == <1-5># ]]; gh pr merge 1", "ask"),                    # zsh: a pattern
+    ("cat <<a<(b)\nx\na\ngh pr merge 1\n", "ask"),                 # a delimiter running into <(
+    ("cat << (b)\ngh pr merge 1\n", "ask"),
+    ("echo \"${x#a}\"; gh pr merge 1", "deny"),                    # a plain trim reads
+    ("echo \"${x:-\"a\"}\"; gh pr merge 1", "ask"),               # a quote inside: refused
+    ("echo \"${X:-main}\"; gh pr merge 1", "deny"),
     # no step runs: never a deny
     ("cat > /tmp/b <<'END-BODY'\nit is fine\ngh pr merge 12 when green\nEND-BODY", None),
     ("cat <<EOF\na\\\nEOF\ngh pr merge 1\nEOF", None),             # an unquoted body joins a\-EOF
