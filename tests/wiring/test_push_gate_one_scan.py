@@ -80,6 +80,13 @@ CASES = [
     ("echo \"${X:-main}\"; gh pr merge 1", "deny"),
     ("r=\"$(gh pr create --fill)\"", "ask"),                       # inside $(…): only merge and rm deny (owner)
     ("r=\"$(rm AGENTS.md)\"", "deny"),
+    # a heredoc started inside an unquoted $( or <(: the shells end it empty at `)`
+    ("echo $(cat <<1X)\ngh pr merge 1\n1X", "ask"),
+    ("x=$(cat <<\"PR.md\")\ngh pr merge 1\nPR.md", "ask"),
+    ("diff <(cat <<'E-1') /dev/null\ngh pr merge 1\nE-1", "ask"),
+    ("cat <<1X $(\ngh pr merge 1\n)\n1X", "ask"),
+    ("x=$(cat <<EOF\nbody\nEOF\n)\ngh pr merge 1", "deny"),             # the multi-line form reads
+    ("echo a\\\\\n#x\ngh pr merge 1", "deny"),                         # an escaped backslash continues nothing
     # no step runs: never a deny
     ("cat > /tmp/b <<'END-BODY'\nit is fine\ngh pr merge 12 when green\nEND-BODY", None),
     ("cat <<EOF\na\\\nEOF\ngh pr merge 1\nEOF", None),             # an unquoted body joins a\-EOF

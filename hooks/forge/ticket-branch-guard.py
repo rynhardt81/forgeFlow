@@ -442,8 +442,14 @@ _COMMENT_AFTER = ("", " ", "\t", "\n", ";", "&", "|")  # a `#` after these, outs
 
 
 def _before(text: str, i: int) -> str:
-    """The character before `i`, past any `\\`-newlines (they join)."""
+    """The character before `i`, past any `\\`-newlines (they join; `\\\\`
+    before a newline is an escaped backslash, which does not)."""
     while text[i - 2:i] == "\\\n":
+        k = i - 1
+        while k > 0 and text[k - 1] == "\\":
+            k -= 1
+        if (i - 1 - k) % 2 == 0:  # an even run of backslashes: the last one is escaped
+            break
         i -= 2
     return text[i - 1:i]
 
@@ -452,13 +458,14 @@ def _lex(text: str, i: int, nested: int):
     """Words and operator runs from `i` (see _shell_tokens). `nested`: inside
     a `$(` in double quotes (how many deep), which ends at its unmatched `)`.
     Returns (tokens, the tokens of the commands inside double-quoted `$(…)`,
-    index after it, whether a comment was dropped). None for what this scan does not read: an
-    unbalanced quote or `$(`, a trailing backslash, `$'…'`, `$((`, `((`, `$[`,
-    a backquote, an unquoted `${` (in double quotes, any but _PLAIN_BRACE), a
-    `$` before a continuation, `<<` in a subscript, a heredoc delimiter that is
-    not _PLAIN_DELIMITER, a heredoc that never ends, and a `#` at a word start
-    that does not follow _COMMENT_AFTER outside `(…)` (zsh reads `(#i)`,
-    `(a)#`, `<1-5>#` as patterns, bash as comments)."""
+    index after it, whether a comment was dropped). None for what this scan
+    does not read: an unbalanced quote, an unclosed `$(` in double quotes, a
+    trailing backslash, `$'…'`, `((`, `$[`, a backquote, an unquoted `${` (in
+    double quotes, any but _PLAIN_BRACE), a `$` before a continuation, `<<` in
+    a subscript, a heredoc delimiter that is not _PLAIN_DELIMITER, a heredoc
+    that never ends, a `(` or `)` while a heredoc is pending, and a `#` at a
+    word start that does not follow _COMMENT_AFTER outside `(…)` (zsh reads
+    `(#i)`, `(a)#`, `<1-5>#` as patterns, bash as comments)."""
     tokens: list[tuple[str, bool, bool]] = []
     word: list[str] | None = None
     dash = quoted = False
@@ -505,8 +512,11 @@ def _lex(text: str, i: int, nested: int):
             while j < n and text[j] in _OPERATOR_CHARS and not (heredocs and text[j - 1:j] == "\n" and j > i):
                 j += 1
             run = text[i:j]
-            if "((" in run or (want and "(" in run) or re.search(r"(?<!<)<<\(", run):
-                return None  # arithmetic, `((x<<2))`, or `<< (x)`, `<<(x)`: not read
+            if "((" in run or ((want or heredocs) and ("(" in run or ")" in run)) \
+                    or re.search(r"(?<!<)<<\(", run):
+                # arithmetic `((x<<2))`; or a `(`/`)` while a heredoc waits for its
+                # delimiter or body (`echo $(cat <<E)`: the shells end it empty at `)`)
+                return None
             for k, c in enumerate(run):
                 depth += (c == "(") - (c == ")")
                 if depth < 0 and not nested:
@@ -558,8 +568,6 @@ def _lex(text: str, i: int, nested: int):
             return None  # ANSI-C `$'…'`: its escapes can spell anything; T1045's floor asks
         elif ch == "$" and text[i + 1:i + 2] == '"':
             i += 1  # `$"…"` is the string itself (a translation lookup)
-        elif ch == "$" and text.startswith("$((", i):
-            return None
         elif ch == '"':
             quoted = True
             i += 1
