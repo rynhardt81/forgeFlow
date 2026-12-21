@@ -601,6 +601,8 @@ def _names_step(command: str) -> bool:
     backslash-newline and empty `$''`/`$""` joined, backslashes paired first
     (bash joins `g\\⏎h` into gh, but `a\\\\⏎` is an escaped backslash
     then a newline). Both texts, since a join can also glue two words."""
+    if "$'" in command:  # ANSI-C escapes can spell any step (`$'\\x67'h` is gh)
+        return True
     joined = re.sub(r"\\\\|\\\n|\$(?=[\"'])", lambda m: m.group(0) if m.group(0) == "\\\\" else "", command)
     return any(_NAMES_STEP.search(re.sub(r"[\"'\\]", "", t)) for t in (command, joined))
 
