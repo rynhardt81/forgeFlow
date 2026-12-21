@@ -1281,6 +1281,14 @@ def validate_curl_command(command_string: str, config: Dict[str, Any]) -> Tuple[
 
     # T1049: an upload or a local-file read in curl's own arguments
     # (another program's `lsof -iTCP:3300` beside curl is not read).
+    # T1049: an unquoted shell glob before a word's first `/` can expand to an
+    # option (`?-data`, `[-]T`), an `@file` value (`[@]f`) or a file: scheme
+    # (`fil?:/x`); after it (`https://x/?a=1`) it is only a path.
+    for seg in _scan(command_string):
+        if re.search(r"(?:^|[\s;&|(/])curl(?:\s|$)", seg):
+            for word in sorted(_globbed_words(seg)):
+                if re.search(r"[*?\[]", word.split("/", 1)[0]):
+                    return False, f"curl: an unquoted glob in {word} can expand to an option or a file; quote it"
     for words in _curl_words(command_string, tokens):
         reason = _curl_local_file(words)
         if reason:
