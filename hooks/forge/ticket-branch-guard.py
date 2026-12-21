@@ -231,7 +231,7 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     if replaced:
         _WHY[0] = f"{replaced}{_DENY_TAIL}"
         return "deny"
-    if verdict != "deny" and _segments(command) is None and _names_step(command):
+    if verdict not in ("ask", "deny") and _segments(command) is None and _names_step(command):
         return _ask("a line the gate cannot parse names a hand-written step")
     return verdict
 
@@ -589,22 +589,35 @@ def _merges(words: list[str], depth: int = 0) -> bool:
 # anywhere asks. bash still runs every line before the one it cannot finish,
 # and no reading of an unparseable line is exact, so no splitting and no
 # lead-word test: no shape can run unasked, and text is never denied.
-_NAMES_STEP = re.compile(
-    r"\bgh\b.*\bmerge|pulls/\S*/merge|mergePullRequest|enablePullRequestAutoMerge"
-    r"|\brm\b.*\bAGENTS\.md|\bgh\b.*\bpr\b.*\b(?:create|new)\b"
-    r"|\bpush\b.*(?:\s-\w*f|--force|\s\+)|\brebase\b.*--onto",
-    re.IGNORECASE | re.DOTALL)
+# Each step as words in order: a forward search per word, never `.*`, so a
+# huge line costs one pass (`gh.*pr.*create` backtracks past the hook's 5 s).
+_STEP_WORDS = [[re.compile(w, re.IGNORECASE) for w in words] for words in (
+    [r"\bgh\b", r"\bmerge"], [r"pulls/[^/\s]*/merge|mergePullRequest|enablePullRequestAutoMerge"],
+    [r"\brm\b", r"\bAGENTS\.md"], [r"\bgh\b", r"\bpr\b", r"\b(?:create|new)\b"],
+    [r"\bpush\b", r"\s-\w*f|--force|\s\+"], [r"\brebase\b", r"--onto"])]
+
+
+def _in_order(text: str, words: list[re.Pattern[str]]) -> bool:
+    pos = 0
+    for word in words:
+        m = word.search(text, pos)
+        if not m:
+            return False
+        pos = m.end()
+    return True
 
 
 def _names_step(command: str) -> bool:
     """Quotes and backslashes dropped, on the text as written and with every
     backslash-newline and empty `$''`/`$""` joined, backslashes paired first
     (bash joins `g\\⏎h` into gh, but `a\\\\⏎` is an escaped backslash
-    then a newline). Both texts, since a join can also glue two words."""
-    if "$'" in command:  # ANSI-C escapes can spell any step (`$'\\x67'h` is gh)
+    then a newline). Both texts, since a join can also glue two words. Any
+    `$'` asks: its escapes can spell any step (`$'\\x67'h` is gh)."""
+    unwrapped = re.sub(r"\\\\|\\\n", lambda m: m.group(0) if m.group(0) == "\\\\" else "", command)
+    if "$'" in unwrapped or "$'" in command:
         return True
-    joined = re.sub(r"\\\\|\\\n|\$(?=[\"'])", lambda m: m.group(0) if m.group(0) == "\\\\" else "", command)
-    return any(_NAMES_STEP.search(re.sub(r"[\"'\\]", "", t)) for t in (command, joined))
+    joined = re.sub(r"\$(?=[\"'])", "", unwrapped)
+    return any(_in_order(re.sub(r"[\"'\\]", "", t), words) for t in (command, joined) for words in _STEP_WORDS)
 
 
 def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
