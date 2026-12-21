@@ -1279,6 +1279,15 @@ def validate_curl_command(command_string: str, config: Dict[str, Any]) -> Tuple[
         if flag in tokens:
             return False, f"curl: {flag} not allowed"
 
+    # T1049: -T in a short bundle (`-sT f`, `-Tf`), any prefix curl accepts for
+    # --upload-file (`--upl`, `--up=f`), and a file: URL however it is written.
+    for token in tokens:
+        name = token.split("=", 1)[0]
+        if _CURL_SHORT_T.fullmatch(token) or (len(name) >= 4 and "--upload-file".startswith(name)):
+            return False, f"curl: {token} uploads a local file; uploads from a file are not allowed"
+        if re.match(r"(?:--url=)?file:", token, re.IGNORECASE):
+            return False, "curl: a file: URL reads a local file; not allowed"
+
     for option, value in _curl_values(tokens):
         if _curl_reads_file(option, value):
             return False, f"curl: {option} {value} sends a local file; uploads from a file are not allowed"
@@ -1293,6 +1302,9 @@ def validate_curl_command(command_string: str, config: Dict[str, Any]) -> Tuple[
 _CURL_AT = {"-d", "--data", "--data-ascii", "--data-binary", "--json", "-H", "--header"}
 _CURL_ENCODED = {"--data-urlencode", "--url-query", "--variable"}
 _CURL_FORM = {"-F", "--form"}
+# T1049: a short bundle that reaches T before any option that takes a value
+# (`-sT f`, `-fsSLT f`, `-Tf`); after one (`-XTRACE`) the T is that value.
+_CURL_SHORT_T = re.compile(r"-[^-AbcCdDeEFHKmoPQrtTuUwxXyYz]*T.*", re.DOTALL)
 
 
 def _curl_values(tokens: List[str]) -> List[Tuple[str, str]]:
