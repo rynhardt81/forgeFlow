@@ -1355,7 +1355,7 @@ def _curl_local_file(words: List[str]) -> str:
 
 
 def _curl_words(command: str, tokens: List[str]) -> List[List[str]]:
-    """curl's own arguments, per command whose program is curl (quote-aware:
+    """curl's own arguments, after each word that is curl (quote-aware:
     a quoted `&` or `;` in a URL ends nothing, and `x#curl` is no curl). With
     none found (curl in `$(…)` or after xargs), every word, which errs closed."""
     found = []
@@ -1364,8 +1364,8 @@ def _curl_words(command: str, tokens: List[str]) -> List[List[str]]:
             argv, _ = _argv(seg)
         except ValueError:
             return [tokens]
-        if argv and os.path.basename(argv[0]) == "curl":
-            found.append(argv[1:])
+        # after every word that is curl, not only argv[0] (`nohup curl`, a wrapper)
+        found += [argv[k + 1:] for k, w in enumerate(argv) if os.path.basename(w) == "curl"]
     return found or [tokens]
 
 
