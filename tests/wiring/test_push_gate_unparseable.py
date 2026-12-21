@@ -108,3 +108,13 @@ def test_an_unparseable_line_naming_a_step_asks(repo, cmd):
 def test_an_unparseable_line_naming_no_step_is_left_as_main_left_it(repo, cmd):
     assert guard._segments(cmd) is None, cmd
     assert guard.decide(cmd, cwd=repo, root=repo) is None, cmd
+
+
+def test_the_text_search_stays_fast_on_a_huge_line():
+    """The hook has 5 seconds: a search that backtracks over every `gh`/`pr`
+    pair of an 85 KB line would lose an ask main gives (T1045 review)."""
+    import time
+    text = "git push origin main\necho \"" + "see gh pr view for it, " * 3700
+    start = time.monotonic()
+    guard._names_step(text)
+    assert time.monotonic() - start < 0.5
