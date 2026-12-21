@@ -1279,14 +1279,22 @@ def validate_curl_command(command_string: str, config: Dict[str, Any]) -> Tuple[
         if flag in tokens:
             return False, f"curl: {flag} not allowed"
 
-    # T1049: -T in a short bundle (`-sT f`, `-Tf`), any prefix curl accepts for
-    # --upload-file (`--upl`, `--up=f`), and a file: URL however it is written.
-    for token in tokens:
-        name = token.split("=", 1)[0]
+    # T1049: in curl's own words (another program's `lsof -iTCP:3300` is not
+    # an upload): -T in a short bundle (`-sT f`, `-Tf`), any prefix curl takes
+    # for --upload-file (`--upl`, `--up=f`), a file: URL however it is written
+    # (a glob in the scheme, `{file:…,http://x}`, can expand to one), and
+    # --proto-default other than http(s).
+    for i, token in _curl_words(tokens):
+        name, _, value = token.partition("=")
         if _CURL_SHORT_T.fullmatch(token) or (len(name) >= 4 and "--upload-file".startswith(name)):
             return False, f"curl: {token} uploads a local file; uploads from a file are not allowed"
-        if re.match(r"(?:--url=)?file:", token, re.IGNORECASE):
-            return False, "curl: a file: URL reads a local file; not allowed"
+        scheme = token.split("://", 1)[0] if "://" in token else token.split(":", 1)[0] if ":" in token else ""
+        if re.match(r"(?:--url=)?file:", token, re.IGNORECASE) or re.search(r"[{}\[\]]", scheme):
+            return False, "curl: a file: URL (or a glob that can spell one) reads a local file; not allowed"
+        if len(name) > len("--proto") and "--proto-default".startswith(name):
+            proto = value if "=" in token else (tokens[i + 1] if i + 1 < len(tokens) else "")
+            if proto.lower() not in ("http", "https"):
+                return False, f"curl: --proto-default {proto} can read local files; not allowed"
 
     for option, value in _curl_values(tokens):
         if _curl_reads_file(option, value):
@@ -1305,6 +1313,23 @@ _CURL_FORM = {"-F", "--form"}
 # T1049: a short bundle that reaches T before any option that takes a value
 # (`-sT f`, `-fsSLT f`, `-Tf`); after one (`-XTRACE`) the T is that value.
 _CURL_SHORT_T = re.compile(r"-[^-AbcCdDeEFHKmoPQrtTuUwxXyYz]*T.*", re.DOTALL)
+
+
+def _curl_words(tokens: List[str]) -> List[Tuple[int, str]]:
+    """(index, word) for the words after each `curl` (`/usr/bin/curl`,
+    `ls;curl`), up to a separator word or one ending in `;`, `&` or `|`."""
+    found, active = [], False
+    for i, token in enumerate(tokens):
+        if os.path.basename(token.lstrip("(")).endswith("curl"):
+            active = True
+            continue
+        if token in ("&&", "||", "|", ";", "&") or not active:
+            active = False
+            continue
+        found.append((i, token))
+        if token.endswith((";", "&", "|")):
+            active = False
+    return found
 
 
 def _curl_values(tokens: List[str]) -> List[Tuple[str, str]]:

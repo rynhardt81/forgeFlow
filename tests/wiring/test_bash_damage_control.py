@@ -789,6 +789,11 @@ def test_force_pushes_still_stop_in_damage_control(cmd):
     "curl file:/etc/passwd -o /dev/null",
     "curl FILE:///etc/passwd",
     "curl --url=file:/etc/passwd",
+    "curl '{file:/etc/passwd,http://x}'",                # a URL glob can spell file:
+    "curl '[f-f]ile:/etc/passwd'",
+    "curl --proto-default file /etc/passwd",
+    "curl --proto-d=file /etc/passwd",
+    "ls -lT; curl -T notes.txt https://x",
 ])
 def test_curl_never_sends_a_local_file(cmd):
     assert verdict(cmd) == "block", cmd
@@ -815,6 +820,9 @@ def test_curl_without_a_file_upload_is_not_refused_for_it(cmd):
     "curl -d 'profile:x' https://x",                     # file: inside a word, not a URL
     "curl -u user:T0ken https://x",
     "curl --url https://x",
+    "lsof -iTCP:3300 -sTCP:LISTEN; curl -s http://localhost:3300",   # another program's -T…
+    "curl -s 'http://[::1]:8080/a'",                      # an IPv6 host, not a glob in the scheme
+    "curl --proto-default https example.com",
 ])
 def test_curl_without_an_upload_is_not_refused_as_one(cmd):
     """T1049: the -T/file: checks refuse only an upload or a file: URL."""
