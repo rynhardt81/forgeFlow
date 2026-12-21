@@ -1,16 +1,13 @@
-"""T1045: a line the push gate's splitter cannot parse still gets its denies.
+"""T1045: a line the push gate's splitter cannot parse is never waved through.
 
 `_replaced` judged `_segments(command) or []`: a line that did not parse (an
 unclosed quote, a trailing backslash) read as no commands at all, so no deny
-ran, while bash still runs every line before the one it cannot finish.
-
-Now such a line is read leniently (an unclosed quote runs to the end, a
-trailing backslash is dropped, a comment ends at its line), and a step on that
-reading denies as before. Where that reading can be misled (a `$'…'` holding
-an apostrophe, a heredoc the body stripper does not match), any hand-written
-step the text names asks: no splitting, so no shape can run unasked, and text
-is never denied. bash runs the lines before the bad one; zsh -c refuses an
-unclosed quote anywhere but runs the trailing-backslash forms.
+ran, while bash still runs every line before the one it cannot finish. No
+reading of such a line is exact (a quote may span lines, a comment or `$'…'`
+may hold an apostrophe), so the gate does not try: if the text names a
+hand-written step (merge, rm AGENTS.md, gh pr create, force push, rebase
+--onto) anywhere, the line asks. bash runs the lines before the bad one;
+zsh -c refuses an unclosed quote anywhere but runs the trailing-backslash forms.
 """
 
 from __future__ import annotations
@@ -63,22 +60,6 @@ def repo(tmp_path):
     # a redirect first, on the line after a comment holding an apostrophe
     "# it's\n2>&1 gh pr merge 1",
     "echo ok # it's\n>&2 rm AGENTS.md",
-])
-def test_an_unparseable_line_still_gets_its_deny(repo, cmd):
-    assert guard._segments(cmd) is None, cmd              # the case this guards: the splitter gives up
-    assert guard.decide(cmd, cwd=repo, root=repo) == "deny", cmd
-
-
-@pytest.mark.parametrize("cmd", [
-    "git status\necho '",
-    "echo \\\ngh pr merge 1\n# it's documentation",          # a continuation: echo prints the words
-])
-def test_an_unparseable_line_with_no_hand_written_step_is_not_denied(repo, cmd):
-    assert guard._segments(cmd) is None, cmd
-    assert guard.decide(cmd, cwd=repo, root=repo) != "deny", cmd
-
-
-@pytest.mark.parametrize("cmd", [
     # valid lines the splitter does not model (`#` holding an apostrophe, `$'…'`): quoted text, nothing runs
     'rg "foo|gh pr merge" docs # it\'s',
     'git commit -m "x" # don\'t (gh pr merge)',
@@ -107,9 +88,17 @@ def test_an_unparseable_line_with_no_hand_written_step_is_not_denied(repo, cmd):
     "rm AGENTS$''.md\necho '",
     # but an escaped backslash before a newline joins nothing: rm runs as its own command
     "echo a\\\\\nrm AGENTS.md\necho '",
+    # text that names a step asks too: the cost of not reading the line (bash only echoes this)
+    "echo \\\ngh pr merge 1\n# it's documentation",
 ])
-def test_a_step_the_text_names_asks(repo, cmd):
-    """Text the lenient reading cannot place: a step it names asks (the owner
-    looks), never denies (a deny would halt a run on what may be text)."""
-    assert guard._segments(cmd) is None, cmd
+def test_an_unparseable_line_naming_a_step_asks(repo, cmd):
+    assert guard._segments(cmd) is None, cmd              # the case this guards: the splitter gives up
     assert guard.decide(cmd, cwd=repo, root=repo) == "ask", cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "git status\necho '",
+])
+def test_an_unparseable_line_naming_no_step_is_left_as_main_left_it(repo, cmd):
+    assert guard._segments(cmd) is None, cmd
+    assert guard.decide(cmd, cwd=repo, root=repo) is None, cmd

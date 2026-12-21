@@ -231,9 +231,6 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     if replaced:
         _WHY[0] = f"{replaced}{_DENY_TAIL}"
         return "deny"
-    # T1045: a line the splitter cannot parse that the lenient reading did not
-    # deny may still run a step (a comment or `$'…'` holding an apostrophe
-    # misleads that reading); it may also be text. Any step named in it asks.
     if verdict != "deny" and _segments(command) is None and _names_step(command):
         return _ask("a line the gate cannot parse names a hand-written step")
     return verdict
@@ -403,26 +400,19 @@ _OPERATOR = re.compile(r"&>>|&>\||>>&\||>>&|>>\||>&\||<<<|<\(|>\(|&>|>>|>&|<&|>\
 _OPERATOR_CHARS = frozenset(";&|<>()\n")
 
 
-def _shell_tokens(text: str, lenient: bool = False) -> list[tuple[str, bool, bool]] | None:
+def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
     """`text` split into words as bash splits them (no comments, no `$'…'`;
     in double quotes `\\` escapes `\\ " $` and a backquote), each with whether it
     is an unquoted run of operator characters (a quoted or escaped `">"` is a
     word; T1042: shlex drops the quotes, so it looked like `>`) and whether a
     word starts with an unquoted `-`. None for an unbalanced quote or a
-    trailing backslash, unless `lenient` (T1045): then an unclosed quote runs
-    to the end of the text, a trailing backslash is dropped, and an unquoted
-    `#` starting a word skips to the end of its line (a comment), so what comes
-    before the point bash fails at is read as bash reads it."""
+    trailing backslash."""
     tokens: list[tuple[str, bool, bool]] = []
     word: list[str] | None = None
     dash = False
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
-        if lenient and word is None and ch == "#":
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-            continue
         if ch in " \t\r" or ch in _OPERATOR_CHARS:
             if word is not None:
                 tokens.append(("".join(word), False, dash))
@@ -440,16 +430,11 @@ def _shell_tokens(text: str, lenient: bool = False) -> list[tuple[str, bool, boo
             word, dash = [], ch == "-"
         if ch == "\\":
             if i + 1 == n:
-                if lenient:
-                    word = word or None  # `rm AGENTS.md \`: no empty word
-                    break
                 return None
             word.append(text[i + 1])
             i += 2
         elif ch == "'":
             j = text.find("'", i + 1)
-            if j < 0 and lenient:
-                j = n
             if j < 0:
                 return None
             word.append(text[i + 1:j])
@@ -461,7 +446,7 @@ def _shell_tokens(text: str, lenient: bool = False) -> list[tuple[str, bool, boo
                     i += 1
                 word.append(text[i])
                 i += 1
-            if i == n and not lenient:
+            if i == n:
                 return None
             i += 1
         else:
@@ -473,14 +458,13 @@ def _shell_tokens(text: str, lenient: bool = False) -> list[tuple[str, bool, boo
 
 
 
-def _segments(command: str, lenient: bool = False) -> list[list[str]] | None:
+def _segments(command: str) -> list[list[str]] | None:
     """The command's simple commands as bash and zsh split them (`;`, `&`,
     `|`, newline, parentheses), each a list of words with redirections and
-    heredoc bodies removed; None when it does not parse, unless `lenient`
-    (T1045: see `_shell_tokens`). Where the two shells
+    heredoc bodies removed; None when it does not parse. Where the two shells
     differ (`>&-x gh`: bash closes stdout and runs `x gh`, zsh writes a file
     named -x and runs `gh`), both readings are given."""
-    tokens = _shell_tokens(_without_heredoc_bodies(command.replace("\\\n", "")), lenient)
+    tokens = _shell_tokens(_without_heredoc_bodies(command.replace("\\\n", "")))
     if tokens is None:
         return None
     bash, zsh = _split(tokens, True), _split(tokens, False)
@@ -600,22 +584,11 @@ def _merges(words: list[str], depth: int = 0) -> bool:
     return False
 
 
-def _before_unmatched_body(command: str) -> str:
-    """T1045: `command` up to the first thing the lenient reading cannot read
-    as bash does: a `$'…'` (its `\'` would open a quote bash never sees), and
-    any line after one holding a `<<` the body stripper does not match
-    (`<<'END-BODY'`: what follows may be that heredoc's body, not commands)."""
-    command = command.split("$'", 1)[0]
-    lines = command.split("\n")
-    for k, line in enumerate(lines):
-        if re.search(r"(?<!<)<<(?!<)", line) and not _HEREDOC.search(line):
-            return "\n".join(lines[:k + 1])
-    return command
-
-
 # T1045: the hand-written steps `_replaced` denies, as text: on a line the
-# splitter cannot parse, any of them anywhere asks. No splitting and no
-# lead-word test, so no shape the readings above miss can run unasked.
+# splitter cannot parse (an unclosed quote, a trailing backslash), any of them
+# anywhere asks. bash still runs every line before the one it cannot finish,
+# and no reading of an unparseable line is exact, so no splitting and no
+# lead-word test: no shape can run unasked, and text is never denied.
 _NAMES_STEP = re.compile(
     r"\bgh\b.*\bmerge|pulls/\S*/merge|mergePullRequest|enablePullRequestAutoMerge"
     r"|\brm\b.*\bAGENTS\.md|\bgh\b.*\bpr\b.*\b(?:create|new)\b"
@@ -636,12 +609,8 @@ def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
     command does: `gh pr create`/`gh pr new`; a force push or `git rebase
     --onto` of a ticket branch; the forge CLI beside a `cd` (or from outside
     the project root); a ticket-branch push in a chain the gate asks on.
-    T1027: `gh pr merge` and `rm AGENTS.md`. T1045: a line the splitter cannot
-    parse is read leniently (an unclosed quote runs to the end), never as no
-    commands: bash still runs every line before the one it cannot finish."""
-    segments = _segments(command)
-    if segments is None:
-        segments = _segments(_before_unmatched_body(command), lenient=True) or []
+    T1027: `gh pr merge` and `rm AGENTS.md`."""
+    segments = _segments(command) or []
     if any(_merges(w) for w in segments):
         return f"hand-written gh pr merge: {_MERGE}"
     if any(w[0] == "rm" and {x for x in w[1:] if x not in ("-f", "--")} in ({"AGENTS.md"}, {"./AGENTS.md"})
