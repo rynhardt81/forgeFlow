@@ -732,8 +732,8 @@ def _live_expansion(command: str) -> bool:
     or an unbalanced quote. A skipped `$?` (as `$(git config K)` before this
     runs, _SAFE_EXPANSION) becomes `""`, and only where its `$` is unescaped
     (T1043): `\\$?` is literal text and stays, so its backslash is never handed
-    to the next `$`; `""` joins no word (`hash""` is still `hash`, `--pre""`
-    still `--pre`) and makes no fd (`>&""`)."""
+    to the next `$`; `""` adds nothing to the word before it (`hash""` is still
+    `hash`, `--pre""` still `--pre`) and makes no fd (`>&""`)."""
     text = _FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED else "", command)
     text = re.sub(_UNESCAPED + r"\$\?", r'\1""', text)
     if not re.search(r"[$`]", text):

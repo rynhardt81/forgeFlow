@@ -4,7 +4,7 @@ The `$` check skipped `$?` and `$(git config KEY)` by deleting them. In
 `echo \\$?$(id)` the shell reads `\\$` as a literal dollar, then `?`, then runs
 `$(id)`; with the first `$?` deleted, the scan saw `\\$(id)` and took that `$`
 as escaped. Now only an unescaped one is set aside, as `""`: an escaped `\\$?`
-is literal text and stays, and `""` glues to no word or fd (a stand-in such as
+is literal text and stays, and `""` adds nothing to the word before it (a stand-in such as
 `0` or `%` turned `hash$(git config K)`, `--pre…` and `>&…` into other words).
 """
 
