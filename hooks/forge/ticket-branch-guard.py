@@ -588,7 +588,9 @@ def _merges(words: list[str], depth: int = 0) -> bool:
 # splitter cannot parse (an unclosed quote, a trailing backslash), any of them
 # anywhere asks. bash still runs every line before the one it cannot finish,
 # and no reading of an unparseable line is exact, so no splitting and no
-# lead-word test: no shape can run unasked, and text is never denied.
+# lead-word test: no literal spelling of a step runs unasked (an expansion
+# that builds one, `${x:-g}h`, is missed here as on a line that parses), and
+# text is never denied.
 # Each step as words in order: a forward search per word, never `.*`, so a
 # huge line costs one pass (`gh.*pr.*create` backtracks past the hook's 5 s).
 _STEP_WORDS = [[re.compile(w, re.IGNORECASE) for w in words] for words in (
@@ -609,14 +611,14 @@ def _in_order(text: str, words: list[re.Pattern[str]]) -> bool:
 
 def _names_step(command: str) -> bool:
     """Quotes and backslashes dropped, on the text as written and with every
-    backslash-newline and empty `$''`/`$""` joined, backslashes paired first
+    backslash-newline and empty `$""` joined, backslashes paired first
     (bash joins `g\\⏎h` into gh, but `a\\\\⏎` is an escaped backslash
     then a newline). Both texts, since a join can also glue two words. Any
     `$'` asks: its escapes can spell any step (`$'\\x67'h` is gh)."""
     unwrapped = re.sub(r"\\\\|\\\n", lambda m: m.group(0) if m.group(0) == "\\\\" else "", command)
-    if "$'" in unwrapped or "$'" in command:
+    if "$'" in unwrapped:
         return True
-    joined = re.sub(r"\$(?=[\"'])", "", unwrapped)
+    joined = re.sub(r"\$(?=\")", "", unwrapped)
     return any(_in_order(re.sub(r"[\"'\\]", "", t), words) for t in (command, joined) for words in _STEP_WORDS)
 
 

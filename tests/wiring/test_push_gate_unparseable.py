@@ -80,7 +80,7 @@ def repo(tmp_path):
     # bash runs these steps; the gate does not read the line, so the text search must ask
     "echo hi # it's \\\ngh pr merge 1",                        # a backslash does not continue a comment
     "echo $'it\\'s'\n>&2 gh pr merge 2",
-    # a step word split by a backslash-newline, or by an empty $'' / $"" (bash joins both)
+    # a step word split by a backslash-newline or an empty $"" (bash joins both); $'' asks on its own
     "echo $'it\\'s'\ng\\\nh pr merge 1",
     "echo $'it\\'s'\ngh pr mer\\\nge 1",
     "echo $'it\\'s'\nrm AGENTS.m\\\nd",
@@ -111,8 +111,8 @@ def test_an_unparseable_line_naming_no_step_is_left_as_main_left_it(repo, cmd):
 
 
 def test_the_text_search_stays_fast_on_a_huge_line():
-    """The hook has 5 seconds: a search that backtracks over every `gh`/`pr`
-    pair of an 85 KB line would lose an ask main gives (T1045 review)."""
+    """The hook has 5 seconds: the text search must add no time on a huge line
+    (a `gh.*pr.*create` search backtracks; `_decide`'s own one is T1053)."""
     import time
     text = "git push origin main\necho \"" + "see gh pr view for it, " * 3700
     start = time.monotonic()
