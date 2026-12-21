@@ -78,6 +78,8 @@ CASES = [
     ("echo \"${x#a}\"; gh pr merge 1", "deny"),                    # a plain trim reads
     ("echo \"${x:-\"a\"}\"; gh pr merge 1", "ask"),               # a quote inside: refused
     ("echo \"${X:-main}\"; gh pr merge 1", "deny"),
+    ("r=\"$(gh pr create --fill)\"", "ask"),                       # inside $(…): only merge and rm deny (owner)
+    ("r=\"$(rm AGENTS.md)\"", "deny"),
     # no step runs: never a deny
     ("cat > /tmp/b <<'END-BODY'\nit is fine\ngh pr merge 12 when green\nEND-BODY", None),
     ("cat <<EOF\na\\\nEOF\ngh pr merge 1\nEOF", None),             # an unquoted body joins a\-EOF
@@ -93,15 +95,16 @@ FROM_T1045 = [
     ("echo hi # it's \\\ngh pr merge 1", "deny"),               # a comment's backslash continues nothing
     ("# it's\\\ng\\\nh pr merge 1", "deny"),
     ("# it's\\\nr\\\nm AGENTS.md", "deny"),
-    # comment text, quoted text and a heredoc body: nothing runs, no ask any more
-    ('rg "foo|gh pr merge" docs # it\'s', None),
-    ('git commit -m "x" # don\'t (gh pr merge)', None),
+    # a heredoc body: nothing runs, no ask any more
     ("cat > /tmp/b <<'END-BODY'\nDon't do it\ngh pr merge 12 when green\nEND-BODY", None),
-    ('git commit -m "x\ngh pr merge 1 is forbidden\n" # it\'s', None),
-    ('echo ok # example: ; gh pr merge 1 "', None),
     ("cat > /dev/null <<'END-BODY'\nrun: ; gh pr merge 3\nit's\nEND-BODY", None),
-    ("# it's\necho ';gh pr merge 1'", None),
-    ("echo \\\ngh pr merge 1\n# it's documentation", None),       # echo prints the words
+    # a line holding a comment that names a step asks (owner, 21 Dec 2026): nothing runs
+    ('rg "foo|gh pr merge" docs # it\'s', "ask"),
+    ('git commit -m "x" # don\'t (gh pr merge)', "ask"),
+    ('git commit -m "x\ngh pr merge 1 is forbidden\n" # it\'s', "ask"),
+    ('echo ok # example: ; gh pr merge 1 "', "ask"),
+    ("# it's\necho ';gh pr merge 1'", "ask"),
+    ("echo \\\ngh pr merge 1\n# it's documentation", "ask"),      # echo prints the words
     # main's own rule: `gh pr create` text in a multi-line command asks, comment or not
     ("# won't\ngit commit -m 'fix; gh pr create later'", "ask"),
 ]

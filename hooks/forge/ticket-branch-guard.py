@@ -238,11 +238,13 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
 
 
 def _unread(command: str, depth: int = 0) -> bool:
-    """T1045: the line does not parse; T1046: or a `bash -c` string in it does
-    not (`bash -c 'echo ${HOME}; g\\h pr merge 1'`), which the scan refuses
-    like a whole line."""
+    """Text the gate does not read as commands, so T1045's floor judges it:
+    the line does not parse (T1045); it holds a comment (owner, 21 Dec 2026:
+    a comment naming a step asks, as it did while a comment's apostrophe made
+    the line unparseable); or a `bash -c` string in it is unread (T1046:
+    `bash -c 'echo ${HOME}; g\\h pr merge 1'`)."""
     segments = _segments(command)
-    if segments is None:
+    if segments is None or _commented(command):
         return True
     for words in segments:
         # every word after the first shell's name, not only the one after -c
@@ -448,8 +450,9 @@ def _before(text: str, i: int) -> str:
 
 def _lex(text: str, i: int, nested: int):
     """Words and operator runs from `i` (see _shell_tokens). `nested`: inside
-    a `$(` in double quotes (how many deep), which ends at its unmatched `)`; returns
-    (tokens, index after it). None for what this scan does not read: an
+    a `$(` in double quotes (how many deep), which ends at its unmatched `)`.
+    Returns (tokens, the tokens of the commands inside double-quoted `$(…)`,
+    index after it, whether a comment was dropped). None for what this scan does not read: an
     unbalanced quote or `$(`, a trailing backslash, `$'…'`, `$((`, `((`, `$[`,
     a backquote, an unquoted `${` (in double quotes, any but _PLAIN_BRACE), a
     `$` before a continuation, `<<` in a subscript, a heredoc delimiter that is
@@ -461,7 +464,8 @@ def _lex(text: str, i: int, nested: int):
     dash = quoted = False
     heredocs: list[tuple[str, bool, bool]] = []  # delimiter, quoted, <<- : bodies start at the next newline
     want: deque[bool] = deque()  # the `<<`s still waiting for their delimiter word (True for `<<-`)
-    subs: list[tuple[str, bool, bool]] = []  # the commands inside a double-quoted `$(…)`: judged too
+    subs: list[tuple[str, bool, bool]] = []  # the commands inside a double-quoted `$(…)`
+    commented = False  # a `#` comment was dropped (its text is judged by T1045's floor)
     depth, n = 0, len(text)
 
     def end_word(end: int) -> bool:
@@ -487,6 +491,7 @@ def _lex(text: str, i: int, nested: int):
             return None  # zsh reads `(#i)`, `(a)#`, `<1-5>#` as patterns, bash as comments
         if word is None and ch == "#":
             j = text.find("\n", i)  # a comment, to its newline (a `\` there continues nothing)
+            commented = True
             i = n if j < 0 else j
             continue
         if ch in " \t" or ch in _OPERATOR_CHARS:  # not \r: bash keeps it in the word
@@ -509,7 +514,7 @@ def _lex(text: str, i: int, nested: int):
                 elif depth < 0:
                     if run[:k]:
                         tokens.append((run[:k], True, False))
-                    return tokens + subs, i + k + 1
+                    return tokens, subs, i + k + 1, commented
             ops = _OPERATOR.findall(run)
             for op in ops:
                 if op == "<<":
@@ -585,9 +590,10 @@ def _lex(text: str, i: int, nested: int):
                     inner = None if nested > 20 else _lex(text, i + 2, nested + 1)  # no RecursionError
                     if inner is None:
                         return None
-                    word.append(text[i:inner[1]])
-                    subs.extend([("\n", True, False)] + inner[0])
-                    i = inner[1]
+                    word.append(text[i:inner[2]])
+                    subs.extend([("\n", True, False)] + inner[0] + inner[1])
+                    commented = commented or inner[3]
+                    i = inner[2]
                     continue
                 word.append(text[i])
                 i += 1
@@ -599,29 +605,37 @@ def _lex(text: str, i: int, nested: int):
             i += 1
     if nested or not end_word(i):
         return None  # a `$(` never closed, or a delimiter the scan does not read
-    return tokens + subs, i
+    return tokens, subs, i, commented
 
 
-def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
+def _shell_tokens(text: str, inner: bool = True) -> list[tuple[str, bool, bool]] | None:
     """`text` split into words as bash splits them, each with whether it is an
     unquoted run of operator characters (a quoted or escaped `">"` is a word;
     T1042: shlex drops the quotes, so it looked like `>`) and whether a word
     starts with an unquoted `-`. Continuations, `#` comments and heredoc bodies
     are read in the same scan (T1046), so each sees the others' quoting. In
     double quotes `\\` escapes `\\ " $`, a backquote and a newline, and a `$(`
-    is read to its `)` (a commit message heredoc inside it may hold a quote).
-    None when the scan cannot read the line (_lex)."""
+    is read to its `)` (a commit message heredoc inside it may hold a quote);
+    with `inner`, its commands follow, after a newline. None when the scan
+    cannot read the line (_lex)."""
     lexed = _lex(text, 0, 0)
-    return None if lexed is None else lexed[0]
+    return None if lexed is None else lexed[0] + (lexed[1] if inner else [])
 
 
-def _segments(command: str) -> list[list[str]] | None:
+def _commented(text: str) -> bool:
+    """T1046: the scan dropped a `#` comment from the line (or an inner `$(…)`)."""
+    lexed = _lex(text, 0, 0)
+    return lexed is not None and lexed[3]
+
+
+def _segments(command: str, inner: bool = True) -> list[list[str]] | None:
     """The command's simple commands as bash and zsh split them (`;`, `&`,
     `|`, newline, parentheses), each a list of words with redirections and
     heredoc bodies removed; None when it does not parse. Where the two shells
     differ (`>&-x gh`: bash closes stdout and runs `x gh`, zsh writes a file
-    named -x and runs `gh`), both readings are given."""
-    tokens = _shell_tokens(command)
+    named -x and runs `gh`), both readings are given. `inner`: with the
+    commands inside a double-quoted `$(…)`."""
+    tokens = _shell_tokens(command, inner)
     if tokens is None:
         return None
     bash, zsh = _split(tokens, True), _split(tokens, False)
@@ -789,18 +803,21 @@ def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
     the project root); a ticket-branch push in a chain the gate asks on.
     T1027: `gh pr merge` and `rm AGENTS.md`."""
     segments = _segments(command) or []
+    # owner, 21 Dec 2026: inside a double-quoted `$(…)` only a merge and rm
+    # AGENTS.md are denied; a create, force push or rebase there keeps its ask
+    outer = _segments(command, inner=False) or []
     if any(_merges(w) for w in segments):
         return f"hand-written gh pr merge: {_MERGE}"
     if any(w[0] == "rm" and {x for x in w[1:] if x not in ("-f", "--")} in ({"AGENTS.md"}, {"./AGENTS.md"})
            for w in segments):
         return f"rm AGENTS.md: {_CLEAN}"
-    if any(w[:2] == ["gh", "pr"] and w[2:3] in (["create"], ["new"]) for w in segments):
+    if any(w[:2] == ["gh", "pr"] and w[2:3] in (["create"], ["new"]) for w in outer):
         return f"hand-written gh pr create: {_OPEN}"
-    pushes = [_push_shape(w, _origin_head(cwd)) for w in segments if w[:2] == ["git", "push"]] \
-        if any(w[:2] == ["git", "push"] for w in segments) else []
+    pushes = [_push_shape(w, _origin_head(cwd)) for w in outer if w[:2] == ["git", "push"]] \
+        if any(w[:2] == ["git", "push"] for w in outer) else []
     if "force" in pushes:
         return f"a hand-written force push of a ticket branch: {_RESTACK}"
-    if any(w[0] == "git" and "rebase" in w and any(x.split("=")[0] == "--onto" for x in w) for w in segments):
+    if any(w[0] == "git" and "rebase" in w and any(x.split("=")[0] == "--onto" for x in w) for w in outer):
         return f"hand-written git rebase --onto: {_RESTACK}"
     if verdict == "ask" and _WHY[0].startswith("the forge CLI by a relative path"):
         return ("the forge CLI beside a cd or outside the project root: run it from the project root as a "
