@@ -1290,7 +1290,7 @@ def validate_curl_command(command_string: str, config: Dict[str, Any]) -> Tuple[
             argv, _ = _argv(seg)
         except ValueError:
             argv = tokens
-        if any(os.path.basename(w) == "curl" for w in argv):
+        if argv and os.path.basename(argv[0]) == "curl":  # the program, not `echo curl *.txt`
             for word in sorted(_globbed_words(seg)):
                 if not re.match(r"https?://[^/*?\[]*/", word, re.IGNORECASE):
                     return False, f"curl: an unquoted glob in {word} can expand to an option or a file; quote it"
@@ -1386,7 +1386,11 @@ def _curl_local_file(words: List[str]) -> str:
     can spell a file: URL; a `{{var}}` in an --expand-url value."""
     expand_next = False
     for i, raw in enumerate(words):
-        if raw.startswith("-") and re.search(r"[$`*?\[]", raw.partition("=")[0]):
+        # the option's name only: `--name` before `=`, or a short bundle up to its
+        # first value-taking letter (`-d'{"ids":[1]}'` holds a value, not a name)
+        head = raw.partition("=")[0] if raw.startswith("--") else \
+            re.match(rf"-[^-{_CURL_VALUE_LETTERS}]*[{_CURL_VALUE_LETTERS}]?", raw).group(0) if raw.startswith("-") else ""
+        if re.search(r"[$`*?\[]", head):
             return f"curl: an expansion or glob inside the option {raw} can spell an upload; not allowed"
         for token in {raw, _EMPTY_EXPANSION.sub("", raw)}:
             option = token.startswith("-") and token != "-"

@@ -883,6 +883,8 @@ def test_curl_without_a_file_upload_is_not_refused_for_it(cmd):
     "curl 'example.com/items/[1-3]?time=12:00'",
     "curl -s 'https://x/?a=1'",                            # a quoted ? is no shell glob
     "curl -s https://x/?a=1",                              # an unquoted ? after the first / is a path
+    "curl -d'{\"ids\":[1,2]}' https://example.com",        # an attached value, not an option name
+    "echo curl *.txt; curl -s https://example.com",        # echo's glob, not curl's
 ])
 def test_curl_without_an_upload_is_not_refused_as_one(cmd):
     """T1049: the -T/file: checks refuse only an upload or a file: URL."""
