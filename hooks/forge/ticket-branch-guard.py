@@ -232,7 +232,8 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     if replaced:
         _WHY[0] = f"{replaced}{_DENY_TAIL}"
         return "deny"
-    if verdict not in ("ask", "deny") and _unread(command) and _names_step(command):
+    unread = _unread(command)
+    if verdict not in ("ask", "deny") and unread and any(_names_step(t) for t in [command, *unread]):
         return _ask("a line the gate cannot parse names a hand-written step")
     if verdict not in ("ask", "deny") and _inner_step(command):
         return _ask("a gh pr create, git push or rebase --onto inside a double-quoted $(…)")
@@ -264,22 +265,26 @@ def _step_words(words: list[str], depth: int = 0) -> bool:
     return bool(gh and "pr" in names[gh:] and {"create", "new"} & set(names[gh:]))
 
 
-def _unread(command: str, depth: int = 0) -> bool:
-    """Text the gate does not read as commands, so T1045's floor judges it:
+def _unread(command: str, depth: int = 0) -> list[str]:
+    """The texts the gate does not read as commands, so T1045's floor judges
+    each (a `-c` string decoded, so its own quoting cannot hide a step):
     the line does not parse (T1045); it holds a comment (owner, 21 Dec 2026:
     a comment naming a step asks, as it did while a comment's apostrophe made
     the line unparseable); or a `bash -c` string in it is unread (T1046:
     `bash -c 'echo ${HOME}; g\\h pr merge 1'`)."""
     segments = _segments(command)
     if segments is None or _commented(command):
-        return True
+        return [command]
+    texts: list[str] = []
     for words in segments:
         # every word after the first shell's name, not only the one after -c
         # (`BASH -xc`, `-o x -c`); nested past three shells: unread
         i = next((i for i, w in enumerate(words) if posixpath.basename(w).lower() in _SHELLS), None)
-        if i is not None and (depth >= 3 or any(_unread(w, depth + 1) for w in words[i + 1:])):
-            return True
-    return False
+        if i is not None and depth >= 3:
+            return [command]
+        for w in words[i + 1:] if i is not None else []:
+            texts += _unread(w, depth + 1)
+    return texts
 
 
 _FORGE_CLI = re.compile(r"(^|[\s;&|(])python3?\s+\.claude/scripts/")
