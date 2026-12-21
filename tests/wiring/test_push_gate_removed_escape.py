@@ -33,6 +33,9 @@ def repo(tmp_path):
 ])
 def test_a_dollar_after_a_removed_expansion_still_asks(repo, cmd):
     assert guard.decide(cmd, cwd=repo, root=repo) == "ask", cmd
+    # the $ check's own ask, not a later rule's (`git config a.b)` alone reads
+    # as a config write, which would pass these whatever the stand-in)
+    assert guard._WHY[0] == "a $ or backtick that can expand, in a command that runs git", cmd
 
 
 @pytest.mark.parametrize("cmd", [
