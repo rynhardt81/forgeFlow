@@ -391,7 +391,7 @@ def _heredoc_end(text: str, i: int, delim: str, quoted: bool, tabs: bool) -> int
     first line equal to `delim` (leading tabs dropped for `<<-`). Unless the
     delimiter was quoted, a `\\`-newline in the body joins two lines first, so
     `a\\`-newline-`EOF` does not end it (bash and zsh alike). No end: the rest
-    of the text is body."""
+    of the text is body, which bash warns of: -1, so the line is refused."""
     n = len(text)
     while i < n:
         j, line = i, []
@@ -408,7 +408,7 @@ def _heredoc_end(text: str, i: int, delim: str, quoted: bool, tabs: bool) -> int
         i = j + 1
         if (line.lstrip("\t") if tabs else line) == delim:
             return i
-    return n
+    return -1
 
 
 def _lex(text: str, i: int, nested: bool):
@@ -422,6 +422,8 @@ def _lex(text: str, i: int, nested: bool):
     heredocs: list[tuple[str, bool, bool]] = []  # delimiter, quoted, <<- : bodies start at the next newline
     want = []  # the `<<`s still waiting for their delimiter word (True for `<<-`)
     depth, n = 0, len(text)
+    brace = 0  # inside `${…}`: no comment, no heredoc (`${x:-a #}`, bash reads on to `}`)
+    tick = False  # inside unquoted backquotes: likewise, up to the closing one
 
     def end_word() -> None:
         nonlocal word
@@ -437,11 +439,12 @@ def _lex(text: str, i: int, nested: bool):
         if ch == "\\" and text.startswith("\n", i + 1):
             i += 2  # a continuation: joins, outside quotes, wherever it sits
             continue
-        if word is None and ch == "#":
+        if word is None and ch == "#" and not brace and not tick:
             j = text.find("\n", i)  # a comment, to its newline (a `\` there continues nothing)
             i = n if j < 0 else j
             continue
-        if ch in " \t\r" or ch in _OPERATOR_CHARS:
+        if ch in " \t" or ch in _OPERATOR_CHARS:  # not \r: bash keeps it in the word
+            adjacent = word is not None and "".join(word)
             end_word()
             if ch not in _OPERATOR_CHARS:
                 i += 1
@@ -461,7 +464,9 @@ def _lex(text: str, i: int, nested: bool):
                         return tokens, i + k + 1
             ops = _OPERATOR.findall(run)
             for op in ops:
-                if op == "<<":
+                if op == "<<" and not brace and not tick:
+                    if adjacent and adjacent.count("[") > adjacent.count("]"):
+                        return None  # `a[1<<EOF]`: arithmetic in a subscript, not a heredoc
                     want.append(False)
             if want and run.endswith("<<") and text[j:j + 1] == "-":
                 want[-1] = True
@@ -471,6 +476,8 @@ def _lex(text: str, i: int, nested: bool):
             if run.endswith("\n") and heredocs:
                 for delim, q, tabs in heredocs:
                     i = _heredoc_end(text, i, delim, q, tabs)
+                    if i < 0:
+                        return None
                 heredocs.clear()
             continue
         if word is None:
@@ -488,6 +495,20 @@ def _lex(text: str, i: int, nested: bool):
             word.append(text[i + 1:j])
             quoted = True
             i = j + 1
+        elif ch == "$" and text[i + 1:i + 2] == "{":
+            brace += 1
+            word.append("${")
+            i += 2
+        elif ch == "}" and brace:
+            brace -= 1
+            word.append(ch)
+            i += 1
+        elif ch == "`":
+            tick = not tick
+            word.append(ch)
+            i += 1
+        elif ch == "$" and text[i + 1:i + 2] == "[":
+            return None  # `$[…]`, old arithmetic: not read
         elif ch == "$" and text[i + 1:i + 2] == "'":
             return None  # ANSI-C `$'…'`: its escapes can spell anything; T1045's floor asks
         elif ch == "$" and text[i + 1:i + 2] == '"':
@@ -501,6 +522,10 @@ def _lex(text: str, i: int, nested: bool):
                 if text[i] == "\\" and i + 1 < n and text[i + 1] in '\\"$`\n':
                     if text[i + 1] != "\n":
                         word.append(text[i + 1])
+                    i += 2
+                    continue
+                if text.startswith("$$", i):  # the shell's pid: `"$$("` opens no `$(`
+                    word.append("$$")
                     i += 2
                     continue
                 if text.startswith("$(", i):

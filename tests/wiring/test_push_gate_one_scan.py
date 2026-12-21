@@ -35,6 +35,14 @@ CASES = [
     ("git commit -m \"$(cat <<'EOF'\nfix: it's \"quoted\"\nEOF\n)\"\ngh pr merge 1", "deny"),
     ("echo $((1<<EOF))\ngh pr merge 1", "ask"),                   # arithmetic: not read, T1045 asks
     ("echo $'\\'';gh pr merge 5 #'", "ask"),                      # $'…': not read, T1045 asks
+    # a `#` the shells do not read as a comment, and `<<` that is no heredoc
+    ("echo ${x:-a #}; gh pr merge 1", "deny"),
+    ("echo `echo a #`; gh pr merge 1", "deny"),
+    ("echo a\r#x; gh pr merge 1", "deny"),
+    ("echo \"$$(\" ; gh pr merge 1; echo \")\"", "deny"),
+    ("echo $[1<<EOF]\ngh pr merge 1", "ask"),
+    ("a[1<<EOF]=x\ngh pr merge 1", "ask"),
+    ("gh pr merge 1 <<EOF\nbody", "ask"),                         # a heredoc never ended: refused
     # no step runs: never a deny
     ("cat > /tmp/b <<'END-BODY'\nit is fine\ngh pr merge 12 when green\nEND-BODY", None),
     ("cat <<EOF\na\\\nEOF\ngh pr merge 1\nEOF", None),             # an unquoted body joins a\-EOF
