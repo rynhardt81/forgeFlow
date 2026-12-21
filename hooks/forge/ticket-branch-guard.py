@@ -329,7 +329,7 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     # expand in an rg or grep pattern (_live_expansion).
     if has_push and re.search(r"[$`]", command):
         return _ask("a $ or backtick beside the word push")
-    if has_git and _live_expansion(_SAFE_EXPANSION.sub("0", command)):
+    if has_git and _live_expansion(_SAFE_EXPANSION.sub("%", command)):
         return _ask("a $ or backtick that can expand, in a command that runs git")
     # Repointing origin redirects an allowed push: a `git config` or `git remote`
     # write, an inline URL/include key (`git -c url.X.insteadOf=...`), or a
@@ -729,9 +729,11 @@ def _live_expansion(command: str) -> bool:
     anywhere, only to programs that read text (_inert_segment). Everything
     else counts: a backtick, any other `$`, and what the scan does not model:
     an unquoted `<<` (a heredoc), `#` (a comment can hold a quote), `<(`/`>(`
-    or an unbalanced quote. A skipped `$?` becomes `0`, never nothing: deleted,
-    `\\$?$(id)` would leave its backslash in front of `$(id)` (T1043)."""
-    text = _FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED else "", command).replace("$?", "0")
+    or an unbalanced quote. A skipped `$?` becomes `%`, never nothing: deleted,
+    `\\$?$(id)` would leave its backslash in front of `$(id)` (T1043). Same for
+    `$(git config K)` before this runs; `%` is no word or digit character, so
+    `--pre$(git config K)` and `>&$(git config K)` still read as `--pre` and `>&`."""
+    text = _FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED else "", command).replace("$?", "%")
     if not re.search(r"[$`]", text):
         return False
     starts, ops, inert = [0], [], set()  # each simple command's start; the operator after it
