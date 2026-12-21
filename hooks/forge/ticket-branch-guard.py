@@ -500,8 +500,8 @@ def _lex(text: str, i: int, nested: int):
             while j < n and text[j] in _OPERATOR_CHARS and not (heredocs and text[j - 1:j] == "\n" and j > i):
                 j += 1
             run = text[i:j]
-            if "((" in run or (want and "(" in run):
-                return None  # arithmetic, `((x<<2))`, or `<< (x)`: not read
+            if "((" in run or (want and "(" in run) or re.search(r"(?<!<)<<\(", run):
+                return None  # arithmetic, `((x<<2))`, or `<< (x)`, `<<(x)`: not read
             for k, c in enumerate(run):
                 depth += (c == "(") - (c == ")")
                 if depth < 0 and not nested:

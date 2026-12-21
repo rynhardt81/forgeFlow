@@ -74,6 +74,7 @@ CASES = [
     ("[[ 5 == <1-5># ]]; gh pr merge 1", "ask"),                    # zsh: a pattern
     ("cat <<a<(b)\nx\na\ngh pr merge 1\n", "ask"),                 # a delimiter running into <(
     ("cat << (b)\ngh pr merge 1\n", "ask"),
+    ("cat <<(echo b)\ngh pr merge 1\necho\n", "ask"),
     ("echo \"${x#a}\"; gh pr merge 1", "deny"),                    # a plain trim reads
     ("echo \"${x:-\"a\"}\"; gh pr merge 1", "ask"),               # a quote inside: refused
     ("echo \"${X:-main}\"; gh pr merge 1", "deny"),
