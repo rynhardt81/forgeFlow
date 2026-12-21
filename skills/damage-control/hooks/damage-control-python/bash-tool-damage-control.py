@@ -1279,22 +1279,12 @@ def validate_curl_command(command_string: str, config: Dict[str, Any]) -> Tuple[
         if flag in tokens:
             return False, f"curl: {flag} not allowed"
 
-    # T1049: in curl's own words (another program's `lsof -iTCP:3300` is not
-    # an upload): -T in a short bundle (`-sT f`, `-Tf`), any prefix curl takes
-    # for --upload-file (`--upl`, `--up=f`), a file: URL however it is written
-    # (a glob in the scheme, `{file:…,http://x}`, can expand to one), and
-    # --proto-default other than http(s).
-    for i, token in _curl_words(tokens):
-        name, _, value = token.partition("=")
-        if _CURL_SHORT_T.fullmatch(token) or (len(name) >= 4 and "--upload-file".startswith(name)):
-            return False, f"curl: {token} uploads a local file; uploads from a file are not allowed"
-        scheme = token.split("://", 1)[0] if "://" in token else token.split(":", 1)[0] if ":" in token else ""
-        if re.match(r"(?:--url=)?file:", token, re.IGNORECASE) or re.search(r"[{}\[\]]", scheme):
-            return False, "curl: a file: URL (or a glob that can spell one) reads a local file; not allowed"
-        if len(name) > len("--proto") and "--proto-default".startswith(name):
-            proto = value if "=" in token else (tokens[i + 1] if i + 1 < len(tokens) else "")
-            if proto.lower() not in ("http", "https"):
-                return False, f"curl: --proto-default {proto} can read local files; not allowed"
+    # T1049: an upload or a local-file read in curl's own arguments
+    # (another program's `lsof -iTCP:3300` beside curl is not read).
+    for words in _curl_words(command_string, tokens):
+        reason = _curl_local_file(words)
+        if reason:
+            return False, reason
 
     for option, value in _curl_values(tokens):
         if _curl_reads_file(option, value):
@@ -1315,21 +1305,68 @@ _CURL_FORM = {"-F", "--form"}
 _CURL_SHORT_T = re.compile(r"-[^-AbcCdDeEFHKmoPQrtTuUwxXyYz]*T.*", re.DOTALL)
 
 
-def _curl_words(tokens: List[str]) -> List[Tuple[int, str]]:
-    """(index, word) for the words after each `curl` (`/usr/bin/curl`,
-    `ls;curl`), up to a separator word or one ending in `;`, `&` or `|`."""
-    found, active = [], False
-    for i, token in enumerate(tokens):
-        if os.path.basename(token.lstrip("(")).endswith("curl"):
-            active = True
+# T1049: options whose value is text curl sends, never a URL it fetches: no
+# file:/glob check on it (`-d '{"a":1}'` is a JSON body). Short letters too.
+_CURL_TEXT = _CURL_AT | _CURL_ENCODED | _CURL_FORM | {
+    "--data-raw", "--form-string", "--write-out", "--referer", "--user-agent", "--user",
+    "--request", "--cookie", "--variable", "--oauth2-bearer", "--proxy-user"}
+_CURL_TEXT_LETTERS = "dHFweAuXb"
+
+
+def _curl_local_file(words: List[str]) -> str:
+    """The refusal for curl arguments that upload or read a local file, or "".
+    Option names: -T in a short bundle, an --upload-file prefix (refused
+    defensively: curl 8.7 takes no prefix and no `--opt=value`, others may),
+    --proto-default other than http(s), each with or without `--expand-`
+    (curl 8.3+). URL positions (bare words, --url values): a file: URL in any
+    case, or a glob in the scheme that can spell one (`{file:…,http://x}`,
+    `[f-f]ile:`), and `{{var}}` in an --expand-url value."""
+    text_next = url_next = expand_next = False
+    for i, token in enumerate(words):
+        if text_next:
+            text_next = False
             continue
-        if token in ("&&", "||", "|", ";", "&") or not active:
-            active = False
-            continue
-        found.append((i, token))
-        if token.endswith((";", "&", "|")):
-            active = False
-    return found
+        if not (url_next or not token.startswith("-") or token == "-"):
+            name = re.sub(r"^--expand-", "--", token.partition("=")[0])
+            if _CURL_SHORT_T.fullmatch(token) or (len(name) >= 4 and "--upload-file".startswith(name)):
+                return f"curl: {token} uploads a local file; uploads from a file are not allowed"
+            if len(name) > len("--proto") and "--proto-default".startswith(name):
+                proto = token.partition("=")[2] if "=" in token else (words[i + 1] if i + 1 < len(words) else "")
+                if proto.lower() not in ("http", "https"):
+                    return f"curl: --proto-default {proto} can read local files; not allowed"
+            short = re.fullmatch(r"-[^-AbcCdDeEFhHKmoPQrtTuUwxXyYz]*([AbcCdDeEFhHKmoPQrtTuUwxXyYz])", token)
+            text_next = name in _CURL_TEXT or bool(short and short.group(1) in _CURL_TEXT_LETTERS)
+            url_next = name == "--url"
+            expand_next = token.startswith("--expand-url")
+            if "=" in token and name == "--url":
+                token, url_next = token.partition("=")[2], False
+            else:
+                continue
+        url_next = False
+        if expand_next and "{{" in token:
+            return "curl: a {{variable}} in --expand-url can spell a file: URL; not allowed"
+        expand_next = False
+        bare = re.sub(r"\$\{\w+\}", "", token)  # `${HOST}:8080` is an expansion, not a glob
+        scheme = bare.split("://", 1)[0] if "://" in bare else bare.split(":", 1)[0] if ":" in bare else ""
+        ipv6 = re.match(r"\[[0-9A-Fa-f:.]+\]", bare)
+        if re.match(r"file:", token, re.IGNORECASE) or (re.search(r"[{}\[\]]", scheme) and not ipv6):
+            return "curl: a file: URL (or a glob that can spell one) reads a local file; not allowed"
+    return ""
+
+
+def _curl_words(command: str, tokens: List[str]) -> List[List[str]]:
+    """curl's own arguments, per command whose program is curl (quote-aware:
+    a quoted `&` or `;` in a URL ends nothing, and `x#curl` is no curl). With
+    none found (curl in `$(…)` or after xargs), every word, which errs closed."""
+    found = []
+    for seg in _scan(command):
+        try:
+            argv, _ = _argv(seg)
+        except ValueError:
+            return [tokens]
+        if argv and os.path.basename(argv[0]) == "curl":
+            found.append(argv[1:])
+    return found or [tokens]
 
 
 def _curl_values(tokens: List[str]) -> List[Tuple[str, str]]:
