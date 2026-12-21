@@ -548,8 +548,11 @@ def _lex(text: str, i: int, nested: int):
             while j < n and text[j] in _OPERATOR_CHARS and not (heredocs and text[j - 1:j] == "\n" and j > i):
                 j += 1
             run = text[i:j]
-            if text.startswith("\\\n", j) and text[j + 2:j + 3] in _OPERATOR_CHARS:
-                return None  # an operator split by a continuation (`<\\`-newline-`<`): not read
+            k = j
+            while text.startswith("\\\n", k):
+                k += 2
+            if k > j and k < n and (text[k] in _OPERATOR_CHARS or (run.endswith("<<") and text[k] == "-")):
+                return None  # an operator split by continuations (`<\\`-newline-`<`, `<<\\`-newline-`-`): not read
             if "((" in run or ((want or heredocs) and ("(" in run or ")" in run)):
                 # arithmetic `((x<<2))`; or a `(`/`)` while a heredoc waits for its
                 # delimiter or body (`echo $(cat <<E)`: the shells end it empty at `)`)
