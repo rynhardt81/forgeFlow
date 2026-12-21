@@ -243,9 +243,19 @@ def _inner_step(command: str) -> bool:
     """Owner, 21 Dec 2026: inside a double-quoted `$(…)` a create, push or
     `rebase --onto` asks (`_replaced` denies only a merge and rm AGENTS.md there)."""
     outer = _segments(command, inner=False) or []
-    return any(w[:2] == ["gh", "pr"] and w[2:3] in (["create"], ["new"]) or w[:2] == ["git", "push"]
-               or (w[0] == "git" and "rebase" in w and any(x.split("=")[0] == "--onto" for x in w))
-               for w in _segments(command) or [] if w not in outer)
+    for words in _segments(command) or []:
+        if words in outer:
+            continue
+        names = [posixpath.basename(w).lower() for w in words]
+        # broad, as this only asks: past any prefix, option or `-C dir`
+        git = names.index("git") + 1 if "git" in names else None
+        gh = names.index("gh") + 1 if "gh" in names else None
+        if git and ("push" in names[git:] or ("rebase" in names[git:] and any(
+                x.split("=")[0] == "--onto" for x in words[git:]))):
+            return True
+        if gh and "pr" in names[gh:] and {"create", "new"} & set(names[gh:]):
+            return True
+    return False
 
 
 def _unread(command: str, depth: int = 0) -> bool:
