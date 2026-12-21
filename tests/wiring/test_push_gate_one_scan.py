@@ -49,6 +49,9 @@ CASES = [
     ("echo $${ # ; gh pr merge 1", "ask"),                         # ... the cost: comment text asks
     ("echo $\\\n{x}; gh pr merge 1", "ask"),                       # $, a continuation, {: joined, refused
     ("echo \"$\\\n(gh pr merge 1)\"", "ask"),
+    ("bash -c 'echo ${HOME}; g\\h pr merge 1'", "ask"),          # a -c string the scan refuses: judged as text
+    ("bash -c \"bash -c 'echo ${HOME}; gh pr merge 1'\"", "deny"),   # main's text fallback for a -c string
+    ("bash -c 'X=${ID}; gh api graphql -f query=\"mutation{enablePullRequestAutoMerge(input:{pullRequestId:1}){clientMutationId}}\"'", "ask"),
     # no step runs: never a deny
     ("cat > /tmp/b <<'END-BODY'\nit is fine\ngh pr merge 12 when green\nEND-BODY", None),
     ("cat <<EOF\na\\\nEOF\ngh pr merge 1\nEOF", None),             # an unquoted body joins a\-EOF

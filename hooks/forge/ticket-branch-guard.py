@@ -231,9 +231,26 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     if replaced:
         _WHY[0] = f"{replaced}{_DENY_TAIL}"
         return "deny"
-    if verdict not in ("ask", "deny") and _segments(command) is None and _names_step(command):
+    if verdict not in ("ask", "deny") and _unread(command) and _names_step(command):
         return _ask("a line the gate cannot parse names a hand-written step")
     return verdict
+
+
+def _unread(command: str, depth: int = 0) -> bool:
+    """T1045: the line does not parse; T1046: or a `bash -c` string in it does
+    not (`bash -c 'echo ${HOME}; g\\h pr merge 1'`), which the scan refuses
+    like a whole line."""
+    segments = _segments(command)
+    if segments is None:
+        return True
+    for words in segments if depth < 3 else []:
+        for i, word in enumerate(words[:-1]):
+            if posixpath.basename(word) in _SHELLS:
+                flag = next((j for j in range(i + 1, len(words) - 1)
+                             if re.fullmatch(r"-[a-z]*c[a-z]*", words[j])), None)
+                if flag is not None and _unread(words[flag + 1], depth + 1):
+                    return True
+    return False
 
 
 _FORGE_CLI = re.compile(r"(^|[\s;&|(])python3?\s+\.claude/scripts/")
