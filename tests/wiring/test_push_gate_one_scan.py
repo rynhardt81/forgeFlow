@@ -64,6 +64,14 @@ CASES = [
     ("[[ a == (a)# ]]; gh pr merge 1", "ask"),
     ("[[ a == (a)\\\n# ]]; gh pr merge 1", "ask"),
     ("echo \"`gh pr merge 1`\"", "ask"),
+    # a delimiter word the shells read on past `(` or `$"`; commands inside a quoted $(…)
+    ("cat <<$(x)\nbody\n$(x)\ngh pr merge 1\n$\n", "ask"),
+    ("cat <<$\"EOF\"\nx\n$EOF\ngh pr merge 1\nEOF\n", "ask"),
+    ("echo \"$(\"$(gh pr merge 1)\")\"", "deny"),
+    ("echo \"$(echo 'a\"b'; gh pr merge 1)\"", "deny"),
+    ("echo \"$(echo a # )\"\ngh pr merge 1 # \"\n)\"", "deny"),
+    ("x=$(cat <<EOF\nbody\nEOF)\ngh pr merge 1\nEOF\n", "ask"),      # bash 3.2 ends the body at EOF)
+    ("[[ 5 == <1-5># ]]; gh pr merge 1", "ask"),                    # zsh: a pattern
     # no step runs: never a deny
     ("cat > /tmp/b <<'END-BODY'\nit is fine\ngh pr merge 12 when green\nEND-BODY", None),
     ("cat <<EOF\na\\\nEOF\ngh pr merge 1\nEOF", None),             # an unquoted body joins a\-EOF
@@ -107,6 +115,12 @@ def test_each_line_gets_what_the_shells_run(repo, cmd, want):
 def test_deep_nesting_is_refused_not_a_crash():
     line = 'echo "$(' * 2000 + "x" + ')"' * 2000
     assert guard._segments(line) is None
+
+
+def test_many_shell_names_stay_fast():
+    start = time.monotonic()
+    guard._unread("sh " * 10000 + "x")
+    assert time.monotonic() - start < 0.5
 
 
 def test_the_scan_stays_fast_on_a_huge_line():

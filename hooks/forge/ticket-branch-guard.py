@@ -80,6 +80,7 @@ unreadable, cut-off or malformed envelope asks (fail closed), never allows.
 from __future__ import annotations
 
 import json
+from collections import deque
 import os
 import re
 import posixpath
@@ -244,12 +245,11 @@ def _unread(command: str, depth: int = 0) -> bool:
     if segments is None:
         return True
     for words in segments:
-        for i, word in enumerate(words):
-            # every word after a shell's name, not only the one after -c (`BASH
-            # -xc`, `-o x -c`); nested past three shells: unread
-            if posixpath.basename(word).lower() in _SHELLS and (
-                    depth >= 3 or any(_unread(w, depth + 1) for w in words[i + 1:])):
-                return True
+        # every word after the first shell's name, not only the one after -c
+        # (`BASH -xc`, `-o x -c`); nested past three shells: unread
+        i = next((i for i, w in enumerate(words) if posixpath.basename(w).lower() in _SHELLS), None)
+        if i is not None and (depth >= 3 or any(_unread(w, depth + 1) for w in words[i + 1:])):
+            return True
     return False
 
 
@@ -427,6 +427,8 @@ def _heredoc_end(text: str, i: int, delim: str, quoted: bool, tabs: bool) -> int
         i = j + 1
         if (line.lstrip("\t") if tabs else line) == delim:
             return i
+        if (line.lstrip("\t") if tabs else line).startswith(delim + ")"):
+            return -1  # bash 3.2 ends a body inside `$(` at `EOF)`, zsh does not: refused
     return -1
 
 
@@ -450,7 +452,8 @@ def _lex(text: str, i: int, nested: int):
     word: list[str] | None = None
     dash = quoted = False
     heredocs: list[tuple[str, bool, bool]] = []  # delimiter, quoted, <<- : bodies start at the next newline
-    want = []  # the `<<`s still waiting for their delimiter word (True for `<<-`)
+    want: deque[bool] = deque()  # the `<<`s still waiting for their delimiter word (True for `<<-`)
+    subs: list[tuple[str, bool, bool]] = []  # the commands inside a double-quoted `$(…)`: judged too
     depth, n = 0, len(text)
 
     def end_word() -> None:
@@ -459,7 +462,7 @@ def _lex(text: str, i: int, nested: int):
             value = "".join(word)
             tokens.append((value, False, dash))
             if want:
-                heredocs.append((value, quoted, want.pop(0)))
+                heredocs.append((value, quoted, want.popleft()))
             word = None
 
     while i < n:
@@ -467,14 +470,16 @@ def _lex(text: str, i: int, nested: int):
         if ch == "\\" and text.startswith("\n", i + 1):
             i += 2  # a continuation: joins, outside quotes, wherever it sits
             continue
-        if word is None and ch == "#" and (depth > 0 or _before(text, i) == ")"):
-            return None  # in or right after `(…)`: zsh may read `(#i)`, `(a)#` as a pattern, bash a comment
+        if word is None and ch == "#" and (depth > 0 or _before(text, i) in ("(", ")", "<", ">")):
+            return None  # in `(…)` or right after `(`, `)`, `<`, `>`: zsh's `(#i)`, `(a)#`, `<1-5>#` are patterns, bash's a comment
         if word is None and ch == "#":
             j = text.find("\n", i)  # a comment, to its newline (a `\` there continues nothing)
             i = n if j < 0 else j
             continue
         if ch in " \t" or ch in _OPERATOR_CHARS:  # not \r: bash keeps it in the word
             adjacent = word is not None and "".join(word)
+            if want and word is not None and ch == "(":
+                return None  # `<<$(x)`, zsh's `<<a(b)`: the shells' delimiter goes on past the `(`
             end_word()
             if ch not in _OPERATOR_CHARS:
                 i += 1
@@ -492,7 +497,7 @@ def _lex(text: str, i: int, nested: int):
                 elif depth < 0:
                     if run[:k]:
                         tokens.append((run[:k], True, False))
-                    return tokens, i + k + 1
+                    return tokens + subs, i + k + 1
             ops = _OPERATOR.findall(run)
             for op in ops:
                 if op == "<<":
@@ -535,6 +540,8 @@ def _lex(text: str, i: int, nested: int):
         elif ch == "$" and text[i + 1:i + 2] == "'":
             return None  # ANSI-C `$'…'`: its escapes can spell anything; T1045's floor asks
         elif ch == "$" and text[i + 1:i + 2] == '"':
+            if want:
+                return None  # `<<$"EOF"`: bash ends the body at EOF, zsh at $EOF
             i += 1  # `$"…"` is the string itself (a translation lookup)
         elif ch == "$" and text.startswith("$((", i):
             return None
@@ -570,6 +577,7 @@ def _lex(text: str, i: int, nested: int):
                     if inner is None:
                         return None
                     word.append(text[i:inner[1]])
+                    subs.extend([("\n", True, False)] + inner[0])
                     i = inner[1]
                     continue
                 word.append(text[i])
@@ -583,7 +591,7 @@ def _lex(text: str, i: int, nested: int):
     if nested:
         return None  # a `$(` never closed
     end_word()
-    return tokens, i
+    return tokens + subs, i
 
 
 def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
