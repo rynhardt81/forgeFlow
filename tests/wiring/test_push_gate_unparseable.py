@@ -93,6 +93,7 @@ def repo(tmp_path):
     "echo a\\\\\ng\\\nh pr merge 1 \\",
     # $'…' can spell a step in escapes no text search sees: an unparseable line holding one asks
     "$'\\x67'h pr merge 1\necho '",
+    "$\\\n'\\x67'h pr merge 1\necho '",                     # $, a continuation, then the quote
     # text that names a step asks too: the cost of not reading the line (bash only echoes this)
     "echo \\\ngh pr merge 1\n# it's documentation",
 ])
