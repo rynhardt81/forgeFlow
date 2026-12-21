@@ -243,13 +243,13 @@ def _unread(command: str, depth: int = 0) -> bool:
     segments = _segments(command)
     if segments is None:
         return True
-    for words in segments if depth < 3 else []:
-        for i, word in enumerate(words[:-1]):
-            if posixpath.basename(word) in _SHELLS:
-                flag = next((j for j in range(i + 1, len(words) - 1)
-                             if re.fullmatch(r"-[a-z]*c[a-z]*", words[j])), None)
-                if flag is not None and _unread(words[flag + 1], depth + 1):
-                    return True
+    for words in segments:
+        for i, word in enumerate(words):
+            # every word after a shell's name, not only the one after -c (`BASH
+            # -xc`, `-o x -c`); nested past three shells: unread
+            if posixpath.basename(word).lower() in _SHELLS and (
+                    depth >= 3 or any(_unread(w, depth + 1) for w in words[i + 1:])):
+                return True
     return False
 
 
@@ -428,9 +428,9 @@ def _heredoc_end(text: str, i: int, delim: str, quoted: bool, tabs: bool) -> int
     return -1
 
 
-def _lex(text: str, i: int, nested: bool):
+def _lex(text: str, i: int, nested: int):
     """Words and operator runs from `i` (see _shell_tokens). `nested`: inside
-    a `$(` in double quotes, which ends at its unmatched `)`; returns
+    a `$(` in double quotes (how many deep), which ends at its unmatched `)`; returns
     (tokens, index after it). None for what this scan does not read: an
     unbalanced quote or `$(`, a trailing backslash, `$'…'`, `$((` or `((`."""
     tokens: list[tuple[str, bool, bool]] = []
@@ -540,7 +540,7 @@ def _lex(text: str, i: int, nested: bool):
                 if text.startswith("$(", i):
                     if text.startswith("$((", i):
                         return None
-                    inner = _lex(text, i + 2, True)
+                    inner = None if nested > 20 else _lex(text, i + 2, nested + 1)  # no RecursionError
                     if inner is None:
                         return None
                     word.append(text[i:inner[1]])
@@ -569,7 +569,7 @@ def _shell_tokens(text: str) -> list[tuple[str, bool, bool]] | None:
     double quotes `\\` escapes `\\ " $`, a backquote and a newline, and a `$(`
     is read to its `)` (a commit message heredoc inside it may hold a quote).
     None when the scan cannot read the line (_lex)."""
-    lexed = _lex(text, 0, False)
+    lexed = _lex(text, 0, 0)
     return None if lexed is None else lexed[0]
 
 

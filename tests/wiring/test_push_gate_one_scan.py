@@ -52,6 +52,8 @@ CASES = [
     ("bash -c 'echo ${HOME}; g\\h pr merge 1'", "ask"),          # a -c string the scan refuses: judged as text
     ("bash -c \"bash -c 'echo ${HOME}; gh pr merge 1'\"", "deny"),   # main's text fallback for a -c string
     ("bash -c 'X=${ID}; gh api graphql -f query=\"mutation{enablePullRequestAutoMerge(input:{pullRequestId:1}){clientMutationId}}\"'", "ask"),
+    ("BASH -c 'echo ${HOME}; g\\h pr merge 1'", "ask"),          # any case, any -c spelling
+    ("bash -o posix -c 'echo ${HOME}; g\\h pr merge 1'", "ask"),
     # no step runs: never a deny
     ("cat > /tmp/b <<'END-BODY'\nit is fine\ngh pr merge 12 when green\nEND-BODY", None),
     ("cat <<EOF\na\\\nEOF\ngh pr merge 1\nEOF", None),             # an unquoted body joins a\-EOF
@@ -90,6 +92,11 @@ def repo(tmp_path):
 @pytest.mark.parametrize(("cmd", "want"), CASES + FROM_T1045)
 def test_each_line_gets_what_the_shells_run(repo, cmd, want):
     assert guard.decide(cmd, cwd=repo, root=repo) == want, cmd
+
+
+def test_deep_nesting_is_refused_not_a_crash():
+    line = 'echo "$(' * 2000 + "x" + ')"' * 2000
+    assert guard._segments(line) is None
 
 
 def test_the_scan_stays_fast_on_a_huge_line():
