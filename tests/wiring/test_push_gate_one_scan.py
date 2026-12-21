@@ -80,6 +80,8 @@ CASES = [
     ("cat << (b)\ngh pr merge 1\n", "ask"),
     ("cat <<(echo b)\ngh pr merge 1\necho\n", "deny"),              # zsh: < <(…), then the merge runs
     ("echo hi <<(gh pr merge 5)", "deny"),
+    ("true;<<(true) gh pr merge 1", "deny"),                         # separators around <<( still split
+    ("echo x&&<<(:) gh pr merge 1", "deny"),
     ("echo \"${x#a}\"; gh pr merge 1", "deny"),                    # a plain trim reads
     ("echo \"${x:-\"a\"}\"; gh pr merge 1", "ask"),               # a quote inside: refused
     ("echo \"${X:-main}\"; gh pr merge 1", "deny"),
