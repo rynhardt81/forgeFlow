@@ -1342,7 +1342,10 @@ def _curl_local_file(words: List[str]) -> str:
         expand_next = token == "--expand-url"
         if not text_value and (not option or url is not bare):
             scheme = url.split("://", 1)[0] if "://" in url else url.split(":", 1)[0] if ":" in url else ""
-            if re.search(r"[{}\[\]]", scheme) and not re.match(r"\[[0-9A-Za-z:.%]+\]", url):
+            # a scheme a glob can spell: letters, glob characters, `,` and `-` only
+            # (`{api,cdn}.example.com:8080` is a host; `[::1]:8080` an IPv6 one)
+            if re.fullmatch(r"[A-Za-z{}\[\],-]*[{}\[\]][A-Za-z{}\[\],-]*", scheme) \
+                    and not re.match(r"\[[0-9A-Za-z:.%]+\]", url):
                 return "curl: a glob in a URL's scheme can spell file: and read a local file; not allowed"
         short = _CURL_SHORT_VALUED.fullmatch(token) if option else None
         text_value = option and "=" not in token and (

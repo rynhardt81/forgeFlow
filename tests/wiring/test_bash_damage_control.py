@@ -855,6 +855,8 @@ def test_curl_without_a_file_upload_is_not_refused_for_it(cmd):
     "curl -s http://x ;lsof -iTCP:3300",
     "curl -s http://x\nlsof -iTCP:3300",
     "curl -hT",                                            # help for topic T, not an upload
+    "curl '{api,cdn}.example.com:8080/health'",            # a glob in the host, not the scheme
+    "curl 'example.com/items/[1-3]?time=12:00'",
 ])
 def test_curl_without_an_upload_is_not_refused_as_one(cmd):
     """T1049: the -T/file: checks refuse only an upload or a file: URL."""
