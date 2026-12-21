@@ -33,7 +33,7 @@ def repo(tmp_path):
     "gh pr create --fill\necho '",
     f"git push --force origin {BRANCH}\necho '",
     "git rebase --onto main a b\necho '",
-    # a continuation, a redirect first, a -c string, a quoted ; (the lenient reading keeps them exact)
+    # a continuation, a redirect first, a -c string, a quoted ; (the step's text is still there)
     "gh pr \\\nmerge 1\necho '",
     "gh \\\npr merge 1 \\",
     "2>/dev/null gh pr merge 5\necho '",
@@ -46,7 +46,7 @@ def repo(tmp_path):
     "sh -c 'gh pr merge 1'\necho '",
     'bash -c "gh pr merge 1" \\',
     "X='a;b' gh pr merge 1\necho '",
-    # a heredoc the stripper matched, or a here-string, does not cut the lenient reading short
+    # a heredoc the stripper matched, or a here-string, does not hide the step's text
     "cat <<EOF\nbody\nEOF\ngh pr merge 1\necho '",
     "cat <<<x\ngh pr merge 1\necho '",
     # a quote spanning lines: bash runs the step after it
@@ -75,9 +75,9 @@ def repo(tmp_path):
     "# won't\ngit commit -m 'fix; gh pr create later'",
     "# it's\necho ';gh pr merge 1'",
     "echo $'it\\'s'\necho 'a|gh pr merge 2'",
-    # after a $'…' the reading is uncertain, but bash runs this merge: it must at least ask
+    # bash runs this merge; the gate does not read the line, so the text search must ask
     "echo $'it\\'s'\nX=\"a;b\" gh pr merge 1\necho \"",
-    # bash runs these merges; no reading splits them right, so the text floor must ask
+    # bash runs these steps; the gate does not read the line, so the text search must ask
     "echo hi # it's \\\ngh pr merge 1",                        # a backslash does not continue a comment
     "echo $'it\\'s'\n>&2 gh pr merge 2",
     # a step word split by a backslash-newline, or by an empty $'' / $"" (bash joins both)
@@ -88,6 +88,9 @@ def repo(tmp_path):
     "rm AGENTS$''.md\necho '",
     # but an escaped backslash before a newline joins nothing: rm runs as its own command
     "echo a\\\\\nrm AGENTS.md\necho '",
+    # an escaped backslash-newline before a step word split by a real continuation
+    "echo a\\\\\ng\\\nh pr merge 1\necho '",
+    "echo a\\\\\ng\\\nh pr merge 1 \\",
     # text that names a step asks too: the cost of not reading the line (bash only echoes this)
     "echo \\\ngh pr merge 1\n# it's documentation",
 ])
