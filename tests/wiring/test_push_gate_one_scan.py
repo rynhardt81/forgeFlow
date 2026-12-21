@@ -7,8 +7,8 @@ it, `<<EOF` in a comment or quotes dropped the lines after it, an apostrophe
 in a `#` comment opened a quote, and a delimiter such as `END-BODY` was not
 seen, so its body was judged as commands. Each case below was run in bash and
 zsh with a stub gh: a deny where gh ran, an ask where the scan refuses the
-line (`$((`, `$'…'`: T1045's text search asks), and never a deny where gh did
-not run.
+line (`$((`, `$'…'`, `${`, backquotes: T1045's text search asks), and never a
+deny where gh did not run.
 """
 
 from __future__ import annotations
@@ -36,8 +36,8 @@ CASES = [
     ("echo $((1<<EOF))\ngh pr merge 1", "ask"),                   # arithmetic: not read, T1045 asks
     ("echo $'\\'';gh pr merge 5 #'", "ask"),                      # $'…': not read, T1045 asks
     # a `#` the shells do not read as a comment, and `<<` that is no heredoc
-    ("echo ${x:-a #}; gh pr merge 1", "deny"),
-    ("echo `echo a #`; gh pr merge 1", "deny"),
+    ("echo ${x:-a #}; gh pr merge 1", "ask"),                     # ${…}: not read (a # there is no comment)
+    ("echo `echo a #`; gh pr merge 1", "ask"),                    # backquotes: not read
     ("echo a\r#x; gh pr merge 1", "deny"),
     ("echo \"$$(\" ; gh pr merge 1; echo \")\"", "deny"),
     ("echo $[1<<EOF]\ngh pr merge 1", "ask"),
@@ -45,8 +45,10 @@ CASES = [
     ("gh pr merge 1 <<EOF\nbody", "ask"),                         # a heredoc never ended: refused
     ("echo `echo \"`; gh pr merge 1", "ask"),                      # a quote inside backquotes: refused
     ("echo ${x:-$(echo a)} # c\ngh pr merge 1", "ask"),            # a $( inside ${…}: refused
-    ("echo $${ # c\ngh pr merge 1", "deny"),                       # $$ then {: no ${, the # is a comment
-    ("echo $${ # ; gh pr merge 1", None),                          # ... so the merge is comment text
+    ("echo $${ # c\ngh pr merge 1", "ask"),                        # $$ then {: refused all the same
+    ("echo $${ # ; gh pr merge 1", "ask"),                         # ... the cost: comment text asks
+    ("echo $\\\n{x}; gh pr merge 1", "ask"),                       # $, a continuation, {: joined, refused
+    ("echo \"$\\\n(gh pr merge 1)\"", "ask"),
     # no step runs: never a deny
     ("cat > /tmp/b <<'END-BODY'\nit is fine\ngh pr merge 12 when green\nEND-BODY", None),
     ("cat <<EOF\na\\\nEOF\ngh pr merge 1\nEOF", None),             # an unquoted body joins a\-EOF

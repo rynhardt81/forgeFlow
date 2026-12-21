@@ -422,8 +422,6 @@ def _lex(text: str, i: int, nested: bool):
     heredocs: list[tuple[str, bool, bool]] = []  # delimiter, quoted, <<- : bodies start at the next newline
     want = []  # the `<<`s still waiting for their delimiter word (True for `<<-`)
     depth, n = 0, len(text)
-    brace = 0  # inside `${…}`: no comment, no heredoc (`${x:-a #}`, bash reads on to `}`)
-    tick = False  # inside unquoted backquotes: a quote or heredoc there is refused
 
     def end_word() -> None:
         nonlocal word
@@ -439,14 +437,7 @@ def _lex(text: str, i: int, nested: bool):
         if ch == "\\" and text.startswith("\n", i + 1):
             i += 2  # a continuation: joins, outside quotes, wherever it sits
             continue
-        if word is None and ch == "#" and tick:
-            # a comment inside backquotes ends at the closing one or its newline
-            ends = [j for j in (text.find("`", i), text.find("\n", i)) if j >= 0]
-            if not ends or "\\" in text[i:min(ends)]:
-                return None  # an escaped backquote could hide the end: not read
-            i = min(ends)
-            continue
-        if word is None and ch == "#" and not brace:
+        if word is None and ch == "#":
             j = text.find("\n", i)  # a comment, to its newline (a `\` there continues nothing)
             i = n if j < 0 else j
             continue
@@ -460,8 +451,8 @@ def _lex(text: str, i: int, nested: bool):
             while j < n and text[j] in _OPERATOR_CHARS and not (heredocs and text[j - 1:j] == "\n" and j > i):
                 j += 1
             run = text[i:j]
-            if "((" in run or (brace and "(" in run):
-                return None  # arithmetic, `((x<<2))`, or a `$(` inside `${…}`: not read
+            if "((" in run:
+                return None  # arithmetic, `((x<<2))`: not read
             if nested:
                 for k, c in enumerate(run):
                     depth += (c == "(") - (c == ")")
@@ -471,9 +462,7 @@ def _lex(text: str, i: int, nested: bool):
                         return tokens, i + k + 1
             ops = _OPERATOR.findall(run)
             for op in ops:
-                if op == "<<" and tick:
-                    return None  # a heredoc inside backquotes: not read
-                if op == "<<" and not brace:
+                if op == "<<":
                     if adjacent and adjacent.count("[") > adjacent.count("]"):
                         return None  # `a[1<<EOF]`: arithmetic in a subscript, not a heredoc
                     want.append(False)
@@ -497,8 +486,6 @@ def _lex(text: str, i: int, nested: bool):
             word.append(text[i + 1])
             quoted = True
             i += 2
-        elif tick and ch in "'\"":
-            return None  # a quote inside backquotes: bash finds the closing backquote first
         elif ch == "'":
             j = text.find("'", i + 1)
             if j < 0:
@@ -506,21 +493,10 @@ def _lex(text: str, i: int, nested: bool):
             word.append(text[i + 1:j])
             quoted = True
             i = j + 1
-        elif ch == "$" and text[i + 1:i + 2] == "$":
-            word.append("$$")  # the shell's pid: `$${` opens no `${`
-            i += 2
-        elif ch == "$" and text[i + 1:i + 2] == "{":
-            brace += 1
-            word.append("${")
-            i += 2
-        elif ch == "}" and brace:
-            brace -= 1
-            word.append(ch)
-            i += 1
-        elif ch == "`":
-            tick = not tick
-            word.append(ch)
-            i += 1
+        elif ch == "`" or text.startswith("${", i):
+            return None  # a `#`, quote or `<<` inside these is not what it is outside: not read
+        elif ch == "$" and text.startswith("\\\n", i + 1):
+            return None  # `$`, a continuation, then `{`, `'` or `(`: the shells join them
         elif ch == "$" and text[i + 1:i + 2] == "[":
             return None  # `$[…]`, old arithmetic: not read
         elif ch == "$" and text[i + 1:i + 2] == "'":
@@ -538,6 +514,8 @@ def _lex(text: str, i: int, nested: bool):
                         word.append(text[i + 1])
                     i += 2
                     continue
+                if text[i] == "$" and text.startswith("\\\n", i + 1):
+                    return None  # `$`, a continuation, then `(`: the shells join them
                 if text.startswith("$$", i):  # the shell's pid: `"$$("` opens no `$(`
                     word.append("$$")
                     i += 2
@@ -559,8 +537,8 @@ def _lex(text: str, i: int, nested: bool):
         else:
             word.append(ch)
             i += 1
-    if nested or brace or tick:
-        return None  # a `$(`, `${` or backquote never closed
+    if nested:
+        return None  # a `$(` never closed
     end_word()
     return tokens, i
 
