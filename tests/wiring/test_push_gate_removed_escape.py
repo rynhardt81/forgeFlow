@@ -28,7 +28,7 @@ def repo(tmp_path):
     "git status; echo \\$?`id`",
     # the stand-in must not read as part of a word or an fd: `0` would turn
     # these into `--pre0` and `>&0`, which the rg check passes
-    "git status; rg --pre$(git config a.b) x f",
+    "git status; rg 'x$' --pre$(git config a.b) f",
     "git status; rg 'x$' f >&$(git config a.b)",
 ])
 def test_a_dollar_after_a_removed_expansion_still_asks(repo, cmd):
