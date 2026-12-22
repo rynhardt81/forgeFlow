@@ -79,7 +79,7 @@ The user opted in at Step 1 to merge PRs the merge tier allows, so the next task
 
 ```bash
 gh pr checks "<N>" --watch --fail-fast          # wait for CI; red → the iteration fails (in the background with a §6 check-in: CI can pass 10 minutes)
-python3 .claude/scripts/forge/forge.py merge "<N>" --task <T###> --base "<target>"
+python3 .claude/scripts/forge/forge.py merge "<N>" --task <T###> --base "<target>"   # the run's closing PR: --closing (CLOSE.md)
 git checkout "<target>"
 git pull --ff-only
 ```

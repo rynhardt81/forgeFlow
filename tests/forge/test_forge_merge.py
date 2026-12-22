@@ -586,7 +586,7 @@ def test_a_closing_pr_merges_with_the_same_checks(tmp_path, repo):
     assert m[m.index("--match-head-commit") + 1] == head
 
 
-def test_a_closing_pr_with_agent_instructions_needs_the_second_review(tmp_path, repo):
+def test_a_closing_pr_with_agent_instructions_is_tier_3_on_a_live_project(tmp_path, repo):
     head = change(repo, "CLAUDE.md")  # tier 3 on a live project: a person merges
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True), task=None, branch=CLOSE,
                             title="chore: close the run")
@@ -602,7 +602,40 @@ def test_a_closing_pr_that_holds_source_or_config_is_refused(tmp_path, repo, pat
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True), task=None, branch=CLOSE,
                             title="chore: close the run")
     assert proc.returncode == 1 and not merged(calls), proc.stderr
-    assert "a closing PR holds only" in proc.stderr or "tier 3" in proc.stderr
+    assert "a closing PR holds only" in proc.stderr
+
+
+def test_a_suffixed_run_close_branch_is_accepted(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), task=None,
+                            branch="chore/run-close-docs", title="docs: close the run")
+    assert proc.returncode == 0 and merged(calls), proc.stderr
+
+
+def test_agent_instructions_merge_at_tier_2_in_a_greenfield_project(tmp_path, repo):
+    git(repo, "switch", "-q", "main")
+    change(repo, ".claude/project-stage", "greenfield\n")
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "switch", "-q", "-c", CLOSE)
+    head = change(repo, "CLAUDE.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), task=None, branch=CLOSE)
+    assert proc.returncode == 1 and "Second review" in proc.stderr and not merged(calls)
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True), task=None, branch=CLOSE)
+    assert proc.returncode == 0 and merged(calls), proc.stderr
+
+
+def test_a_ticket_the_closing_pr_names_still_raises_the_tier(tmp_path, repo):
+    reg = repo / "docs" / "tasks" / "registry.json"
+    data = json.loads(reg.read_text())
+    data["tasks"].append({"id": "T102", "epic": "E01", "name": "Fix the payment auth check", "status": "pr_pending",
+                          "category": "security"})
+    reg.write_text(json.dumps(data))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "reg")
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True), task=None, branch=CLOSE,
+                            title="chore: close the run (T102)")
+    assert proc.returncode == 1 and not merged(calls) and "tier 3" in proc.stderr, proc.stderr
 
 
 @pytest.mark.parametrize("branch", ["feature/T101-x", "chore/run-closed", "chore/other", "chore/run-close/x"])

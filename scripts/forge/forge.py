@@ -567,6 +567,18 @@ def _base_ref(project_root: Path, base_name: str) -> str:
     raise ValueError(f"base {base_name!r} is not a branch")
 
 
+def _changed_paths(project_root: Path, base: str, head: str, extra_paths: "list[str] | None" = None) -> "list[str]":
+    """The paths `head` changes against `base`, joined with `extra_paths` (GitHub's
+    list). Raises ValueError when git cannot diff."""
+    # --no-renames: a rename shows as delete + add, so a migration moved out of
+    # its folder still counts; -z: paths exactly as stored, no quoting.
+    diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}", "--"],
+                          cwd=project_root, capture_output=True, text=True)
+    if diff.returncode != 0:
+        raise ValueError(f"git diff against {base!r} failed: {diff.stderr.strip()}")
+    return sorted({p for p in diff.stdout.split("\0") if p} | set(extra_paths or []))
+
+
 def _tier_of(project_root: Path, base: str, head: str, task_id: "str | None",
              extra_paths: "list[str] | None" = None) -> "tuple[int, str, int]":
     """(tier, reason, changed files) of `head` against `base` (a full ref or a
@@ -574,13 +586,7 @@ def _tier_of(project_root: Path, base: str, head: str, task_id: "str | None",
     ValueError when git cannot diff."""
     from merge_tier import merge_tier
 
-    # --no-renames: a rename shows as delete + add, so a migration moved out of
-    # its folder still counts; -z: paths exactly as stored, no quoting.
-    diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}", "--"],
-                          cwd=project_root, capture_output=True, text=True)
-    if diff.returncode != 0:
-        raise ValueError(f"git diff against {base!r} failed: {diff.stderr.strip()}")
-    paths = sorted({p for p in diff.stdout.split("\0") if p} | set(extra_paths or []))
+    paths = _changed_paths(project_root, base, head, extra_paths)
     category = name = ""
     if task_id:
         task = ops.find_task(ops.load_registry(_registry_path(project_root)), task_id)
@@ -743,16 +749,16 @@ def cmd_merge(args, project_root: Path) -> int:
     if args.closing:
         # T1064: no ticket's words can raise its tier, so it may carry only the run's
         # records: docs, tests, agent instructions and the task registry, never source
-        diff = git("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}", "--")
-        paths = sorted({p for p in diff.stdout.split("\0") if p} | set(files))
         from merge_tier import closing_path
-        stray = [p for p in paths if not closing_path(p)]
-        if diff.returncode or stray:
-            return refuse(f"a closing PR holds only docs, tests, agent instructions and task records, not "
-                          f"{stray[0] if stray else 'an unreadable diff'}: a person merges")
+        try:
+            stray = [p for p in _changed_paths(project_root, base, head, files) if not closing_path(p)]
+        except ValueError as exc:
+            return refuse(f"{exc}; that counts as tier 3: a person merges")
+        if stray:
+            return refuse(f"a closing PR holds only docs, tests, agent instructions and the task registry, not "
+                          f"{stray[0]}: a person merges")
     try:  # a base or head missing from this clone fails the diff, so it refuses here
-        tier, reason, _ = max(_tier_of(project_root, base, head, t, files)
-                              for t in (tasks or [None] if args.closing else tasks))
+        tier, reason, _ = max(_tier_of(project_root, base, head, t, files) for t in tasks or [None])
     except ValueError as exc:
         return refuse(f"{exc}; that counts as tier 3: a person merges")
     except ops.RegistryOpError as exc:
