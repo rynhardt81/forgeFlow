@@ -635,7 +635,6 @@ def cmd_merge_tier(args, project_root: Path) -> int:
 
 
 # T1064: the branch of a run's closing PR, which names no ticket.
-_RUN_CLOSE = re.compile(r"chore/run-close(?:-[A-Za-z0-9._-]+)?")
 # T1005: the review evidence /create-pr writes in the PR body's Pre-flight
 # notes (create-pr/GATES.md → Merge tier), in its exact form at a line start
 # (a `- ` bullet allowed), so `Second review:` is not read as `Review:` and an
@@ -730,7 +729,8 @@ def cmd_merge(args, project_root: Path) -> int:
         # T1064: a run's closing PR (task records, the instructions file) names no
         # ticket. Only that branch, and the tier still comes from its diff: every
         # other check below is the same, and a ticket it does name still counts.
-        if not _RUN_CLOSE.fullmatch(str(pr.get("headRefName") or "")):
+        from pr_flow import RUN_CLOSE
+        if not RUN_CLOSE.fullmatch(str(pr.get("headRefName") or "")):
             return refuse("--closing merges only a run's closing PR, from a chore/run-close branch")
     elif args.task.upper() not in tasks:
         return refuse(f"{args.task} is not in the PR's title or branch name (create-pr puts it in the title)")
@@ -755,7 +755,7 @@ def cmd_merge(args, project_root: Path) -> int:
         except ValueError as exc:
             return refuse(f"{exc}; that counts as tier 3: a person merges")
         if stray:
-            return refuse(f"a closing PR holds only docs, tests, agent instructions and the task registry, not "
+            return refuse(f"a closing PR holds only docs, agent instructions and the task registry, not "
                           f"{stray[0]}: a person merges")
     try:  # a base or head missing from this clone fails the diff, so it refuses here
         tier, reason, _ = max(_tier_of(project_root, base, head, t, files) for t in tasks or [None])

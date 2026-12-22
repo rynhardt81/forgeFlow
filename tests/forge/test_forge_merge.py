@@ -595,7 +595,7 @@ def test_a_closing_pr_with_agent_instructions_is_tier_3_on_a_live_project(tmp_pa
 
 
 @pytest.mark.parametrize("path", ["src/app.ts", "supabase/migrations/0001_x.sql", "package.json",
-                                  ".github/workflows/ci.yml", "tests/helpers.ts"])
+                                  ".github/workflows/ci.yml", "tests/helpers.ts", "tests/test_settings.py"])
 def test_a_closing_pr_that_holds_source_or_config_is_refused(tmp_path, repo, path):
     change(repo, "docs/tasks/registry.json", '{"epics": [], "tasks": []}\n')
     head = change(repo, path)
@@ -636,6 +636,16 @@ def test_a_ticket_the_closing_pr_names_still_raises_the_tier(tmp_path, repo):
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True), task=None, branch=CLOSE,
                             title="chore: close the run (T102)")
     assert proc.returncode == 1 and not merged(calls) and "tier 3" in proc.stderr, proc.stderr
+
+
+def test_a_closing_pr_completes_no_ticket(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), task=None, branch=CLOSE,
+                            title="chore: close the run (T101)")
+    assert proc.returncode == 0 and merged(calls), proc.stderr
+    assert "completed T101" not in proc.stdout
+    reg = json.loads((repo / "docs" / "tasks" / "registry.json").read_text())
+    assert reg["tasks"][0]["status"] == "pr_pending"
 
 
 @pytest.mark.parametrize("branch", ["feature/T101-x", "chore/run-closed", "chore/other", "chore/run-close/x"])

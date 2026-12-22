@@ -62,6 +62,6 @@ Use the Task tool:
 
 ## 3. Docs, once
 
-Last, run `/refresh-project-context` once over the run's diff (README, API docs, CHANGELOG Unreleased). It replaces the per-PR `/create-pr` Step 3.9, which `/run-epic` skips. These changes, with the run's task records and agent-instruction updates, ship on a `chore/run-close` branch (or `chore/run-close-<word>`), opened with `forge pr open` and no task; an `--auto-merge` run merges it with `python3 .claude/scripts/forge/forge.py merge <N> --closing --base <target>`, which takes only docs, tests, agent instructions and the task registry and applies the same tier, review and check rules (T1064).
+Last, run `/refresh-project-context` once over the run's diff (README, API docs, CHANGELOG Unreleased). It replaces the per-PR `/create-pr` Step 3.9, which `/run-epic` skips. These changes, with the run's task records and agent-instruction updates, ship on a `chore/run-close` branch (or `chore/run-close-<word>`), opened with `forge pr open` and no task; an `--auto-merge` run merges it with `python3 .claude/scripts/forge/forge.py merge <N> --closing --base <target>`, which takes only docs, agent instructions and the task registry and applies the same tier, review and check rules (T1064).
 
 Record the result in the halt summary: `Run close: simplify <done|nothing|pending>, adversarial <N> rules — <H> held, <B> broken → T###…, <A> ambiguous`.
