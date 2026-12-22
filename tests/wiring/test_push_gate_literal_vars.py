@@ -119,9 +119,11 @@ def test_hostile_twins_still_stop(repo, cmd):
 def test_unresolved_commands_come_back_unchanged():
     for cmd in ["S=x; git ${S:-y}", "S=x\nread S\ngit $S", "S=x; git $S <<EOF\nEOF", "true && S=x; git $S"]:
         assert lit.literal_vars(cmd) == cmd, cmd
-    # a quoted-delimiter heredoc body is literal text: left as written, uses after it written in
-    assert lit.literal_vars("S=/tmp/x\ncat > $S/a <<'EOF'\n$S\nEOF\ngit -C $S status") == \
-        "S=/tmp/x\ncat > /tmp/x/a <<'EOF'\n$S\nEOF\ngit -C /tmp/x status"
+    # T1055 re-review: any heredoc leaves the command as written (its body hid an operator)
+    for cmd in ["S=/tmp/x\ncat > $S/a <<'EOF'\n$S\nEOF\ngit -C $S status",
+                "false <<'E' &&\nE\nS=stash\ngit $S push origin main", "S=status\n\\source ./s.sh\ngit $S origin main",
+                "S=status\n\"source\" ./s.sh\ngit $S origin main", "S=status\n. ./s.sh\ngit $S origin main"]:
+        assert lit.literal_vars(cmd) == cmd, cmd
     assert lit.literal_vars("S=/tmp/x\nf=$S/a.md\ngit -C \"$S\" add $f") == "S=/tmp/x\nf=$S/a.md\ngit -C \"/tmp/x\" add /tmp/x/a.md"
 
 

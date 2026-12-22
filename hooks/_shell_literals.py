@@ -51,7 +51,7 @@ _OPTION_CHANGE = re.compile(r"\bIFS\b|\$\{?[\^=~]|\b(setopt|unsetopt|emulate|sho
 # at all, rather than trying to spot the name.
 _SETTER_ANYWHERE = re.compile(r"\b(?:printf|print)\b[^;&|\n]*\s-[A-Za-z]*v|\b(?:read|mapfile|readarray|getopts|declare|"
                               r"typeset|export|local|readonly|let|unset|vared|zparseopts|integer|float|getln|sysread|strftime|zstat|"
-                              r"pushln|zformat|zregexparse|zle|sched)\b|\$\{\(")
+                              r"pushln|zformat|zregexparse|zle|sched|source|eval)\b|\$\{\(|(?:^|[\s;&|(])\.\s")
 # At command position, builtins that can set a name without writing it as a
 # word (`eval "$x"`, `source f`); every other setter names it (`read S`,
 # `export S`, `let S=1`, `typeset -n r=S`), which the bare-word check finds.
@@ -77,7 +77,9 @@ def literal_vars(command: str) -> str:
     position, a zsh `${^…}`/`${=…}`/`${~…}`, an unquoted-delimiter heredoc,
     or a quote or heredoc the walk cannot close; typeset, export, read and the
     other setters name the variable, which the bare-name check finds."""
-    if "$" not in command or _OPTION_CHANGE.search(command) or "$'" in command or '$"' in command \
+    # T1055 re-review: a heredoc (its body hides the operator before it) or a sourced
+    # file / eval anywhere: no substitution, the command is judged as written
+    if "$" not in command or "<<" in command or _OPTION_CHANGE.search(command) or "$'" in command or '$"' in command \
             or _SETTER_ANYWHERE.search(re.sub(r"['\"\\\\]", "", command)):
         return command
     values: dict[str, str] = {}

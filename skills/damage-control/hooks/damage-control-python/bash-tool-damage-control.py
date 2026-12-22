@@ -1294,9 +1294,7 @@ def command_category(argv: List[str], cwd: str = "") -> str:
             return "unseen"
         at = next(k for k, x in enumerate(tool) if not x.startswith("-"))
         inner = command_category([bin_name] + tool[at + 1:], cwd)  # its options too (`--linked`)
-        if inner in ("destructive", "network"):
-            return inner
-        return inner if inner in ("tests", "tools") else "tools"
+        return inner if inner in ("tests", "tools", "destructive", "network") else "unseen"
     if name in ("node", "deno", "python", "python3", "tsx", "ts-node") or (
             name == "bun" and args and (args[0].startswith("-") or args[0] not in _BUN_SUBCOMMANDS)):
         # T1055 review: what an interpreter runs is lifted only in shapes listed here — a
@@ -1377,13 +1375,13 @@ _LIFTABLE = {
     "read": re.compile(r"^cd \S+ enters or sits above a protected path$|^brace expansion: "),
     "git": re.compile(r"^git (config|ls-tree|for-each-ref|show-ref|name-rev|cherry|count-objects) is not on the "
                       r"safe subcommand list$"),
-    "tests": re.compile(r"^(bun|bunx|npx) runs unprompted only at the head of a pipeline|^(bunx|npx|bun): only "
-                        r"playwright or supabase|^setting \w+ is not on the safe environment list$"),
-    "tools": re.compile(r"^(bun|bunx|npx|supabase|gh) runs unprompted only at the head of a pipeline|^(bunx|npx|bun): "
-                        r"only playwright or supabase|^setting \w+ is not on the safe environment list$|^bun \S+ can "
-                        r"run scripts the hook cannot check$|^supabase: only start, status, stop and db reset|"
-                        r"^python3? runs code the hook cannot check$|^\S*/\S+ runs a file by path"),
-    "network": re.compile(r"^gh: only reading PRs|^gh runs unprompted only at the head of a pipeline"),
+    "tests": re.compile(r"^(bun|bunx|npx) runs unprompted only at the head of a pipeline|^setting \w+ is not on the "
+                        r"safe environment list$"),
+    "tools": re.compile(r"^(bun|bunx|npx|supabase) runs unprompted only at the head of a pipeline|^setting \w+ is not "
+                        r"on the safe environment list$"),
+    # T1055 re-review: gh reads, programs run by path, interpreter runs (a project script
+    # included), lockfile packages beyond the named few and the database CLI's other
+    # forms are no longer lifted: each opened a bypass
 }
 
 
