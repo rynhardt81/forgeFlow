@@ -1284,16 +1284,17 @@ def command_category(argv: List[str], cwd: str = "") -> str:
         # the whole argument list: inline code can come grouped or attached (`-pe`, `-cCODE`, `--eval=`)
         if _INLINE_DANGER.search(" ".join(args)):
             return "destructive"
-        # any file it is given from outside the project and the temp folder (a script, `-r x.js`,
-        # `--import`, `run x.ts`) is code the project never had (T1055 review)
-        code = _inline_code(args)
-        for a in args:
-            value = a.split("=", 1)[1] if a.startswith("-") and "=" in a else a
-            if a is code or (a.startswith("-") and "=" not in a):
-                continue
-            if "/" in value or value.startswith("~") or value.endswith((".ts", ".tsx", ".js", ".mjs", ".cjs", ".py")):
+        # the code it runs must be the project's: its script and its loader options (`-r`,
+        # `--import`, `--preload`) inside the project, the temp folder not excepted (a script
+        # there leaves no trace for review), and no URL (`data:` is inline code, `npm:` a
+        # fetch). The script's own arguments are its business (T1055 review).
+        for value in _interpreter_code_args(name, args):
+            if re.match(r"[A-Za-z][\w+.-]*:", value):
+                return "unseen"
+            if "/" in value or value.startswith(("~", ".")) or value.endswith((".ts", ".tsx", ".js", ".mjs", ".cjs",
+                                                                               ".py")):
                 given = os.path.abspath(os.path.join(cwd or os.getcwd(), os.path.expanduser(value)))
-                if _outside(os.path.realpath(given), root) and not _in_temp(given):
+                if _outside(os.path.realpath(given), root):
                     return "unseen"
     if name == "playwright":
         return "tools" if args[:1] == ["install"] else "tests"
@@ -1319,6 +1320,38 @@ def command_category(argv: List[str], cwd: str = "") -> str:
     if name in _READ_CMDS:
         return "read"
     return "unseen"
+
+
+_LOADER_OPTS = {"-r", "--require", "--import", "--loader", "--experimental-loader", "--preload", "--env-file",
+                "--config", "-c", "--tsconfig", "--tsconfig-override", "-C", "--cwd", "--watch-path"}
+
+
+def _interpreter_code_args(name: str, args: List[str]) -> List[str]:
+    """What an interpreter loads as code: loader option values, then its script
+    (the first plain word after any subcommand), and for `bun test` every path."""
+    code, out, i = _inline_code(args), [], 0
+    while i < len(args):
+        a = args[i]
+        if a is code:
+            i += 1
+            continue
+        if a.startswith("-"):
+            if "=" in a:
+                out.append(a.split("=", 1)[1])
+            elif a in _LOADER_OPTS and i + 1 < len(args) and not (a == "-c" and name.startswith("python")):
+                out.append(args[i + 1])
+                i += 1
+            i += 1
+            continue
+        if name == "bun" and a == "test":
+            out += [x for x in args[i + 1:] if not x.startswith("-")]
+            break
+        if name in ("bun", "deno") and a in ("run", "x", "exec", "eval"):
+            i += 1
+            continue
+        out.append(a)  # the script: what follows is its own arguments
+        break
+    return out
 
 
 def _inline_code(args: List[str]) -> str:
@@ -2666,9 +2699,11 @@ def _path_verdict(command: str, config: Dict[str, Any], trusted: frozenset = fro
             tool_words = [x for x in (args[1:] if name == "bun" else args)]
             tool_name = os.path.basename(_package(tool_words))
             tool_words = tool_words[1:]
+        elif name == "bun" and args[:1] == ["test"]:
+            tool_name, tool_words = "bun test", args[1:]
         else:
             tool_name = name
-        if tool_name in TEST_TOOLS | {"vite", "webpack", "esbuild", "rollup", "next", "playwright"}:
+        if tool_name in TEST_TOOLS | {"vite", "webpack", "esbuild", "rollup", "next", "playwright", "bun test"}:
             for w in tool_words:
                 value = w.split("=", 1)[1] if w.startswith("-") and "=" in w else w
                 if "/" in value or value.startswith(("~", ".")):
