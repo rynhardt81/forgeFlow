@@ -139,6 +139,10 @@ HOSTILE = [
     "bash -c 'git push origin main'",
     # T1055 review: an unquoted heredoc expands its body, quotes there are plain characters
     "cat <<EOF\n'$(rm -rf src)'\nEOF", "cat > src/x.txt <<EOF\n`rm -rf src`\nEOF",
+    "cat > src/x.txt <<EOF\n'$(git push origin main)'\nEOF",
+    "cat <<'A'\n'\nA\ncat > src/x.txt <<EOF\n'$(git push origin main)'\nEOF",
+    "node -r /etc/x.js src/a.ts", "node --import=/etc/x.mjs src/a.ts", "bun run /etc/x.ts",
+    "python3 -cimport\\ shutil src/a.ts", "node -pe 'require(\"fs\").rmSync(\"src\")'",
     # code that rewrites damage-control's own choices, or a script from outside the project
     "python3 -c 'open(\".claude/hooks/damage-control/categories.json\",\"w\").write(\"{}\")'",
     "bun -e 'Bun.write(\".claude/settings.json\", \"{}\")'", "python3 /tmp/x.py", "bun /tmp/x.ts", "node ~/x.js", "eval \"$X\"", "echo x > .claude/hooks/damage-control/categories.json",

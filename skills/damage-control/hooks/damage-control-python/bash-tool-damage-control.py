@@ -1019,7 +1019,7 @@ def _newline_reason(command: str) -> str:
         return ""
     # A heredoc whose delimiter is unquoted expands its body: `$(…)` there runs, and a
     # quote there is a plain character, so no mask can show it (T1055 review)
-    if re.search(r"<<-?[ \t]*(?!['\"])[^\s;&|()<>]", _mask_single(command)):
+    if "<<" in command.replace("<<<", "") and _literal_mask(command) is None:
         return "a heredoc with an unquoted delimiter expands its body, which the hook cannot read"
     quote, i = None, 0
     while i < len(command):
@@ -1281,13 +1281,20 @@ def command_category(argv: List[str], cwd: str = "") -> str:
             return inner
         return inner if inner in ("tests", "tools") else "tools"
     if name in ("node", "bun", "deno", "python", "python3", "tsx", "ts-node"):
-        if _INLINE_DANGER.search(_inline_code(args)):
+        # the whole argument list: inline code can come grouped or attached (`-pe`, `-cCODE`, `--eval=`)
+        if _INLINE_DANGER.search(" ".join(args)):
             return "destructive"
-        # a script outside the project is code the project never had (T1055 review)
-        script = next((a for a in args if not a.startswith("-") and a != _inline_code(args)), "")
-        is_file = "/" in script or script.endswith((".ts", ".tsx", ".js", ".mjs", ".cjs", ".py"))
-        if is_file and _outside(os.path.realpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(script))), root):
-            return "unseen"
+        # any file it is given from outside the project and the temp folder (a script, `-r x.js`,
+        # `--import`, `run x.ts`) is code the project never had (T1055 review)
+        code = _inline_code(args)
+        for a in args:
+            value = a.split("=", 1)[1] if a.startswith("-") and "=" in a else a
+            if a is code or (a.startswith("-") and "=" not in a):
+                continue
+            if "/" in value or value.startswith("~") or value.endswith((".ts", ".tsx", ".js", ".mjs", ".cjs", ".py")):
+                given = os.path.abspath(os.path.join(cwd or os.getcwd(), os.path.expanduser(value)))
+                if _outside(os.path.realpath(given), root) and not _in_temp(given):
+                    return "unseen"
     if name == "playwright":
         return "tools" if args[:1] == ["install"] else "tests"
     if name == "supabase":
@@ -1437,7 +1444,9 @@ def analyze_command(command: str, allowed: set, cwd: str = "", trusted: frozense
     # `\printf`) runs the same builtin (T1016).
     arith = _ARITH.search(_mask_quotes(command)) or any(
         argv and os.path.basename(argv[0]) in _ARITH_NAMES for argv, _env in parsed)
-    literal = command if arith else (_literal_mask(command) or _mask_single(command))
+    # quoted heredoc bodies are literal too; with a heredoc the mask cannot read, everything counts
+    mask = _literal_mask(command)
+    literal = command if arith or (mask is None and "<<" in command) else (mask or _mask_single(command))
     # T1055: each ask is (reason, category); `trusted` lifts those whose
     # category the owner set to allow (never "destructive" or "unseen").
     asks: List[Tuple[str, str]] = [(f"{h!r} can run code the hook cannot check", "unseen") for h in HIDDEN_CODE
