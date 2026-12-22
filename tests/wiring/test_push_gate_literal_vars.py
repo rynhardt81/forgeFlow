@@ -117,3 +117,10 @@ def test_unresolved_commands_come_back_unchanged():
     assert lit.literal_vars("S=/tmp/x\ncat > $S/a <<'EOF'\n$S\nEOF\ngit -C $S status") == \
         "S=/tmp/x\ncat > /tmp/x/a <<'EOF'\n$S\nEOF\ngit -C /tmp/x status"
     assert lit.literal_vars("S=/tmp/x\nf=$S/a.md\ngit -C \"$S\" add $f") == "S=/tmp/x\nf=$S/a.md\ngit -C \"/tmp/x\" add /tmp/x/a.md"
+
+
+@pytest.mark.parametrize("cmd", ["S=a/b; git $S:h status", "S=ab; git $S[1] status", "S=ab; git $S(:) status",
+                                 "Z=/tmp/x; git -C $Z status", "S=a\nS=b\ngit $S"])
+def test_these_uses_and_names_are_not_written_in(cmd, monkeypatch):
+    monkeypatch.setenv("Z", "set-by-the-environment")  # an exported name: programs see the new value
+    assert lit.literal_vars(cmd) == cmd, cmd
