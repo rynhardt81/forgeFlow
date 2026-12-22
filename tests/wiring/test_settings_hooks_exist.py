@@ -18,7 +18,7 @@ FRONTMATTER_BOUND_DIRS = {"validators"}
 
 # Shared library modules imported by hooks — not themselves hooks, so never
 # wired in settings.json.
-SHARED_LIBS = {"_hooklib.py"}
+SHARED_LIBS = {"_hooklib.py", "_shell_literals.py"}
 
 
 def _wired_scripts():

@@ -96,6 +96,11 @@ try:  # a failed import must still ask, not crash past the guard
 except Exception as _import_error:  # noqa: BLE001
     def read_stdin_to_eof(timeout: float = 3.0, _e=_import_error):  # type: ignore[misc]
         raise RuntimeError(f"hook library unavailable: {_e}")
+try:  # T1055: literal `S=/path` variables written in; without the module every `$` counts, as before
+    from _shell_literals import literal_vars
+except Exception:  # noqa: BLE001
+    def literal_vars(command: str) -> str:  # type: ignore[misc]
+        return command
 
 _BRANCH = r"(?:feature|fix|chore)/(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]*[A-Za-z0-9_-]"
 _ALLOW = re.compile(
@@ -221,6 +226,7 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     outside printable ASCII, tab and newline: Python's strip()/split() drop a
     non-breaking space the shell keeps in a word, so `feature/x<NBSP>` (a
     symref to main) would be judged as `feature/x` (T1018 review)."""
+    command = literal_vars(command)
     verdict = _decide(command, cwd, root)
     if verdict == "allow" and re.search(r"[^\x20-\x7e\t\n]", command):
         return _ask("a character outside printable ASCII in a git command")
@@ -238,6 +244,27 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     if verdict not in ("ask", "deny") and _inner_step(command):
         return _ask("a gh pr create, git push or rebase --onto inside a double-quoted $(…)")
     return verdict
+
+
+def _creates_pr(command: str) -> bool:
+    """T1055: the text names gh, pr and create or new; whether a command could
+    run it. Only when the line parses with no comment, no unread shell
+    string and no backtick may a mention elsewhere (a path such as
+    `skills/create-pr/`, a message) pass: then it asks for a simple command
+    whose words hold gh with pr and create or new, or gh with pr and any
+    `$` or glob (`gh pr c*` names a file called create; a jq `[0:7]` is no glob), or gh as any word but
+    the first (`env gh`, `xargs gh pr`, which can take `create` from elsewhere)."""
+    segments = _segments(command)
+    if segments is None or _unread(command) or "`" in command:
+        return True
+    for words in segments:
+        names = [posixpath.basename(w).lower() for w in words]
+        if "gh" in names[1:]:
+            return True
+        if names[:1] == ["gh"] and "pr" in names and (
+                {"create", "new"} & set(names) or any(re.search(r"[$*?{]|\[[A-Za-z!^-]+\]", w) for w in words)):
+            return True
+    return False
 
 
 def _inner_step(command: str) -> bool:
@@ -360,7 +387,7 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     # as a command it is `forge pr open` (decide() denies it); a mention the
     # parse cannot place (`env gh pr create`, quoted) asks.
     flat = re.sub(r"['\"\\]", "", command)
-    if re.search(r"\bgh\b.*\bpr\b.*\b(create|new)\b", flat, re.DOTALL):
+    if re.search(r"\bgh\b.*\bpr\b.*\b(create|new)\b", flat, re.DOTALL) and _creates_pr(command):
         return _ask("gh pr create, not as a command of its own")
     # Fail closed: no guessing which segment runs git (`env git push`,
     # `xargs git push`, `bash -c '...'`). Quotes and backslashes are dropped
@@ -371,7 +398,8 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     # lets an alias shadow a built-in): those words alone are not a push, so a
     # chain that stashes is judged by every check below; any other "push" asks.
     has_git = bool(re.search(r"\bgit\b", text))
-    has_push = "push" in re.sub(r"['\"\\]", "", _STASH_PUSH.sub(" ", command)).lower()
+    # T1055: `.push(` is a method call in inline JavaScript (`a.push(x)`), never a git subcommand.
+    has_push = "push" in re.sub(r"['\"\\]", "", _STASH_PUSH.sub(" ", _METHOD_PUSH.sub(" ", command))).lower()
     if has_push and (has_git or re.search(r"\bgh\b", text)):  # gh repo create --push
         return _ask("a push the gate does not allow: chained, another remote or branch, or a refspec")
     # Any expansion beside push or git asks: it can spell a hidden push (`${G}t push`,
@@ -931,6 +959,18 @@ def _rebinds(text: str) -> bool:
 _FD_REDIRECT = re.compile(r"\d?>&\d|\d?>>?/dev/null")
 
 
+# T1055: an interpreter's inline code as one single-quoted argument, alone or
+# with `2>&1`. A `$` there is JavaScript or Python text the shell never
+# expands; code that runs a push needs no `$` (the push-word search still reads it).
+_METHOD_PUSH = re.compile(r"\.push\(", re.IGNORECASE)
+_INLINE_CODE = re.compile(r"[ \t]*(?:bun|node)[ \t]+(?:-e|--eval|-p|--print)[ \t]+'[^']*'(?:[ \t]+2>&1)?[ \t]*"
+                          r"|[ \t]*python3?[ \t]+-c[ \t]+'[^']*'(?:[ \t]+2>&1)?[ \t]*")
+
+
+def _inline_code(segment: str) -> bool:
+    return bool(_INLINE_CODE.fullmatch(segment))
+
+
 def _inert_segment(segment: str, programs: set[str]) -> bool:
     """One simple command whose literal first word is in `programs`, with no
     unquoted glob, brace, tilde or redirect to a file (a `$` string written
@@ -976,7 +1016,8 @@ def _live_expansion(command: str) -> bool:
         elif ch == "`":
             return True
         elif ch == "$":
-            if not (quote == '"' and nxt in ('|', '"')):
+            # T1055: `$\` in double quotes is a literal `$` too (not before `\`-newline, which joins lines)
+            if not (quote == '"' and (nxt in ('|', '"') or (nxt == "\\" and text[i + 2:i + 3] != "\n"))):
                 return True
             inert.add(len(starts) - 1)
         elif quote == '"':
@@ -999,7 +1040,7 @@ def _live_expansion(command: str) -> bool:
         return True
     ops.append("")
     for k in inert:
-        if not _inert_segment(text[starts[k]:ends[k]], _INERT_PROGRAMS):
+        if not (_inert_segment(text[starts[k]:ends[k]], _INERT_PROGRAMS) or _inline_code(text[starts[k]:ends[k]])):
             return True
         while ops[k] in ("|", "|&"):  # every program its output reaches only reads it
             k += 1
