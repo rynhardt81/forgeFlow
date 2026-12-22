@@ -76,6 +76,12 @@ python3 .claude/scripts/forge/forge.py damage-control approve <#> [<#> …]
 
 `review` lists each shape with its count and reason; `approve` (or `--all`) writes the chosen shapes to `.claude/hooks/damage-control/approved.local.json` after the user types `yes`. Each approved shape then runs without asking when it asks for the same reason it was approved for. It never lifts a block, and a pipe into a shell or runner, a sed script that can run, write or read a file, `find -exec`, a delete outside the project, `~/.ssh`, a `.env` file or hidden code always asks. A refresh keeps the file; delete a line to withdraw a rule.
 
+### Categories Pathway (T1055)
+
+**Trigger phrases**: "damage-control asks too much", "let tests run without asking", "which categories are on"
+
+**Workflow**: Each ask belongs to a category (read, write, tests, tools, git, network); destructive commands and what the hook cannot see always ask or block. Show the choice with `python3 .claude/scripts/forge/forge.py damage-control categories`. Setting it is the owner's step: before the hooks are wired the agent may run `… categories --recommended` (or `--set read=allow …`); once wired, the hook refuses that to the agent, so tell the owner to run it as `! <command>`. ARCHITECTURE.md → Categories has what each one covers.
+
 ### List Configuration Pathway
 
 **Trigger phrases**: "list damage control settings", "show protected paths", "what commands are blocked"

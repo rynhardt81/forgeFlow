@@ -181,3 +181,8 @@ echo '{"tool_name":"Bash","tool_input":{"command":"your-test-command"}}' | \
 echo '{"tool_name":"Edit","tool_input":{"file_path":"/path/to/test"}}' | \
   uv run .claude/hooks/damage-control/edit-tool-damage-control.py
 ```
+
+## While the hooks are wired (T1055)
+
+`.claude/hooks/damage-control/` (the hooks, `patterns.yaml`, the owner's `categories.json` and approvals) and `.claude/hooks/_shell_literals.py` are read-only paths: the agent cannot edit them through Bash, Write or Edit, since an edit could switch any check off. A change to a wired install is the owner's step, in their own terminal (edit the file, or copy the skill's files over it); or remove the hooks from `.claude/settings.json` first, change them, and wire them again.
+

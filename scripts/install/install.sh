@@ -2201,6 +2201,35 @@ print_summary() {
     echo ""
 }
 
+# T1055: a project that wired damage-control and never chose its categories
+# asks in every one. Offer the recommended choice (read, write, tests, tools,
+# git run; network and destructive commands keep asking), never silently:
+# a non-interactive run only says how. A refresh keeps an existing choice.
+choose_damage_control_categories() {
+    local hook="$PROJECT_DIR/.claude/hooks/damage-control/bash-tool-damage-control.py"
+    local cats="$PROJECT_DIR/.claude/hooks/damage-control/categories.json"
+    local forge_cmd="python3 .claude/scripts/forge/forge.py damage-control categories"
+    [ -f "$hook" ] || return 0
+    if [ -f "$cats" ]; then
+        ok "damage-control categories kept ($cats)"
+        return 0
+    fi
+    if [ "${AUTO_YES:-0}" = "1" ] || [ ! -t 0 ]; then
+        warn "damage-control asks in every category; choose with: $forge_cmd --recommended (or --set read=allow ...)"
+        return 0
+    fi
+    echo ""
+    echo "damage-control asks before every command it cannot fully read. Let these run:"
+    echo "  reading, writing inside the project, tests/lint/typecheck, the project's own tools, read-only git?"
+    echo "  (network calls and destructive commands keep asking)"
+    read -r -p "Use the recommended categories? [y/N] " cat_choice
+    if [[ "$cat_choice" =~ ^[Yy]$ ]]; then
+        (cd "$PROJECT_DIR" && $forge_cmd --recommended >/dev/null) && ok "damage-control categories set ($cats)"
+    else
+        echo "   Every category keeps asking; change it any time with: $forge_cmd --set <category>=allow"
+    fi
+}
+
 run_verify() {
     local verify="$SCRIPT_DIR/verify.sh"
     if [ -x "$verify" ]; then
@@ -2360,6 +2389,7 @@ main() {
     esac
 
     print_summary
+    choose_damage_control_categories
     run_verify
 }
 

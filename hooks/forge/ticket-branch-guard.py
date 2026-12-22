@@ -42,6 +42,11 @@ a PR a person merges is the owner's, with the command forge merge prints);
 build reads it and switches.
 A push to main, master, origin's HEAD or another remote is never one of
 these shapes, so it still asks.
+T1055: before any rule, a variable set once to plain text (`S=/tmp/x` on its
+own line) is written into later words (hooks/_shell_literals.py), so `git -C
+$S/wt …` is judged as the folder it names; a `$` in an interpreter's
+single-quoted inline code, `$\` in a double-quoted rg/grep pattern and a
+JavaScript `.push(` call do not count.
 Asks (fail closed) for the forms it recognises: a command that names `git`
 or `gh` and `push` after quotes and backslashes are dropped (the default
 branch, HEAD, refspecs, force, delete, mirror, `--mirr`, other remotes,
