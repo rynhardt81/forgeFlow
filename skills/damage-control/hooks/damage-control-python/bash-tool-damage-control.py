@@ -1288,6 +1288,15 @@ def command_category(argv: List[str], cwd: str = "") -> str:
         # option value, may be code it loads; a URL (`data:` is inline code, `npm:` a fetch) or
         # a path outside the project, the temp folder not excepted (a script there leaves no
         # trace for review), is never lifted. `-m` runs a module: only a checker or the project's.
+        # in interpreter mode (a script or inline code, not a bun subcommand), every option
+        # must be one it knows: an unknown one may carry code or a loader (`-mpip`, `-r/x.js`)
+        script_mode = name != "bun" or bool(_inline_code(args)) or bool(
+            args and not args[0].startswith("-") and ("/" in args[0] or args[0].endswith((".ts", ".js", ".tsx",
+                                                                                          ".mjs", ".cjs"))))
+        known = _INTERPRETER_FLAGS.get(name, set())
+        if script_mode and any(a.startswith("-") and a not in known and a.split("=", 1)[0] not in known
+                               for a in args if a is not _inline_code(args)):
+            return "unseen"
         if "-m" in args:
             mod = args[args.index("-m") + 1] if args.index("-m") + 1 < len(args) else ""
             local = os.path.exists(os.path.join(cwd or os.getcwd(), mod.split(".")[0] + ".py")) or os.path.isdir(
@@ -1324,14 +1333,32 @@ def command_category(argv: List[str], cwd: str = "") -> str:
         return "unseen"
     if name in ("npm", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "poetry") and args[:1] and args[0] in (
             "install", "i", "add", "ci", "sync", "update", "upgrade", "remove", "rm", "uninstall", "link"):
+        # from the lockfile only: no package named, and no option but these (`-r file`,
+        # `--index-url`, `--registry` fetch from elsewhere)
         named = [a for a in args[1:] if not a.startswith("-")]
-        frozen = not named and args[0] in ("install", "i", "ci", "sync")
-        return "tools" if frozen else "unseen"  # a named package is fetched from the registry
+        safe = {"--frozen-lockfile", "--locked", "--no-audit", "--no-fund", "--silent", "--production", "--ci",
+                "-q", "--quiet", "--frozen", "--no-progress", "--prefer-offline", "--offline"}
+        frozen = not named and args[0] in ("install", "i", "ci", "sync") and all(a in safe for a in args[1:])
+        return "tools" if frozen else "unseen"
+    if name in ("npm", "pnpm", "yarn") and args[:1] and args[0] in ("exec", "x", "dlx"):
+        rest = [a for a in args[1:] if a not in ("--", "-y", "--yes")]
+        return command_category(["npx"] + rest, cwd)  # fetches like npx: judged the same way
     if name in _RUNTIMES:
         return "tools"
     if name in _READ_CMDS:
         return "read"
     return "unseen"
+
+
+# The options each interpreter may carry in script mode without being unseen.
+_INTERPRETER_FLAGS = {
+    "python": {"-c", "-m", "-u", "-B", "-I", "-E", "-s", "-S", "-q", "-O", "-OO", "-"},
+    "node": {"-e", "-p", "--eval", "--print", "--no-warnings", "--enable-source-maps", "--input-type"},
+    "bun": {"-e", "-p", "--eval", "--print", "--silent", "--bun"},
+    "deno": {"-q", "--quiet"},
+    "tsx": set(), "ts-node": set(),
+}
+_INTERPRETER_FLAGS["python3"] = _INTERPRETER_FLAGS["python"]
 
 
 def _inline_code(args: List[str]) -> str:
