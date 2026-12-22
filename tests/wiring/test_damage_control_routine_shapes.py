@@ -70,6 +70,15 @@ def verdict(cmd: str) -> str:
 COMMIT = 'git commit -m "feat(x): add y\n\nWhy it changed.\n\nTask: T101\nCo-Authored-By: A <a@b.c>"'
 
 PASS = [
+    # T1055: a line break ends a command like `;`; `;` in a sed bracket is regex text to both seds
+    "git status\nbun run lint",
+    "bun run lint\ntail -5 notes.txt",
+    "gh pr view 12\nrm notes.txt",
+    "sed 's/[;]/x/' notes.txt",
+    # T1055: one loop over plain words, judged once per value
+    "for f in *.ts; do cat $f; done",
+    "for s in lint test; do bun run $s; done",
+    "for f in notes.txt; do echo \"== $f\"; cat -n $f; done",
     # 1. multi-line commit messages
     COMMIT,
     "git commit -m 'fix: z\n\nBody.'",
@@ -125,7 +134,6 @@ STOP = {
     "echo ok # it's\nrm notes.txt # '": "stop",
     "echo ok;# it's\nrm notes.txt #'": "stop",
     'git commit -m "x" \\\n  --amend': "ask",
-    "git status\nbun run lint": "ask",
     "git commit -m 'a\nb' && rm -rf src": "block",
     'cat "x\n" .env': "block",
     # chains: a part that stops, a moved folder, background, |&, subshell
@@ -163,15 +171,13 @@ STOP = {
     "for f in .env; do cat $f; done": "block",
     "for f in lint; do bun run '$f'; done": "stop",
     "for f in lint; do bun run ${f:-x}; done": "stop",
-    "for f in *.ts; do cat $f; done": "stop",
     "for f in $(ls); do echo $f; done": "ask",
     "for f in a; do echo x; done; rm -rf src": "block",
     "for f in a; do echo x; done & python3 x.py": "ask",
     "for f in .claude/settings.json; do echo x > $f; done": "stop",
     "for f in -rf; do rm $f src; done": "stop",
-    # a body that uses the loop variable is judged as written: it asks (the hook
-    # cannot know the value — a nested loop or zsh's [[ =~ ]] can change it)
-    "for s in lint test; do bun run $s; done": "ask",
+    # T1055: one loop over plain words is judged once per value (below, it passes);
+    # a nested loop, a modifier or zsh's [[ =~ ]] setting `match` still stops it
     "for v in notes.txt; do for v in .claude/settings.json; do echo '{}' > $v; done; done": "stop",
     "for v in notes.txt; do true; done; for v in .claude/settings.json; do true; done; echo x > $v": "stop",
     "for v in notes.txt; do echo x >> $v:s@notes.txt@/Users/x/.zsh@rc; done": "stop",

@@ -121,6 +121,16 @@ def check_file_path(file_path: str, config: Dict[str, Any]) -> tuple[bool, str]:
 
     Returns: (blocked, reason)
     """
+    # T1055: the path as given and where it really leads (a link in the project
+    # to a protected file, or to a secrets file outside it).
+    for candidate in dict.fromkeys([file_path, os.path.realpath(file_path)]):
+        blocked, reason = _check_one_path(candidate, config)
+        if blocked:
+            return blocked, reason
+    return False, ""
+
+
+def _check_one_path(file_path: str, config: Dict[str, Any]) -> tuple[bool, str]:
     zero_access_paths = config.get("zeroAccessPaths", [])
     read_only_paths = config.get("readOnlyPaths", [])
 

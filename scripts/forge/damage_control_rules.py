@@ -178,3 +178,69 @@ def approve(root: Path, picks: list[int], take_all: bool, interactive: bool,
                     encoding="utf-8")
     print(f"Wrote {len(chosen)} rule(s) to {APPROVED}.")
     return 0
+
+
+# T1055: the owner's choice per category, read by the bash hook. Each ask is
+# tagged with the category of the command that caused it; "allow" lets that
+# category's asks run. Destructive commands (deletes, kills, permission
+# changes, writes outside the project, force pushes and history rewrites,
+# merging or deleting on GitHub) and what the hook cannot see (a shell, a path
+# a secret could hide behind, PATH or NODE_OPTIONS) always ask or block: they
+# are no category here. A block is never lifted.
+CATEGORIES_FILE = Path(".claude") / "hooks" / "damage-control" / "categories.json"
+CATEGORY_HELP = {
+    "read": "reading files, the framework's own .claude/ included (cat, ls, rg, sed -n, a cd that only reads)",
+    "write": "writing inside the project and the temp folder (mkdir, cp, redirects, git add/commit/stash/worktree)",
+    "tests": "tests, lint and type checks (bun test, bun run test|lint|typecheck, bunx tsc|biome|jscpd, playwright test)",
+    "tools": "the project's own tools: its package runner and scripts, its local database CLI, docker for its own "
+             "stack, inline code that names no delete, process or shell",
+    "git": "read-only git (status, log, diff, show, ls-tree, config reads, worktree list)",
+    "network": "network calls (gh beyond reading PRs, curl to other hosts, a package fetched from the registry, "
+               "the database CLI's cloud commands)",
+}
+RECOMMENDED = {"read": "allow", "write": "allow", "tests": "allow", "tools": "allow", "git": "allow", "network": "ask"}
+
+
+def load_categories(root: Path) -> dict:
+    try:
+        data = json.loads((root / CATEGORIES_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if k in CATEGORY_HELP and v in ("allow", "ask")} \
+        if isinstance(data, dict) else {}
+
+
+def show_categories(root: Path) -> str:
+    chosen = load_categories(root)
+    lines = [f"damage-control categories ({CATEGORIES_FILE}{'' if chosen else ', not set: every category asks'}):", ""]
+    for name, help_text in CATEGORY_HELP.items():
+        lines.append(f"  {name:<8} {chosen.get(name, 'ask'):<6} {help_text}")
+    lines += ["  destructive  always  deletes, kills, permission changes, writes outside the project, force pushes,",
+              "               merging or deleting on GitHub, secrets: always asks or blocks", "",
+              "Set with: python3 .claude/scripts/forge/forge.py damage-control categories "
+              "--set read=allow tests=allow … (or --recommended), from your own terminal."]
+    return "\n".join(lines)
+
+
+def set_categories(root: Path, pairs: list, recommended: bool) -> int:
+    """Write the owner's choices; refuses anything but the six categories and allow/ask."""
+    chosen = dict(RECOMMENDED) if recommended else load_categories(root)
+    for pair in pairs:
+        name, _, value = pair.partition("=")
+        if name == "destructive":
+            print("forge damage-control categories: destructive commands always ask or block; to stop "
+                  "damage-control entirely, remove its hooks from .claude/settings.json", file=sys.stderr)
+            return 1
+        if name not in CATEGORY_HELP or value not in ("allow", "ask"):
+            print(f"forge damage-control categories: {printable(pair)} is not <category>=allow|ask "
+                  f"(categories: {', '.join(CATEGORY_HELP)})", file=sys.stderr)
+            return 1
+        chosen[name] = value
+    path = root / CATEGORIES_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"_note": "The owner's damage-control choices (forge damage-control categories). "
+                                         "allow: that category's asks run; ask: they ask. Destructive commands "
+                                         "always ask or block.", **{k: chosen.get(k, "ask") for k in CATEGORY_HELP}},
+                               indent=2) + "\n", encoding="utf-8")
+    print(show_categories(root))
+    return 0

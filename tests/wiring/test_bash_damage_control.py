@@ -102,7 +102,6 @@ ALLOWED = [
 # allow rules for the ones a project runs constantly.
 ASK = [
     "git commit -m \"$(cat <<'EOF'\nfeat: thing\nEOF\n)\"",   # any $( asks
-    "cat > notes.txt <<'EOF'\nhello\nEOF",                    # any newline asks
     "uv run --with pytest --with pyyaml pytest tests/",
     "python3 script.py",
     "bash scripts/build.sh",
@@ -155,7 +154,8 @@ BYPASSES = {
     "env LD_PRELOAD": ("LD_PRELOAD=/tmp/x.so ls", "ask"),
     # review 3 (advisor trace)
     "comment hides a newline": ("ls # '\nshred x # '", "ask"),
-    "heredoc delimiter desync": ("cat <<E'O'F\nEOF\nshred x\nE", "ask"),
+    # T1055: only plain delimiters are read, so this one cannot be parsed: blocked
+    "heredoc delimiter desync": ("cat <<E'O'F\nEOF\nshred x\nE", "block"),
     "flag before uv run": ("uv -q run bash -c 'shred x'", "ask"),
     "flag before npm exec": ("npm --silent exec -c 'shred x'", "ask"),
     "flag before poetry run": ("poetry -q run sh -c 'shred x'", "ask"),
@@ -306,7 +306,8 @@ BYPASSES = {
     "case: .ENV": ("cat .ENV", "block"),
     "git rm :(icase)": ("git rm ':(icase)claude.md'", "ask"),
     "git mv :(glob)": ("git mv ':(glob)docs/*' x", "ask"),
-    "brace expansion": ("cat .e{n,x}v", "ask"),
+    # T1055: a reader's plain {a,b} is spelled out and each word checked: it names .env
+    "brace expansion": ("cat .e{n,x}v", "block"),
     "brace range": ("rm f{1..3}", "ask"),
     "rm glob": ("rm *.md", "ask"),
     "cp variable": ("cp evil $HOME/.zshrc", "block"),
@@ -314,7 +315,7 @@ BYPASSES = {
     "cd empty": ("cd '' && rm x", "ask"),
     "nested braces": ("cat .e{n{x},q}v", "ask"),
     "comma before a nested brace": ("cat .e{n,x{y}}v", "ask"),
-    "braces with quoted part": ("cat .e{n,'x'}v", "ask"),
+    "braces with quoted part": ("cat .e{n,'x'}v", "block"),
     # git rm is also caught by the older rm-flag pattern ("-from" reads as -f): block
     "git rm --pathspec-from-file": ("git rm --pathspec-from-file=list.txt", "block"),
     "git mv --pathspec-from-file": ("git mv --pathspec-from-file=list.txt", "ask"),
@@ -944,6 +945,7 @@ def test_a_symlink_to_a_protected_folder_is_checked_where_it_leads(tmp_path):
     "node build.js $UNSET_FORGE_TEST_VAR/x",                      # a variable the hook cannot resolve
     "rm \"\"=gh",                                                 # zsh's ""=gh is =gh
     "mv ../../outside.txt here.txt",                              # a move deletes the source there
+    "mv a.txt ../../outside.txt",                                 # T1055: a write outside the project
 ])
 def test_more_spellings_ask(cmd):
     assert verdict(cmd) == "ask", cmd
@@ -953,7 +955,6 @@ def test_more_spellings_ask(cmd):
     "for g in a.test.ts b.test.ts; do bun test $g; done",         # a loop's own values are checked
     "echo exit=$?",
     "bun test -t 'rate$'",
-    "mv a.txt ../../outside.txt",                                 # the destination is not deleted
 ])
 def test_routine_shapes_are_not_stopped_by_these_checks(cmd):
     blocked, ask, reason = bash_dc.check_command(cmd, CONFIG)

@@ -1403,6 +1403,16 @@ def cmd_damage_control_approve(args, project_root: Path) -> int:
                                         sys.stdin.isatty() and sys.stdout.isatty())
 
 
+def cmd_damage_control_categories(args, project_root: Path) -> int:
+    """T1055: show or set the owner's damage-control categories."""
+    import damage_control_rules
+
+    if not args.set and not args.recommended:
+        print(damage_control_rules.show_categories(project_root))
+        return 0
+    return damage_control_rules.set_categories(project_root, args.set or [], args.recommended)
+
+
 def cmd_doctor(args, project_root: Path) -> int:
     """Read-only install health check — see scripts/forge/doctor.py."""
     import doctor
@@ -1918,6 +1928,15 @@ def build_parser() -> argparse.ArgumentParser:
     dca.add_argument("rows", nargs="*", type=int, help="row numbers from review")
     dca.add_argument("--all", action="store_true", help="every row that can be approved")
     dca.set_defaults(func=cmd_damage_control_approve)
+    dcc = dc_sub.add_parser(
+        "categories", help="Show or set which categories of ask run unprompted (T1055; set from your own terminal)",
+        description=("Each damage-control ask belongs to a category: read, write, tests, tools, git, network. "
+                     "allow lets that category's asks run; ask keeps them. Destructive commands always ask or "
+                     "block. Writes .claude/hooks/damage-control/categories.json, which a refresh keeps."))
+    dcc.add_argument("--set", nargs="+", metavar="CATEGORY=allow|ask", help="e.g. read=allow network=ask")
+    dcc.add_argument("--recommended", action="store_true",
+                     help="read, write, tests, tools, git: allow; network: ask (then --set adjusts)")
+    dcc.set_defaults(func=cmd_damage_control_categories)
 
     # doctor — read-only install health check
     doc = sub.add_parser(
