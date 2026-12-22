@@ -1017,6 +1017,10 @@ def _newline_reason(command: str) -> str:
     command = command.rstrip()  # a trailing newline starts no second command
     if "\n" not in command:
         return ""
+    # A heredoc whose delimiter is unquoted expands its body: `$(…)` there runs, and a
+    # quote there is a plain character, so no mask can show it (T1055 review)
+    if re.search(r"<<-?[ \t]*(?!['\"])[^\s;&|()<>]", _mask_single(command)):
+        return "a heredoc with an unquoted delimiter expands its body, which the hook cannot read"
     quote, i = None, 0
     while i < len(command):
         ch = command[i]
@@ -1152,7 +1156,8 @@ _RUNTIMES = {"node", "python", "python3", "deno", "tsx", "ts-node", "npm", "pnpm
 # Inline code naming one of these is never lifted: the hook cannot see what it
 # does, so a delete, a process or a shell call in it keeps asking (a
 # heuristic over the code's text, not a parse).
-_INLINE_DANGER = re.compile(r"(?<![\w/.-])rm(?=[\s'\"(])|rmtree|rmSync|rmdir|unlink|remove\(|shutil|subprocess|child_process|spawn|"
+_INLINE_DANGER = re.compile(r"damage-control|categories\.json|approved\.local|settings(\.local)?\.json|\.claude/hooks|"
+                            r"(?<![\w/.-])rm(?=[\s'\"(])|rmtree|rmSync|rmdir|unlink|remove\(|shutil|subprocess|child_process|spawn|"
                             r"\bexec|system\(|Bun\.\$|\$`|os\.remove|truncate|chmod|kill|\.ssh|process\.env\.HOME|"
                             r"expanduser|homedir|Deno\.(remove|run|Command)",
                             re.IGNORECASE)
@@ -1275,8 +1280,14 @@ def command_category(argv: List[str], cwd: str = "") -> str:
         if inner in ("destructive", "network"):
             return inner
         return inner if inner in ("tests", "tools") else "tools"
-    if name in ("node", "bun", "deno", "python", "python3") and _INLINE_DANGER.search(_inline_code(args)):
-        return "destructive"
+    if name in ("node", "bun", "deno", "python", "python3", "tsx", "ts-node"):
+        if _INLINE_DANGER.search(_inline_code(args)):
+            return "destructive"
+        # a script outside the project is code the project never had (T1055 review)
+        script = next((a for a in args if not a.startswith("-") and a != _inline_code(args)), "")
+        is_file = "/" in script or script.endswith((".ts", ".tsx", ".js", ".mjs", ".cjs", ".py"))
+        if is_file and _outside(os.path.realpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(script))), root):
+            return "unseen"
     if name == "playwright":
         return "tools" if args[:1] == ["install"] else "tests"
     if name == "supabase":
