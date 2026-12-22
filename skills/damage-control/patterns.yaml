@@ -365,6 +365,7 @@ readOnlyPaths:
   # shell reader they import: read-only to the agent (an edit could switch any check off)
   - .claude/hooks/damage-control/
   - .claude/hooks/_shell_literals.py
+  - .claude/hooks/_shell_literals/
   - .claude/damage-control/   # T1008: the ask log the approvals are made from
   # System Directories
   - /etc/

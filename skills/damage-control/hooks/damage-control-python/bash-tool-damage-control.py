@@ -40,7 +40,7 @@ import yaml
 for _lib in (Path(__file__).resolve().parent.parent, Path(__file__).resolve().parents[4] / "hooks"
              if len(Path(__file__).resolve().parents) > 4 else Path(__file__).resolve().parent):
     if (_lib / "_shell_literals.py").is_file():
-        sys.path.insert(0, str(_lib))
+        sys.path.append(str(_lib))  # after the standard library: a planted json.py there shadows nothing
         break
 try:
     from _shell_literals import literal_vars
@@ -1171,14 +1171,6 @@ _GIT_WRITE = {"add", "commit", "checkout", "switch", "restore", "stash", "merge"
 _GIT_NETWORK = {"fetch", "pull", "ls-remote", "clone"}
 _RUNTIMES = {"node", "python", "python3", "deno", "tsx", "ts-node", "npm", "pnpm", "yarn", "pip", "pip3", "uv",
              "poetry", "next", "vite", "webpack", "esbuild", "rollup", "make", "bun", "bunx", "npx", "supabase"}
-# Inline code naming one of these is never lifted: the hook cannot see what it
-# does, so a delete, a process or a shell call in it keeps asking (a
-# heuristic over the code's text, not a parse).
-_INLINE_DANGER = re.compile(r"damage-control|categories\.json|approved\.local|settings(\.local)?\.json|\.claude/hooks|"
-                            r"(?<![\w/.-])rm(?=[\s'\"(])|rmtree|rmSync|rmdir|unlink|remove\(|shutil|subprocess|child_process|spawn|"
-                            r"\bexec|system\(|Bun\.\$|\$`|os\.remove|truncate|chmod|kill|\.ssh|process\.env\.HOME|"
-                            r"expanduser|homedir|Deno\.(remove|run|Command)",
-                            re.IGNORECASE)
 # Environment names a project's own tools read (its local stack, its test
 # runner, its framework): settable before a tools or tests command.
 _STACK_ENV = re.compile(r"(SUPABASE|NEXT|NEXT_PUBLIC|VITE|PLAYWRIGHT|PW|BUN|DATABASE|POSTGRES|PG|TEST|DEBUG|PORT|"
@@ -1186,6 +1178,7 @@ _STACK_ENV = re.compile(r"(SUPABASE|NEXT|NEXT_PUBLIC|VITE|PLAYWRIGHT|PW|BUN|DATA
 _NEVER_ENV = re.compile(r"PATH|.*PATH$|NODE_OPTIONS|NODE_PATH|LD_\w+|DYLD_\w+|BASH_ENV|ENV|ZDOTDIR|SHELL|HOME|"
                         r"IFS|PS4|PROMPT_COMMAND|GIT_\w+|\w*_proxy|\w*_PROXY|BUN_OPTIONS|BUN_INSTALL|PYTHON\w*",
                         re.IGNORECASE)
+_POINTER_ENV = re.compile(r"URL|URI|DSN|REGISTRY|CONFIG|TOKEN|KEY|SECRET|PASSWORD|PASS|HOST|PROXY|ENDPOINT")
 _LOCAL_URL = re.compile(r"(https?://)?(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?(/\S*)?", re.IGNORECASE)
 
 
@@ -1238,12 +1231,16 @@ def command_category(argv: List[str], cwd: str = "") -> str:
         return "destructive"
     if name in _WRITE_CMDS:
         return "write"
+    if name in ("bun", "bunx") and any(_BUN_LOADER.match(a) for a in args):
+        return "unseen"  # a preload, config or folder from anywhere (`bun run test --preload x`)
     if name == "git":
         sub, rest = _git_sub(args)
         if sub is None or sub in _GIT_READ:
             return "git"
         if sub == "config":
             return "git" if _git_config_read(rest) else "unseen"
+        if sub in ("worktree", "init") and _git_places_outside(sub, rest, cwd, root):
+            return "destructive"  # a new repo or worktree outside the project and the temp folder
         if sub == "worktree":
             if rest[:1] == ["list"]:
                 return "git"
@@ -1266,6 +1263,8 @@ def command_category(argv: List[str], cwd: str = "") -> str:
         # reading is network; anything that changes GitHub is outward, so destructive here
         steps = [a for a in args if not a.startswith("-")][:2]
         reads = steps[1:2] and steps[1] in ("view", "list", "status", "checks", "diff", "watch")
+        if any(a.startswith("--show-token") or a == "-t" for a in args):
+            return "destructive"  # prints the token
         return "network" if reads and steps[0] != "api" or steps == ["auth", "status"] else "destructive"
     if name in ("curl", "wget"):
         urls = [a for a in args if not a.startswith("-") and re.match(r"(https?://|localhost|127\.|\[::1\])", a, re.I)]
@@ -1293,62 +1292,33 @@ def command_category(argv: List[str], cwd: str = "") -> str:
             # fetched from the registry and run: code the project never chose (a pinned
             # version of a known checker, `jscpd@5.4.3`, excepted)
             return "unseen"
-        rest = [x for x in tool if not x.startswith("-")][1:]
-        inner = command_category([bin_name] + rest, cwd)
+        at = next(k for k, x in enumerate(tool) if not x.startswith("-"))
+        inner = command_category([bin_name] + tool[at + 1:], cwd)  # its options too (`--linked`)
         if inner in ("destructive", "network"):
             return inner
         return inner if inner in ("tests", "tools") else "tools"
-    if name in ("node", "bun", "deno", "python", "python3", "tsx", "ts-node"):
-        # the whole argument list: inline code can come grouped or attached (`-pe`, `-cCODE`, `--eval=`)
-        if _INLINE_DANGER.search(" ".join(args)):
-            return "destructive"
-        # fail closed (T1055 review): every word it is given but its inline code, and every
-        # option value, may be code it loads; a URL (`data:` is inline code, `npm:` a fetch) or
-        # a path outside the project, the temp folder not excepted (a script there leaves no
-        # trace for review), is never lifted. `-m` runs a module: only a checker or the project's.
-        # in interpreter mode (a script or inline code, not a bun subcommand), every option
-        # must be one it knows: an unknown one may carry code or a loader (`-mpip`, `-r/x.js`)
-        script_mode = name != "bun" or bool(_inline_code(args)) or bool(
-            args and not args[0].startswith("-") and ("/" in args[0] or args[0].endswith((".ts", ".js", ".tsx",
-                                                                                          ".mjs", ".cjs"))))
-        known = _INTERPRETER_FLAGS.get(name, set())
-        if script_mode and any(a.startswith("-") and a not in known and a.split("=", 1)[0] not in known
-                               for a in args if a is not _inline_code(args)):
-            return "unseen"
-        if "-m" in args:
-            mod = args[args.index("-m") + 1] if args.index("-m") + 1 < len(args) else ""
-            local = os.path.exists(os.path.join(cwd or os.getcwd(), mod.split(".")[0] + ".py")) or os.path.isdir(
-                os.path.join(cwd or os.getcwd(), mod.split(".")[0]))
-            if mod not in TEST_TOOLS and not local:
-                return "unseen"
-        code = _inline_code(args)
-        for value in (a.split("=", 1)[1] if a.startswith("-") and "=" in a else a for a in args if a is not code):
-            if re.match(r"[A-Za-z][\w+.-]*:", value):
-                return "unseen"
-            if "/" in value or value.startswith(("~", ".")) or value.endswith((".ts", ".tsx", ".js", ".mjs", ".cjs",
-                                                                               ".py")):
-                given = os.path.abspath(os.path.join(cwd or os.getcwd(), os.path.expanduser(value)))
-                if _outside(os.path.realpath(given), root):
-                    return "unseen"
+    if name in ("node", "deno", "python", "python3", "tsx", "ts-node") or (
+            name == "bun" and args and (args[0].startswith("-") or args[0] not in _BUN_SUBCOMMANDS)):
+        # T1055 review: what an interpreter runs is lifted only in shapes listed here — a
+        # project script file as its first word (what follows is that script's own), the
+        # forge CLI, a checker module. Inline code, a stdin heredoc, any interpreter option,
+        # a URL or a file outside the project: unseen (no word list can show what code does).
+        if name.startswith("python") and args[:1] == ["-m"] and args[1:2] and args[1] in ("pytest", "mypy", "ruff"):
+            return "tests"
+        return "tools" if args and _project_file(args[0], cwd, root) else "unseen"
     if name == "playwright":
         return "tools" if args[:1] == ["install"] else "tests"
     if name == "supabase":
+        # the cloud project (link, db push, --linked …) is outward: never lifted
         cloud = {"link", "login", "logout", "projects", "orgs", "secrets", "branches", "push", "deploy", "sso",
                  "domains", "vanity-subdomains", "network-bans", "network-restrictions", "postgres-config",
-                 "snippets", "storage", "--linked", "--db-url", "--project-ref", "--experimental"}
-        words = {a.split("=")[0] for a in args}
-        if not cloud & words:
-            return "tools"
-        changes = {"push", "deploy", "link", "login", "logout", "delete", "set", "unset", "create", "new", "reset",
-                   "restore", "update", "rename", "enable", "disable", "apply", "upload", "cp", "mv", "rm", "pull"}
-        return "destructive" if changes & words else "network"  # changing the cloud project is outward
+                 "snippets", "storage", "repair", "--linked", "--db-url", "--project-ref", "--experimental"}
+        return "destructive" if cloud & {a.split("=")[0] for a in args} else "tools"
     if name in ("docker", "docker-compose"):
         sub = args[:1]
         if sub in (["ps"], ["logs"], ["inspect"], ["images"], ["version"], ["info"]):
             return "tools"
-        if sub == ["exec"] and _own_container(args[1:]):
-            return "tools"
-        return "unseen"
+        return "tools" if sub == ["exec"] and _own_psql(args[1:]) else "unseen"
     if name in ("npm", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "poetry") and args[:1] and args[0] in (
             "install", "i", "add", "ci", "sync", "update", "upgrade", "remove", "rm", "uninstall", "link"):
         # from the lockfile only: no package named, and no option but these (`-r file`,
@@ -1358,9 +1328,17 @@ def command_category(argv: List[str], cwd: str = "") -> str:
                 "-q", "--quiet", "--frozen", "--no-progress", "--prefer-offline", "--offline"}
         frozen = not named and args[0] in ("install", "i", "ci", "sync") and all(a in safe for a in args[1:])
         return "tools" if frozen else "unseen"
-    if name in ("npm", "pnpm", "yarn") and args[:1] and args[0] in ("exec", "x", "dlx"):
-        rest = [a for a in args[1:] if a not in ("--", "-y", "--yes")]
-        return command_category(["npx"] + rest, cwd)  # fetches like npx: judged the same way
+    if name in ("npm", "pnpm", "yarn"):
+        # exec/dlx fetch and run any package; an option before the subcommand or a folder
+        # option (`--prefix`, `-C`) runs another folder's scripts
+        if not args or args[0] in ("exec", "x", "dlx") or (args[0].startswith("-") and set(args) - VERSION_HELP) \
+                or any(a.split("=")[0] in ("--prefix", "-C", "--dir", "--cwd", "--filter", "-w", "--workspace")
+                       for a in args):
+            return "unseen" if args else "tools"
+    if name == "make":
+        return "unseen" if any(a.startswith("-") for a in args) else "tools"  # -f/-C run another Makefile
+    if name in ("uv", "uvx", "poetry", "pip", "pip3"):
+        return "unseen"
     if name in _RUNTIMES:
         return "tools"
     if name in _READ_CMDS:
@@ -1368,15 +1346,27 @@ def command_category(argv: List[str], cwd: str = "") -> str:
     return "unseen"
 
 
-# The options each interpreter may carry in script mode without being unseen.
-_INTERPRETER_FLAGS = {
-    "python": {"-c", "-m", "-u", "-B", "-I", "-E", "-s", "-S", "-q", "-O", "-OO", "-"},
-    "node": {"-e", "-p", "--eval", "--print", "--no-warnings", "--enable-source-maps", "--input-type"},
-    "bun": {"-e", "-p", "--eval", "--print", "--silent", "--bun"},
-    "deno": {"-q", "--quiet"},
-    "tsx": set(), "ts-node": set(),
-}
-_INTERPRETER_FLAGS["python3"] = _INTERPRETER_FLAGS["python"]
+_BUN_SUBCOMMANDS = {"test", "run", "x", "install", "i", "add", "remove", "rm", "build", "pm", "outdated", "update",
+                    "upgrade", "audit", "init", "link", "unlink", "why", "create", "publish", "patch"}
+# bun options that load code or move the folder it runs in, attached or not
+_BUN_LOADER = re.compile(r"--(preload|require|import|config|cwd|tsconfig-override|env-file|loader)\b|-[rl](?![-\w]*=)")
+
+
+def _project_file(word: str, cwd: str, root: str) -> bool:
+    """A plain word naming an existing file inside the project (not an option, not a URL)."""
+    if not word or word.startswith("-") or re.match(r"[A-Za-z][\w+.-]*:", word):
+        return False
+    path = os.path.realpath(os.path.join(cwd or os.getcwd(), word))
+    return os.path.isfile(path) and not _outside(path, root)
+
+
+def _git_places_outside(sub: str, rest: List[str], cwd: str, root: str) -> bool:
+    words = [a for a in rest if not a.startswith("-")]
+    target = (words[1:2] if sub == "worktree" and words[:1] == ["add"] else words[:1] if sub == "init" else [])
+    if not target:
+        return False
+    given = os.path.abspath(os.path.join(cwd or os.getcwd(), os.path.expanduser(target[0])))
+    return _outside(os.path.realpath(given), root) and not _in_temp(given)
 
 
 def _inline_code(args: List[str]) -> str:
@@ -1387,19 +1377,41 @@ def _inline_code(args: List[str]) -> str:
     return ""
 
 
-def _own_container(args: List[str]) -> bool:
-    """`docker exec [opts] <container> …` into this project's own stack: the
-    container's name holds the project folder's name (`supabase_db_<folder>`)."""
+def _own_psql(args: List[str]) -> bool:
+    """`docker exec [-i] [-t] <the stack's database container> psql <listed options>`:
+    the container exactly `supabase_db_<project>` (the project_id in supabase/config.toml,
+    or the folder's name), psql with no `\\!` (which runs a shell) and no file option."""
     root = os.environ.get("CLAUDE_PROJECT_DIR", "")
     if not root:
         return False
     i = 0
-    while i < len(args) and args[i].startswith("-"):
-        i += 2 if args[i] in ("-e", "--env", "-u", "--user", "-w", "--workdir", "--env-file") else 1
-    if i >= len(args) or any(a in ("--privileged",) or a.startswith("--privileged") for a in args[:i]):
+    while i < len(args) and args[i] in ("-i", "-t", "-it", "-ti", "--interactive", "--tty"):
+        i += 1
+    if i >= len(args) or args[i].startswith("-"):
+        return False  # any other docker option (--detach-keys takes a value, -u, --privileged …)
+    names = {f"supabase_db_{os.path.basename(os.path.realpath(root))}"}
+    try:
+        m = re.search(r'^\s*project_id\s*=\s*"([\w.-]+)"', Path(root, "supabase", "config.toml").read_text(), re.M)
+        if m:
+            names.add(f"supabase_db_{m.group(1)}")
+    except OSError:
+        pass
+    if args[i] not in names or args[i + 1:i + 2] != ["psql"]:
         return False
-    folder = re.sub(r"[^a-z0-9]", "", os.path.basename(os.path.realpath(root)).lower())
-    return len(folder) >= 3 and folder in re.sub(r"[^a-z0-9]", "", args[i].lower())
+    psql = args[i + 2:]
+    valued = {"-U", "-d", "-c", "-P", "-h", "-p", "-v"}
+    k = 0
+    while k < len(psql):
+        a = psql[k]
+        if a in valued:
+            if k + 1 >= len(psql) or "\\!" in psql[k + 1] or "\\o" in psql[k + 1] or "\\copy" in psql[k + 1]:
+                return False
+            k += 2
+        elif re.fullmatch(r"-[AtXqx]+", a) or (not a.startswith("-") and k == len(psql) - 1 and re.fullmatch(r"\w+", a)):
+            k += 1
+        else:
+            return False
+    return True
 
 
 def lifted(asks: List[Tuple[str, str]], trusted: frozenset) -> List[str]:
@@ -1523,15 +1535,16 @@ def analyze_command(command: str, allowed: set, cwd: str = "", trusted: frozense
         asks.append(("zsh reads <N-M> as a glob of numbered files, not as redirects", "unseen"))
     for k, (seg, (argv, env)) in enumerate(zip(segments, parsed)):
         cat = command_category(argv, here)
-        if argv and os.path.basename(argv[0]) in ("python", "python3", "node", "bun", "deno") and "<<" in seg \
-                and _INLINE_DANGER.search(command):
-            cat = "destructive"  # code read from a heredoc body that names a delete, a process or a shell
         for v in env:
             if not argv and _shell_local(v):
                 continue  # T1055: `S=/tmp/x` alone sets a shell variable no program sees
             if not SAFE_ENV.match(v):
                 # T1055: a name the project's own tools read, before one of its tools or tests
-                stack = bool(_STACK_ENV.fullmatch(v)) and not _NEVER_ENV.fullmatch(v) and cat in ("tests", "tools")
+                # a name that points a tool elsewhere (a URL, registry, config, credentials) only with a local value
+                value = (re.search(rf"(?:^|\s){re.escape(v)}=(\S*)", seg) or [None, ""])[1].strip("'\"")
+                pointer = bool(_POINTER_ENV.search(v)) and not _LOCAL_URL.fullmatch(value)
+                stack = bool(_STACK_ENV.fullmatch(v)) and not _NEVER_ENV.fullmatch(v) and not pointer \
+                    and cat in ("tests", "tools")
                 asks.append((f"setting {v} is not on the safe environment list", cat if stack else "unseen"))
         for v in _loop_vars(seg):
             if not _loop_var_ok(v):

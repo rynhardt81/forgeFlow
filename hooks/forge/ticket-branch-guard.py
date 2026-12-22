@@ -251,25 +251,7 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     return verdict
 
 
-def _creates_pr(command: str) -> bool:
-    """T1055: the text names gh, pr and create or new; whether a command could
-    run it. Only when the line parses with no comment, no unread shell
-    string and no backtick may a mention elsewhere (a path such as
-    `skills/create-pr/`, a message) pass: then it asks for a simple command
-    whose words hold gh with pr and create or new, or gh with pr and any
-    `$` or glob (`gh pr c*` names a file called create; a jq `[0:7]` is no glob), or gh as any word but
-    the first (`env gh`, `xargs gh pr`, which can take `create` from elsewhere)."""
-    segments = _segments(command)
-    if segments is None or _unread(command) or "`" in command:
-        return True
-    for words in segments:
-        names = [posixpath.basename(w).lower() for w in words]
-        if "gh" in names[1:]:
-            return True
-        if names[:1] == ["gh"] and "pr" in names and (
-                {"create", "new"} & set(names) or any(re.search(r"[$*?{]|\[[A-Za-z!^-]+\]", w) for w in words)):
-            return True
-    return False
+_CREATE_PR_PATH = re.compile(r"[\w.-]*/create[-_]pr(?=/|\b)[\w./*-]*|[\w./-]*create[-_]pr/[\w./*-]*")
 
 
 def _inner_step(command: str) -> bool:
@@ -392,7 +374,8 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     # as a command it is `forge pr open` (decide() denies it); a mention the
     # parse cannot place (`env gh pr create`, quoted) asks.
     flat = re.sub(r"['\"\\]", "", command)
-    if re.search(r"\bgh\b.*\bpr\b.*\b(create|new)\b", flat, re.DOTALL) and _creates_pr(command):
+    # T1055: only a path component that says create-pr (`skills/create-pr/`) is no mention
+    if re.search(r"\bgh\b.*\bpr\b.*\b(create|new)\b", _CREATE_PR_PATH.sub(" ", flat), re.DOTALL):
         return _ask("gh pr create, not as a command of its own")
     # Fail closed: no guessing which segment runs git (`env git push`,
     # `xargs git push`, `bash -c '...'`). Quotes and backslashes are dropped

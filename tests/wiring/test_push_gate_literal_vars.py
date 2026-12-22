@@ -71,7 +71,8 @@ def test_build_forms_get_no_decision(repo, cmd):
     # a quoted or escaped name is the same name to the shell
     "ab=status\nprintf -v a''b %ssh pu\ngit $ab origin HEAD:main",
     "ab=status\nprintf -v a''b %ssh pu\ngit $ab --force origin HEAD:main",
-    "ab=status\nread a\\b\ngit $ab origin HEAD:main", "ab=status\nexport \"ab\"=push\ngit $ab origin main",
+    "ab=status\nread a\\b\ngit $ab origin HEAD:main",
+    "ab=status\nprintf -v $'a\\x62' %ssh pu\ngit $ab origin HEAD:main", "ab=status\nn=ab\nprintf -v \"$n\" push\ngit $ab origin main", "ab=status\nexport \"ab\"=push\ngit $ab origin main",
     "S=status\neval \"S=pu\"\"sh\"\ngit $S",
     "S=status\nsource ./vars\ngit $S",
     "false && S=status; git $S",
@@ -109,6 +110,7 @@ def test_build_forms_get_no_decision(repo, cmd):
     "env gh pr create --fill",
     "S=create; gh pr $S --fill",
     "gh pr view 1 # create",
+    "eval 'gh pr create --fill'", "sh -c 'gh pr create'", "gh alias set c 'pr create'\ngh c",
 ])
 def test_hostile_twins_still_stop(repo, cmd):
     assert decide(cmd, repo) in ("ask", "deny"), cmd

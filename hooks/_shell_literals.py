@@ -46,6 +46,11 @@ _CLOSERS = {"fi", "done", "esac", "}", "]]"}
 _CONTINUES = {"then", "else", "elif", "do", "!", "time", "builtin", "command", "exec", "noglob", "nocorrect", "-"}
 # A change to how words expand (IFS splits a value, GLOB_SUBST globs it).
 _OPTION_CHANGE = re.compile(r"\bIFS\b|\$\{?[\^=~]|\b(setopt|unsetopt|emulate|shopt)\b|\bset[ \t]+[-+]o\b")
+# T1055 review: a builtin that can set a variable anywhere in the command (its
+# name can be built by quoting, `$'…'` escapes or an expansion): no substitution
+# at all, rather than trying to spot the name.
+_SETTER_ANYWHERE = re.compile(r"\b(?:printf|print)\b[^;&|\n]*\s-[A-Za-z]*v|\b(?:read|mapfile|readarray|getopts|declare|"
+                              r"typeset|export|local|readonly|let|unset|vared|zparseopts|integer|float)\b")
 # At command position, builtins that can set a name without writing it as a
 # word (`eval "$x"`, `source f`); every other setter names it (`read S`,
 # `export S`, `let S=1`, `typeset -n r=S`), which the bare-word check finds.
@@ -71,7 +76,8 @@ def literal_vars(command: str) -> str:
     position, a zsh `${^…}`/`${=…}`/`${~…}`, an unquoted-delimiter heredoc,
     or a quote or heredoc the walk cannot close; typeset, export, read and the
     other setters name the variable, which the bare-name check finds."""
-    if "$" not in command or _OPTION_CHANGE.search(command):
+    if "$" not in command or _OPTION_CHANGE.search(command) or "$'" in command or '$"' in command \
+            or _SETTER_ANYWHERE.search(re.sub(r"['\"\\\\]", "", command)):
         return command
     values: dict[str, str] = {}
     out: list[str] = []
