@@ -24,7 +24,7 @@ Anything still listed (in practice `pr_pending`: default PR mode without `--auto
 
 Run `/simplify` (built into Claude Code) over `git diff <base>...<ref>`: the files the run touched, looking for helpers, types and validators that two tasks each wrote, copied logic, and dead code left behind. Behaviour must not change. Apply it inline (under `--orchestrate`, dispatch it to one implementer with that brief and `_shared/implementer-rules.md`).
 
-Then the full test suite must pass (run it yourself and print the output), the change gets the two-axis review (`/create-pr` Step 3.7) and ships as `refactor: simplify` through `/create-pr` (or a plain commit under `--no-pr`). Nothing to simplify → say so and move on.
+Then the full test suite must pass (run it yourself and print the output), the change gets the two-axis review (`/create-pr` Step 3.7) and ships as `refactor: simplify` through `/create-pr` (or a plain commit under `--no-pr`). It names no ticket and holds source, so `forge merge` takes it under neither flag: a person merges it, even in an `--auto-merge` run. Nothing to simplify → say so and move on.
 
 ## 2. Adversarial check
 
@@ -62,6 +62,6 @@ Use the Task tool:
 
 ## 3. Docs, once
 
-Last, run `/refresh-project-context` once over the run's diff (README, API docs, CHANGELOG Unreleased). It replaces the per-PR `/create-pr` Step 3.9, which `/run-epic` skips; changes ship like the simplify commit.
+Last, run `/refresh-project-context` once over the run's diff (README, API docs, CHANGELOG Unreleased). It replaces the per-PR `/create-pr` Step 3.9, which `/run-epic` skips. These changes, with the run's task records and agent-instruction updates (not project memory, which `--closing` refuses), ship on a `chore/run-close` branch (or `chore/run-close-<word>`), opened with `forge pr open` and no task; an `--auto-merge` run merges it with `python3 .claude/scripts/forge/forge.py merge <N> --closing --base <target>`, which takes only docs, agent instructions and the task registry and applies the same tier, review and check rules (T1064).
 
 Record the result in the halt summary: `Run close: simplify <done|nothing|pending>, adversarial <N> rules — <H> held, <B> broken → T###…, <A> ambiguous`.

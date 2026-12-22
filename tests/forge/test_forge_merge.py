@@ -83,7 +83,7 @@ def body(head: str, second: bool = False, extra: str = "") -> str:
 def run_merge(tmp_path, repo, *, head, pr_body, checks=None, state="OPEN", draft=False,
               base="main", merge_code=0, view_code=0, extra_args=(), pr="12", branch="feature/T101-x",
               title="T101: write the guide", files=None, changed=None, base_oid=None, after_state=None,
-              pre_args=(), cross=False):
+              pre_args=(), cross=False, task="T101"):
     checks = [{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}] \
         if checks is None else checks
     if files is None:  # what GitHub would list: the PR's own diff
@@ -112,7 +112,8 @@ def run_merge(tmp_path, repo, *, head, pr_body, checks=None, state="OPEN", draft
     log.write_text("")
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CLAUDE_PROJECT_DIR": str(repo),
            "FAKE_GH_SPEC": str(tmp_path / "spec.json"), "FAKE_GH_LOG": str(log)}
-    proc = subprocess.run([sys.executable, str(FORGE), *pre_args, "merge", pr, "--task", "T101", "--base", "main",
+    which = ["--task", task] if task else ["--closing"]
+    proc = subprocess.run([sys.executable, str(FORGE), *pre_args, "merge", pr, *which, "--base", "main",
                            *extra_args], cwd=repo, capture_output=True, text=True, env=env)
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     return proc, calls
@@ -564,3 +565,119 @@ def test_a_pr_from_another_repository_is_refused(tmp_path, repo):
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), cross=True)
     assert proc.returncode != 0 and "another repository" in proc.stderr
     assert not merged(calls)
+
+
+# T1064: a run's closing PR names no ticket; forge merge --closing takes it, with
+# the same tier, review and check rules, and only from its branch, only records.
+CLOSE = "chore/run-close"
+
+
+def test_a_closing_pr_merges_with_the_same_checks(tmp_path, repo):
+    change(repo, "docs/epics/E01-x/summary.md")
+    head = change(repo, "docs/tasks/registry.json", '{"epics": [], "tasks": []}\n')
+    # the registry is no doc: tier 2, so the second review is needed, as for a ticket
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), task=None, branch=CLOSE,
+                            title="chore: close the run")
+    assert proc.returncode == 1 and "Second review" in proc.stderr and not merged(calls)
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True), task=None, branch=CLOSE,
+                            title="chore: close the run")
+    assert proc.returncode == 0, proc.stderr
+    [m] = merged(calls)
+    assert m[m.index("--match-head-commit") + 1] == head
+
+
+def test_a_closing_pr_with_agent_instructions_is_tier_3_on_a_live_project(tmp_path, repo):
+    head = change(repo, "CLAUDE.md")  # tier 3 on a live project: a person merges
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True), task=None, branch=CLOSE,
+                            title="chore: close the run")
+    assert proc.returncode == 1 and not merged(calls)
+    assert "tier 3" in proc.stderr
+
+
+@pytest.mark.parametrize("path", ["src/app.ts", "supabase/migrations/0001_x.sql", "package.json",
+                                  ".github/workflows/ci.yml", "tests/helpers.ts", "tests/test_settings.py"])
+def test_a_closing_pr_that_holds_source_or_config_is_refused(tmp_path, repo, path):
+    change(repo, "docs/tasks/registry.json", '{"epics": [], "tasks": []}\n')
+    head = change(repo, path)
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True), task=None, branch=CLOSE,
+                            title="chore: close the run")
+    assert proc.returncode == 1 and not merged(calls), proc.stderr
+    assert "a closing PR holds only" in proc.stderr
+
+
+def test_a_ticket_shipped_from_a_run_close_branch_with_task_is_completed(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), branch="chore/run-close-docs",
+                            title="docs: run close (T101)")
+    assert proc.returncode == 0 and merged(calls), proc.stderr
+    assert "completed T101" in proc.stdout
+
+
+def test_a_suffixed_run_close_branch_is_accepted(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), task=None,
+                            branch="chore/run-close-docs", title="docs: close the run")
+    assert proc.returncode == 0 and merged(calls), proc.stderr
+
+
+def test_agent_instructions_merge_at_tier_2_in_a_greenfield_project(tmp_path, repo):
+    git(repo, "switch", "-q", "main")
+    change(repo, ".claude/project-stage", "greenfield\n")
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "switch", "-q", "-c", CLOSE)
+    head = change(repo, "CLAUDE.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), task=None, branch=CLOSE)
+    assert proc.returncode == 1 and "Second review" in proc.stderr and not merged(calls)
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True), task=None, branch=CLOSE)
+    assert proc.returncode == 0 and merged(calls), proc.stderr
+
+
+def test_a_ticket_the_closing_pr_names_still_raises_the_tier(tmp_path, repo):
+    reg = repo / "docs" / "tasks" / "registry.json"
+    data = json.loads(reg.read_text())
+    data["tasks"].append({"id": "T102", "epic": "E01", "name": "Fix the payment auth check", "status": "pr_pending",
+                          "category": "security"})
+    reg.write_text(json.dumps(data))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "reg")
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True), task=None, branch=CLOSE,
+                            title="chore: close the run (T102)")
+    assert proc.returncode == 1 and not merged(calls) and "tier 3" in proc.stderr, proc.stderr
+
+
+def test_a_closing_pr_completes_no_ticket(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), task=None, branch=CLOSE,
+                            title="chore: close the run (T101)")
+    assert proc.returncode == 0 and merged(calls), proc.stderr
+    assert "completed T101" not in proc.stdout and "not completing T101" in proc.stdout
+    reg = json.loads((repo / "docs" / "tasks" / "registry.json").read_text())
+    assert reg["tasks"][0]["status"] == "pr_pending"
+
+
+@pytest.mark.parametrize("branch", ["feature/T101-x", "chore/run-closed", "chore/other", "chore/run-close/x"])
+def test_closing_is_refused_from_any_other_branch(tmp_path, repo, branch):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), task=None, branch=branch,
+                            title="chore: close the run")
+    assert proc.returncode == 1 and not merged(calls)
+    assert "chore/run-close" in proc.stderr
+
+
+def test_a_closing_pr_still_needs_its_review_and_green_checks(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body="no review line\n", task=None, branch=CLOSE)
+    assert proc.returncode == 1 and not merged(calls) and "Review: clean at" in proc.stderr
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), task=None, branch=CLOSE,
+                            checks=[{"name": "test", "conclusion": "FAILURE"}])
+    assert proc.returncode == 1 and not merged(calls)
+
+
+def test_a_ticket_less_pr_is_still_refused_without_closing(tmp_path, repo):
+    proc = subprocess.run([sys.executable, str(FORGE), "merge", "12", "--base", "main"], cwd=repo,
+                          capture_output=True, text=True)
+    assert proc.returncode != 0 and "--task" in proc.stderr
+    proc = subprocess.run([sys.executable, str(FORGE), "merge", "12", "--task", "T101", "--closing", "--base",
+                           "main"], cwd=repo, capture_output=True, text=True)
+    assert proc.returncode != 0 and "not allowed with" in proc.stderr

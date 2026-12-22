@@ -163,3 +163,9 @@ def merge_tier(paths: list[str], *, category: str = "", name: str = "",
     if not source:
         return 1, "docs and tests only"
     return 2, f"source code: {len(source)} file(s), first {source[0]}"
+
+
+# T1064: what a run's closing PR may hold (forge merge --closing): the run's
+# records, never source, tests, config or anything else the merge tier reads.
+def closing_path(path: str) -> bool:
+    return bool(path == "docs/tasks/registry.json" or _DOC.search(path) or _AGENT_DOCS.search(path))
