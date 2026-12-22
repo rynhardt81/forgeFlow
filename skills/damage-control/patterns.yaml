@@ -24,6 +24,16 @@ allowedCommands:
   - rg
   - find
   - fd
+  # T1055: text filters and shell basics a build pipes through (their file
+  # operands get the generic glob, variable and zero-access checks)
+  - cut
+  - uniq
+  - nl
+  - tr
+  - date
+  - basename
+  - dirname
+  - wait
 
   # File Operations
   - cp
@@ -351,6 +361,11 @@ zeroAccessPaths:
 readOnlyPaths:
   # T1008: rules a person approved; only `forge damage-control approve` writes them
   - .claude/hooks/damage-control/approved.local.json
+  # T1055: the hooks themselves, their patterns, the owner's categories and the
+  # shell reader they import: read-only to the agent (an edit could switch any check off)
+  - .claude/hooks/damage-control/
+  - .claude/hooks/_shell_literals.py
+  - .claude/hooks/_shell_literals/
   - .claude/damage-control/   # T1008: the ask log the approvals are made from
   # System Directories
   - /etc/

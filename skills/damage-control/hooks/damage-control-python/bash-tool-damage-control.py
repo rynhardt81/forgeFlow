@@ -35,6 +35,19 @@ from typing import Tuple, List, Dict, Any, Iterator
 
 import yaml
 
+# T1055: the push gate's reading of literal `S=/path` variables, shared from
+# .claude/hooks/ (installed) or the framework's hooks/ (this skill's own copy).
+for _lib in (Path(__file__).resolve().parent.parent, Path(__file__).resolve().parents[4] / "hooks"
+             if len(Path(__file__).resolve().parents) > 4 else Path(__file__).resolve().parent):
+    if (_lib / "_shell_literals.py").is_file():
+        sys.path.append(str(_lib))  # after the standard library: a planted json.py there shadows nothing
+        break
+try:
+    from _shell_literals import literal_vars
+except Exception:  # noqa: BLE001 — without it every `$` counts, as before
+    def literal_vars(command: str) -> str:
+        return command
+
 
 # ============================================================================
 # OPERATION PATTERNS - For path protection
@@ -240,6 +253,34 @@ class ParseError(ValueError):
     pass
 
 
+# T1055: one reading of a heredoc for _scan and _literal_mask. Only plain
+# delimiters (`'EOF'`, `"EOF"`, `\EOF` quoted; `EOF` unquoted), so a body ends
+# where bash ends it (`<<E"O"F` is EOF to bash: refused). This hook stands
+# alone (it must work without hooks/_shell_literals.py), so that module keeps
+# its own copy for the push gate.
+_HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([\w.-]+)'|\"([\w.-]+)\"|\\([\w.-]+)|([\w.-]+))(?=[\s;&|()<>]|$)")
+
+
+def _heredoc_at(text: str, i: int) -> "Tuple[str, bool, bool, int] | None":
+    """At a `<<` (not `<<<`): (delimiter, quoted, strips tabs, index after it), or None."""
+    m = _HEREDOC.match(text, i)
+    if not m:
+        return None
+    quoted = m.group(5) is None
+    return (m.group(2) or m.group(3) or m.group(4) or m.group(5)), quoted, m.group(1) == "-", m.end()
+
+
+def _body_end(text: str, i: int, delim: str, tabs: bool) -> int:
+    """Index just past a heredoc body starting at i and its end line, or -1 when it never ends."""
+    while i < len(text):
+        e = text.find("\n", i)
+        e = len(text) if e < 0 else e
+        if (text[i:e].lstrip("\t") if tabs else text[i:e]) == delim:
+            return min(e + 1, len(text))
+        i = e + 1
+    return -1
+
+
 def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
     """Split a shell string into command segments (quote-, escape- and
     heredoc-aware). `(` and `)` are separators; no substitution is modelled —
@@ -251,7 +292,7 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
     buf: List[str] = []
     ops: List[str] = []
     quote = None
-    heredocs: List[str] = []
+    heredocs: List[Tuple[str, bool]] = []
     i, n = 0, len(s)
 
     def flush() -> None:
@@ -287,26 +328,21 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
             i += 1
             continue
         if s.startswith("<<", i) and not s.startswith("<<<", i):
-            m = re.match(r"<<-?\s*(['\"]?)([^\s;&|()<>'\"]+)\1", s[i:])
-            if not m:
+            found = _heredoc_at(s, i)
+            if not found:
                 raise ParseError("bad heredoc")
-            heredocs.append(m.group(2).replace("\\", ""))
-            buf.append(m.group(0))
-            i += len(m.group(0))
+            heredocs.append((found[0], found[2]))
+            buf.append(s[i:found[3]])
+            i = found[3]
             continue
         if ch == "\n":
             flush()
             ops.append(ch)
             i += 1
-            for delim in heredocs:  # skip each body up to its delimiter line
-                while True:
-                    if i >= n:
-                        raise ParseError("unterminated heredoc")
-                    e = s.find("\n", i)
-                    line = s[i:] if e == -1 else s[i:e]
-                    i = n if e == -1 else e + 1
-                    if line.strip() == delim:
-                        break
+            for delim, tabs in heredocs:  # skip each body up to its delimiter line, exactly as bash reads it
+                i = _body_end(s, i, delim, tabs)
+                if i < 0:
+                    raise ParseError("unterminated heredoc")
             heredocs = []
             continue
         # A redirect (`>&`, `&>`), not a separator — only right after a real
@@ -332,13 +368,15 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
 
 
 # A chain whose parts each run on their own: pipes, `&&`, `||` and `;` only
-# (no background `&`, `|&`, subshell or newline).
-CHAIN_OPS = {"|", "&&", "||", ";"}
+# (no background `&`, `|&` or subshell; a newline is `;`, T1055).
+CHAIN_OPS = {"|", "&&", "||", ";", "\n"}  # T1055: a line break ends a command like `;`
 
 
 def _pipeline_heads(seps: List[str]) -> "List[bool] | None":
     """For each segment, whether it starts a pipeline; None when the command
     is not a plain chain (a trailing `;` is fine)."""
+    # T1055: a line break is `;` (`;` then a newline too, and `&&` before one continues the list)
+    seps = [x.replace("\n", "") or (";" if x else "") for x in seps]
     if seps[-1] not in ("", ";") or not set(seps[1:-1]) <= CHAIN_OPS:  # a leading ( ends in a ) here
         return None
     return [k == 0 or seps[k] != "|" for k in range(len(seps) - 1)]
@@ -433,12 +471,8 @@ def _safe_sub_reason(name: str, args: List[str]) -> str:
 
 def _git_reason(args: List[str]) -> str:
     """Why this git call can run a program, or "" when it can't."""
-    i = 0
-    while i < len(args) and args[i].startswith("-"):
-        if args[i] in GIT_VALUED_GLOBALS:
-            i += 1
-        i += 1
-    globals_, sub, rest = args[:i], (args[i] if i < len(args) else None), args[i + 1:]
+    sub, rest = _git_sub(args)
+    globals_ = args[:len(args) - len(rest) - (1 if sub is not None else 0)]
     if _runs(globals_, *GIT_GLOBAL_RUNS):
         return "git -c/--config-env/--exec-path can run a program"
     if sub is None:
@@ -601,8 +635,10 @@ def _routine_reason(segment: str, cwd: str) -> str:
             target = toks[i + 1] if i + 1 < len(toks) else ""
             # A plain path only: zsh reads `>!x` as a clobber redirect to x and
             # `~HOME/x` as a named directory. `>&1` names a file `1` here, inside.
+            # T1055: the temp folder too (a build's logs), as for any other command
             if target != "/dev/null" and (not re.fullmatch(r"[\w./-]+", target)
-                                          or _outside(os.path.realpath(_resolve(target, cwd)[0]), root)):
+                                          or (_outside(os.path.realpath(_resolve(target, cwd)[0]), root)
+                                              and not _in_temp(os.path.abspath(_resolve(target, cwd)[0])))):
                 return f"a redirect to {target or 'nothing'}: only /dev/null or a plain path inside the project"
             i += 2
             continue
@@ -709,8 +745,9 @@ _SED_DELIMS = set("/|#,:@!%")
 
 
 def _sed_brackets_ok(script: str) -> bool:
-    """Every `[...]` holds only letters, digits, spaces, `_`, `-`, `^` and
-    `[:class:]` / `[.x.]` / `[=x=]` units. BSD sed reads a delimiter or `;`
+    """Every `[...]` holds no delimiter, backslash, `[` (but a `[:class:]` /
+    `[.x.]` / `[=x=]` unit) or newline (T1055: before, any punctuation asked).
+    BSD sed reads a delimiter
     inside brackets as a literal and GNU does not, so `s/[/]/;s/w /tmp/p` is
     one command with a w flag on macOS; a delimiter is one of _SED_DELIMS."""
     i, n = 0, len(script)
@@ -731,6 +768,10 @@ def _sed_brackets_ok(script: str) -> bool:
                     return False
                 i = end + 2
             elif script[i].isalnum() or script[i] in " _-^":
+                i += 1
+            elif script[i] not in _SED_DELIMS and script[i] not in "\\[\n":
+                # T1055: `[0-9;]`: punctuation that is no delimiter reads the same in
+                # both seds (an s command is split at its delimiter first)
                 i += 1
             else:
                 return False
@@ -952,7 +993,10 @@ def _in_lockfile(name: str, root: str) -> bool:
     return False
 
 
-_ARITH = re.compile(r"(^|[\s;&|(])(printf|break|continue|test|\[)(?=\s|$)")
+# T1055: at command position only (after an operator, a newline, `{`, a backtick or a
+# keyword): `bun scripts/x.ts test src` passes `test` as a word, not the builtin.
+_ARITH = re.compile(r"(^|[;&|(\n{`]|\b(?:then|do|else|elif|time|!|exec|builtin|command|nocorrect|noglob))"
+                    r"[ \t]*(?:[A-Za-z_]\w*=\S*[ \t]+)*(printf|break|continue|test|\[)(?=\s|$)")
 _ARITH_NAMES = {"printf", "break", "continue", "test", "["}
 
 
@@ -983,13 +1027,17 @@ def _mask_single(command: str) -> str:
 
 
 def _newline_reason(command: str) -> str:
-    """"" when every newline sits inside quotes (a multi-line `git commit -m`
-    message), else why it asks: an unquoted or backslash-continued newline
-    starts another line the scanner and the shell may split differently, and
-    a `#` comment can hide a quote from the scanner, so any asks."""
+    """"" for a multi-line command the scanner reads as the shell does: each
+    unquoted newline ends a command like `;` (T1055: before, any asked), and
+    _scan skips quoted heredoc bodies. Why it asks otherwise: a backslash-
+    newline joins lines, and a `#` comment can hide a quote from the scanner."""
     command = command.rstrip()  # a trailing newline starts no second command
     if "\n" not in command:
         return ""
+    # A heredoc whose delimiter is unquoted expands its body: `$(…)` there runs, and a
+    # quote there is a plain character, so no mask can show it (T1055 review)
+    if "<<" in command.replace("<<<", "") and _literal_mask(command) is None:
+        return "a heredoc with an unquoted delimiter expands its body, which the hook cannot read"
     quote, i = None, 0
     while i < len(command):
         ch = command[i]
@@ -1003,7 +1051,7 @@ def _newline_reason(command: str) -> str:
         elif ch in "'\"":
             quote = ch
         elif ch == "\n":
-            return "a newline outside quotes starts a line the hook cannot split reliably"
+            pass  # T1055: a line break separates commands like `;` (_scan reads heredoc bodies)
         elif ch == "#":  # a comment starts after a space, `;`, `|`, `>` …: any asks
             return "a # comment in a multi-line command can hide a quote from the hook"
         i += 1
@@ -1071,7 +1119,357 @@ def _forge_config_read(args: List[str]) -> bool:
     return args[:1] == ["config"] and len(rest) == 1 and bool(_FORGE_CONFIG_READ.fullmatch(rest[0]))
 
 
-def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str], str, str]:
+# ============================================================================
+# CATEGORIES (T1055)
+# ============================================================================
+
+# The owner chooses, per category, whether an ask in it still asks ("ask",
+# the default) or lets the command run ("allow"): `forge damage-control
+# categories`, from their own terminal, writes CATEGORY_FILE (read-only to the
+# agent; a refresh never touches .claude/hooks/damage-control/). Every ask is
+# tagged with the category of the command that caused it. Two tags are never
+# lifted, whatever the file says: "destructive" (deletes, kills, permission
+# changes, a write outside the project, force or history rewrites, merging or
+# deleting on GitHub) and "unseen" (what the hook cannot see: a shell, an
+# unresolved path a secret could hide behind, PATH or NODE_OPTIONS, `~user`,
+# substitutions it cannot read). A block is never lifted.
+# Kept in step with scripts/forge/damage_control_rules.py (CATEGORIES_FILE, CATEGORY_HELP): this hook stands alone.
+CATEGORY_FILE = Path(".claude") / "hooks" / "damage-control" / "categories.json"
+CATEGORIES = ("read", "write", "tests", "tools", "git", "network")
+
+
+def trusted_categories() -> frozenset:
+    """The categories the owner set to "allow" (none when unset or unreadable)."""
+    root = os.environ.get("CLAUDE_PROJECT_DIR")
+    if not root:
+        return frozenset()
+    try:
+        data = json.loads((Path(root) / CATEGORY_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return frozenset()
+    if not isinstance(data, dict):
+        return frozenset()
+    return frozenset(c for c in CATEGORIES if data.get(c) == "allow")
+
+
+_READ_CMDS = {"cat", "head", "tail", "wc", "ls", "grep", "rg", "fd", "find", "sed", "sort", "cut", "echo", "printf",
+              "test", "[", "true", "false", "pwd", "lsof", "ps", "sleep", "wait", "cd", "pushd", "popd", "uniq", "tr",
+              "basename", "dirname", "date", "diff", "jq", "stat", "file", "which", "du", "df", "tree", "realpath",
+              "readlink", "nl", "column", "comm", "paste", "break", "continue", "time"}
+_WRITE_CMDS = {"mkdir", "touch", "cp", "mv", "ln", "tee"}
+_DESTRUCTIVE_CMDS = {"rm", "rmdir", "unlink", "shred", "trash", "chmod", "chown", "chgrp", "kill", "pkill",
+                     "killall", "dd", "truncate"}
+# Test, lint and type-check tools, run directly or through bunx/npx/bun x.
+TEST_TOOLS = {"tsc", "biome", "eslint", "prettier", "vitest", "jest", "mocha", "pytest", "jscpd", "ruff", "mypy",
+              "pyright", "knip"}
+_TEST_SCRIPT = re.compile(r"(test|tests|lint|typecheck|types|check|format|e2e)([:.-][\w:.-]+)?")
+_GIT_READ = {"status", "diff", "log", "show", "rev-parse", "rev-list", "ls-files", "ls-tree", "blame", "grep",
+             "shortlog", "describe", "merge-base", "cat-file", "reflog", "range-diff", "for-each-ref", "show-ref",
+             "name-rev", "cherry", "count-objects"}
+_GIT_WRITE = {"add", "commit", "checkout", "switch", "restore", "stash", "merge", "cherry-pick", "mv", "tag",
+              "branch", "worktree", "notes", "revert", "init"}
+_GIT_NETWORK = {"fetch", "pull", "ls-remote", "clone"}
+_RUNTIMES = {"node", "python", "python3", "deno", "tsx", "ts-node", "npm", "pnpm", "yarn", "pip", "pip3", "uv",
+             "poetry", "next", "vite", "webpack", "esbuild", "rollup", "make", "bun", "bunx", "npx", "supabase"}
+# Environment names a project's own tools read (its local stack, its test
+# runner, its framework): settable before a tools or tests command.
+_STACK_ENV = re.compile(r"(SUPABASE|NEXT|NEXT_PUBLIC|VITE|PLAYWRIGHT|PW|BUN|DATABASE|POSTGRES|PG|TEST|DEBUG|PORT|"
+                        r"HOST|APP|E2E|BASE_URL|API_URL)(_\w+)?")
+_NEVER_ENV = re.compile(r"PATH|.*PATH$|NODE_OPTIONS|NODE_PATH|LD_\w+|DYLD_\w+|BASH_ENV|ENV|ZDOTDIR|SHELL|HOME|"
+                        r"IFS|PS4|PROMPT_COMMAND|GIT_\w+|\w*_proxy|\w*_PROXY|BUN_OPTIONS|BUN_INSTALL|PYTHON\w*",
+                        re.IGNORECASE)
+_POINTER_ENV = re.compile(r"URL|URI|DSN|REGISTRY|CONFIG|TOKEN|KEY|SECRET|PASSWORD|PASS|HOST|PROXY|ENDPOINT")
+_LOCAL_URL = re.compile(r"(https?://)?(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?(/\S*)?", re.IGNORECASE)
+
+
+def _git_sub(args: List[str]) -> Tuple["str | None", List[str]]:
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in GIT_VALUED_GLOBALS else 1
+    return (args[i], args[i + 1:]) if i < len(args) else (None, [])
+
+
+def _git_config_read(rest: List[str]) -> bool:
+    """A read-only `git config`: --list/-l, --get/--get-all/--get-regexp, or one
+    key, with only --local/--show-origin/--show-scope/--name-only/-z beside it."""
+    flags = [a for a in rest if a.startswith("-")]
+    plain = [a for a in rest if not a.startswith("-")]
+    readers = {"--list", "-l", "--get", "--get-all", "--get-regexp"}
+    extra = {"--local", "--show-origin", "--show-scope", "--name-only", "-z", "--null", "--includes"}
+    if not set(flags) <= readers | extra:
+        return False
+    if set(flags) & {"--list", "-l"}:
+        return not plain
+    if set(flags) & {"--get-regexp", "--get", "--get-all"}:
+        return 1 <= len(plain) <= 2 if "--get-regexp" in flags else len(plain) == 1
+    return len(plain) == 1 and "." in plain[0]
+
+
+def _package(words: List[str]) -> str:
+    """The package a bunx/npx/bun x call runs, without a version (`jscpd@5.4.3`)."""
+    for w in words:
+        if not w.startswith("-"):
+            return re.sub(r"(?<=.)@[^/]*$", "", w)
+    return ""
+
+
+def _pinned(words: List[str]) -> bool:
+    w = next((x for x in words if not x.startswith("-")), "")
+    return bool(re.fullmatch(r"(@[\w.-]+/)?[\w.-]+@\d+\.\d+\.\d+", w))
+
+
+def command_category(argv: List[str], cwd: str = "") -> str:
+    """The category an ask from this simple command belongs to (see CATEGORIES)."""
+    if not argv:
+        return "read"  # assignments and keywords only
+    name, args = os.path.basename(argv[0]), argv[1:]
+    root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or "/nonexistent")
+    if "/" in argv[0]:  # a program named by path: the project's own, or anything
+        path = os.path.realpath(os.path.join(cwd or os.getcwd(), argv[0]))
+        return "unseen" if _outside(path, root) else "tools"
+    if name in _DESTRUCTIVE_CMDS:
+        return "destructive"
+    if name in _WRITE_CMDS:
+        return "write"
+    if name in ("bun", "bunx") and any(_BUN_LOADER.match(a) for a in args):
+        return "unseen"  # a preload, config or folder from anywhere (`bun run test --preload x`)
+    if name == "git":
+        sub, rest = _git_sub(args)
+        if sub is None or sub in _GIT_READ:
+            return "git"
+        if sub == "config":
+            return "git" if _git_config_read(rest) else "unseen"
+        if sub == "init" or (sub == "worktree" and rest[:1] == ["add"]):
+            return "unseen"  # T1055 review: where it lands is not checked, so it always asks, as on main
+        if sub == "worktree":
+            if rest[:1] == ["list"]:
+                return "git"
+            return "destructive" if rest[:1] in (["remove"], ["prune"]) and (
+                _short_has(rest, "f") or _long_is(rest, "--force")) else "write"
+        if sub == "stash" and rest[:1] in (["list"], ["show"]):
+            return "git"
+        if sub == "branch":
+            if any(re.fullmatch(r"-[a-zA-Z]*[DdMmCcf][a-zA-Z]*", a) for a in rest) or any(
+                    _long_is([a], x) for a in rest if a.startswith("--") for x in ("--delete", "--move", "--copy",
+                                                                                 "--force")):
+                return "destructive"
+            return "git" if all(a.startswith("-") for a in rest) else "write"
+        if sub in _GIT_WRITE:
+            return "write"
+        if sub in _GIT_NETWORK:
+            return "network"
+        return "destructive"  # push, reset, clean, rm, gc, rebase -i … and anything unknown
+    if name == "gh":
+        # reading is network; anything that changes GitHub is outward, so destructive here
+        steps = [a for a in args if not a.startswith("-")][:2]
+        reads = steps[1:2] and steps[1] in ("view", "list", "status", "checks", "diff", "watch")
+        if any(a.startswith("--show-token") or a == "-t" for a in args):
+            return "destructive"  # prints the token
+        return "network" if reads and steps[0] != "api" or steps == ["auth", "status"] else "destructive"
+    if name in ("curl", "wget"):
+        urls = [a for a in args if not a.startswith("-") and re.match(r"(https?://|localhost|127\.|\[::1\])", a, re.I)]
+        local = bool(urls) and all(_LOCAL_URL.fullmatch(u) for u in urls)
+        sends = any(re.fullmatch(r"-[a-zA-Z]*[dFTX][a-zA-Z]*", a) or a.split("=")[0] in (
+            "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "--form", "--upload-file",
+            "--request", "--post-data", "--post-file", "--method") for a in args)
+        return "tools" if local else ("destructive" if sends else "network")
+    if name in ("ssh", "scp", "rsync", "nc", "ncat", "telnet", "ftp", "sftp"):
+        return "network"
+    if name in TEST_TOOLS:
+        return "tests"
+    if name == "bun" and args[:1] == ["test"]:
+        return "tests"
+    if name == "bun" and args[:1] == ["run"] and len(args) > 1 and _TEST_SCRIPT.fullmatch(args[1]):
+        return "tests"
+    if name in ("bunx", "npx") or (name == "bun" and args[:1] == ["x"]):
+        tool = args[1:] if name == "bun" else args
+        pkg = _package(tool)
+        root_dir = os.environ.get("CLAUDE_PROJECT_DIR", "")
+        local = bool(pkg) and root_dir and (_in_lockfile(pkg, root_dir) or os.path.isfile(
+            os.path.join(root_dir, "node_modules", ".bin", pkg.split("/")[-1])))
+        bin_name = pkg.split("/")[-1] if pkg else ""
+        if not pkg or not (local or (_pinned(tool) and bin_name in TEST_TOOLS)):
+            # fetched from the registry and run: code the project never chose (a pinned
+            # version of a known checker, `jscpd@5.4.3`, excepted)
+            return "unseen"
+        at = next(k for k, x in enumerate(tool) if not x.startswith("-"))
+        inner = command_category([bin_name] + tool[at + 1:], cwd)  # its options too (`--linked`)
+        return inner if inner in ("tests", "tools", "destructive", "network") else "unseen"
+    if name in ("node", "deno", "python", "python3", "tsx", "ts-node") or (
+            name == "bun" and args and (args[0].startswith("-") or args[0] not in _BUN_SUBCOMMANDS)):
+        # T1055 review: what an interpreter runs is lifted only in shapes listed here — a
+        # project script file as its first word (what follows is that script's own), the
+        # forge CLI, a checker module. Inline code, a stdin heredoc, any interpreter option,
+        # a URL or a file outside the project: unseen (no word list can show what code does).
+        if name.startswith("python") and args[:1] == ["-m"] and args[1:2] and args[1] in ("pytest", "mypy", "ruff"):
+            return "tests"
+        return "tools" if args and _project_file(args[0], cwd, root) else "unseen"
+    if name == "playwright":
+        return "tools" if args[:1] == ["install"] else "tests"
+    if name == "supabase":
+        # the cloud project (link, db push, --linked …) is outward: never lifted
+        cloud = {"link", "login", "logout", "projects", "orgs", "secrets", "branches", "push", "deploy", "sso",
+                 "domains", "vanity-subdomains", "network-bans", "network-restrictions", "postgres-config",
+                 "snippets", "storage", "repair", "--linked", "--db-url", "--project-ref", "--experimental",
+                 "--workdir", "--project-id", "--all"}
+        return "destructive" if cloud & {a.split("=")[0] for a in args} else "tools"
+    if name in ("docker", "docker-compose"):
+        sub = args[:1]
+        if sub in (["ps"], ["logs"], ["inspect"], ["images"], ["version"], ["info"]):
+            return "tools"
+        return "unseen"  # T1055 review: docker exec runs anything in a container; it always asks, as on main
+    if name in ("npm", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "poetry") and args[:1] and args[0] in (
+            "install", "i", "add", "ci", "sync", "update", "upgrade", "remove", "rm", "uninstall", "link"):
+        # from the lockfile only: no package named, and no option but these (`-r file`,
+        # `--index-url`, `--registry` fetch from elsewhere)
+        named = [a for a in args[1:] if not a.startswith("-")]
+        safe = {"--frozen-lockfile", "--locked", "--no-audit", "--no-fund", "--silent", "--production", "--ci",
+                "-q", "--quiet", "--frozen", "--no-progress", "--prefer-offline", "--offline"}
+        frozen = not named and args[0] in ("install", "i", "ci", "sync") and all(a in safe for a in args[1:])
+        return "tools" if frozen else "unseen"
+    if name in ("npm", "pnpm", "yarn"):
+        # exec/dlx fetch and run any package; an option before the subcommand or a folder
+        # option (`--prefix`, `-C`) runs another folder's scripts
+        if not args or args[0] in ("exec", "x", "dlx") or (args[0].startswith("-") and set(args) - VERSION_HELP) \
+                or any(a.split("=")[0] in ("--prefix", "-C", "--dir", "--cwd", "--filter", "-w", "--workspace")
+                       for a in args):
+            return "unseen" if args else "tools"
+    if name == "make":
+        return "unseen" if any(a.startswith("-") for a in args) else "tools"  # -f/-C run another Makefile
+    if name in ("uv", "uvx", "poetry", "pip", "pip3"):
+        return "unseen"
+    if name in _RUNTIMES:
+        return "tools"
+    if name in _READ_CMDS:
+        return "read"
+    return "unseen"
+
+
+_BUN_SUBCOMMANDS = {"test", "run", "x", "install", "i", "add", "remove", "rm", "build", "pm", "outdated", "update",
+                    "upgrade", "audit", "init", "link", "unlink", "why", "create", "publish", "patch"}
+# bun options that load code or move the folder it runs in, attached or not
+_BUN_LOADER = re.compile(r"--(preload|require|import|config|cwd|tsconfig-override|env-file|loader)\b|-[rl](?![-\w]*=)")
+
+
+def _project_file(word: str, cwd: str, root: str) -> bool:
+    """A plain word naming an existing file inside the project (not an option, not a URL)."""
+    if not word or word.startswith("-") or re.match(r"[A-Za-z][\w+.-]*:", word):
+        return False
+    path = os.path.realpath(os.path.join(cwd or os.getcwd(), word))
+    return os.path.isfile(path) and not _outside(path, root)
+
+
+def _inline_code(args: List[str]) -> str:
+    """The code an interpreter runs from its own arguments (`-e`, `-c`, `--eval`, `-p`), or ""."""
+    for i, a in enumerate(args[:-1]):
+        if a in ("-e", "-c", "--eval", "-p", "--print", "eval"):
+            return args[i + 1]
+    return ""
+
+
+# T1055 review: a category lifts only the routine reasons listed for it. Every
+# other ask (an option that writes, a folder flag, a fetch, a script given extra
+# arguments, a pipe into something that reads files, any write) encodes a
+# specific danger and stays, whatever the owner chose.
+_LIFTABLE = {
+    "read": re.compile(r"^cd \S+ enters or sits above a protected path$|^brace expansion: "),
+    "git": re.compile(r"^git (config|ls-tree|for-each-ref|show-ref|name-rev|cherry|count-objects) is not on the "
+                      r"safe subcommand list$"),
+    "tests": re.compile(r"^(bun|bunx|npx) runs unprompted only at the head of a pipeline|^setting \w+ is not on the "
+                        r"safe environment list$"),
+    "tools": re.compile(r"^(bun|bunx|npx|supabase) runs unprompted only at the head of a pipeline|^setting \w+ is not "
+                        r"on the safe environment list$"),
+    # T1055 re-review: gh reads, programs run by path, interpreter runs (a project script
+    # included), lockfile packages beyond the named few and the database CLI's other
+    # forms are no longer lifted: each opened a bypass
+}
+
+
+def lifted(asks: List[Tuple[str, str]], trusted: frozenset) -> List[str]:
+    """The reasons that still ask: each whose category is not trusted, or is
+    trusted but the reason is not one that category lifts (_LIFTABLE)."""
+    def lifts(reason: str, category: str) -> bool:
+        parts = category.split("+")
+        return all(c in trusted and c in _LIFTABLE and _LIFTABLE[c].search(reason) for c in parts) or (
+            len(parts) > 1 and all(c in trusted for c in parts) and _LIFTABLE["read"].search(reason))
+    return [r for r, c in asks if not lifts(r, c)]
+
+
+def _shell_local(name: str) -> bool:
+    """A name whose plain assignment changes no program's environment and no
+    shell behaviour: not exported here, not PATH/IFS/HOME/… or a zsh special."""
+    try:
+        from _shell_literals import _SHELL_NAMES as shell_names
+    except Exception:  # noqa: BLE001
+        return False
+    return name not in os.environ and not _NEVER_ENV.fullmatch(name) and name not in shell_names \
+        and not re.fullmatch(r"[A-Z_]*(PATH|OPTS|OPTIONS|ENV|RC|PS\d|PROMPT\w*|HIST\w*|TMOUT|FIGNORE|MAIL\w*)", name)
+
+
+def _filters_after(k: int, segments: List[str], parsed: list, seps: List[str]) -> bool:
+    """Every part piped after segment k (up to the next non-pipe operator) is a plain text filter."""
+    j = k + 1
+    while j < len(segments) and seps[j].replace("\n", "") in ("|", "|&"):
+        if seps[j] == "|&" or not _pipe_filter(segments[j], parsed[j][0]):
+            return False
+        j += 1
+    return True
+
+
+def _routine_category(why: str, cat: str) -> str:
+    """A routine step's ask is its command's category, but for what reaches
+    past the project or what the hook cannot see in it."""
+    if why.startswith("a redirect to "):
+        target = why[len("a redirect to "):].split(":", 1)[0]
+        return "write" if _in_temp(target) else "destructive"
+    if why.startswith(("a routine step run from outside", "a variable", "a glob", "a quoted", "input redirection",
+                       "no project folder", "could not parse")):
+        return "unseen"
+    return cat
+
+
+def _temp_roots() -> Tuple[str, ...]:
+    """The temp folders: the system ones and this session's TMPDIR."""
+    return _TEMP_ROOTS + (os.path.realpath(os.environ.get("TMPDIR") or "/tmp") + "/",)
+
+
+def _in_temp(path: str) -> bool:
+    """A path in the temp folder (where a build keeps logs and review copies), not a link."""
+    if not path.startswith("/"):
+        return False
+    real = os.path.realpath(path)
+    temps = _temp_roots()
+    root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or "/nonexistent") + "/"
+    return (real + "/").startswith(temps) and not root.startswith(temps) and not os.path.islink(path)
+
+
+def _curl_status_only(args: List[str]) -> bool:
+    """curl's only writing options are `-o /dev/null` and a `-w` format that
+    prints to stdout (no `%output{…}` or `%{stderr}` file switch, no `@file`)."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        value = None
+        if a in ("-o", "--output", "-w", "--write-out"):
+            value = args[i + 1] if i + 1 < len(args) else ""
+            i += 1
+        elif re.fullmatch(r"-[a-zA-Z]*[ow]", a) and not a.startswith("--"):
+            value = args[i + 1] if i + 1 < len(args) else ""
+            i += 1
+            a = "-" + a[-1]
+        elif _runs([a], *TOOL_RUNS["curl"]):
+            return False  # any other writing option
+        if value is not None:
+            if a in ("-o", "--output") and value != "/dev/null":
+                return False
+            if a in ("-w", "--write-out") and (value.startswith("@") or re.search(r"%(output|\{stderr)", value)):
+                return False
+        i += 1
+    return True
+
+
+def analyze_command(command: str, allowed: set, cwd: str = "", trusted: frozenset = frozenset()
+                    ) -> Tuple[List[str], str, str]:
     """Returns (names, verdict, reason); verdict is "allow", "ask" or "block".
 
     "allow" only when every command is allowlisted and simple.
@@ -1106,21 +1504,36 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
     # `\printf`) runs the same builtin (T1016).
     arith = _ARITH.search(_mask_quotes(command)) or any(
         argv and os.path.basename(argv[0]) in _ARITH_NAMES for argv, _env in parsed)
-    literal = command if arith else _mask_single(command)
-    asks: List[str] = [f"{h!r} can run code the hook cannot check" for h in HIDDEN_CODE
-                       if (h in command if h == "$'" else h in literal)]
+    # quoted heredoc bodies are literal too; with a heredoc the mask cannot read, everything counts
+    mask = _literal_mask(command)
+    literal = command if arith or (mask is None and "<<" in command) else (mask or _mask_single(command))
+    # T1055: each ask is (reason, category); `trusted` lifts those whose
+    # category the owner set to allow (never "destructive" or "unseen").
+    asks: List[Tuple[str, str]] = [(f"{h!r} can run code the hook cannot check", "unseen") for h in HIDDEN_CODE
+                                   if (h in command if h == "$'" else h in literal)]
     newline = _newline_reason(command)
     if newline:
-        asks.append(newline)
+        asks.append((newline, "unseen"))
     if _GLOB_SUBST.search(command):
-        asks.append("zsh ${~…} turns on glob substitution, which can run code")
+        asks.append(("zsh ${~…} turns on glob substitution, which can run code", "unseen"))
     if _ZSH_RANGE.search(_mask_quotes(command)):
-        asks.append("zsh reads <N-M> as a glob of numbered files, not as redirects")
+        asks.append(("zsh reads <N-M> as a glob of numbered files, not as redirects", "unseen"))
     for k, (seg, (argv, env)) in enumerate(zip(segments, parsed)):
-        asks += [f"setting {v} is not on the safe environment list" for v in env if not SAFE_ENV.match(v)]
+        cat = command_category(argv, here)
+        for v in env:
+            if not argv and _shell_local(v):
+                continue  # T1055: `S=/tmp/x` alone sets a shell variable no program sees
+            if not SAFE_ENV.match(v):
+                # T1055: a name the project's own tools read, before one of its tools or tests
+                # a name that points a tool elsewhere (a URL, registry, config, credentials) only with a local value
+                value = (re.search(rf"(?:^|\s){re.escape(v)}=(\S*)", seg) or [None, ""])[1].strip("'\"")
+                pointer = bool(_POINTER_ENV.search(v)) and not _LOCAL_URL.fullmatch(value)
+                stack = bool(_STACK_ENV.fullmatch(v)) and not _NEVER_ENV.fullmatch(v) and not pointer \
+                    and cat in ("tests", "tools")
+                asks.append((f"setting {v} is not on the safe environment list", cat if stack else "unseen"))
         for v in _loop_vars(seg):
             if not _loop_var_ok(v):
-                asks.append(f"a loop that sets {v}: only a short lowercase name not already set")
+                asks.append((f"a loop that sets {v}: only a short lowercase name not already set", "unseen"))
         if not argv:
             continue
         name = os.path.basename(argv[0])
@@ -1130,47 +1543,55 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
         args = argv[1:]
         runner_sub = RUNNER_SUBCOMMANDS.get(name, set()).intersection(args)
         if "/" in argv[0]:
-            asks.append(f"{argv[0]} runs a file by path, not the allowlisted command")
+            asks.append((f"{argv[0]} runs a file by path, not the allowlisted command", cat))
         elif name in ROUTINE or (name == "bun" and args[:1] in (["run"], ["x"])):
             why = (_routine_reason(seg, here) if placed(k)
                    else f"{name} runs unprompted only at the head of a pipeline into "
                         f"{', '.join(sorted(PIPE_FILTERS))}, in a chain of ;, &&, || with no cd before it")
             if why:
-                asks.append(why)
+                tag = _routine_category(why, cat)
+                if not placed(k) and not _filters_after(k, segments, parsed, seps):
+                    tag = "unseen"  # piped into something other than a plain text filter
+                elif not placed(k):
+                    inner = _routine_reason(seg, here)  # the shape around it is the only reason: its own form still counts
+                    if inner:
+                        why, tag = inner, _routine_category(inner, cat)
+                asks.append((why, tag))
         elif name in CODE_RUNNERS and not (placed(k) and all(_writes_nothing(segments[j], parsed[j][0])
                                                             or j in rooted for j in range(k))
                                            and _exact_forge_cli(seg, here)):
-            asks.append(f"{name} runs code the hook cannot check")
+            asks.append((f"{name} runs code the hook cannot check", cat))
         elif runner_sub:
-            asks.append(f"{name} {sorted(runner_sub)[0]} runs code the hook cannot check")
+            asks.append((f"{name} {sorted(runner_sub)[0]} runs code the hook cannot check", cat))
         elif name in SAFE_SUBCOMMANDS:
             reason = _safe_sub_reason(name, args)
             if reason:
-                asks.append(reason)
+                asks.append((reason, cat))
         if name in ("sed", "sort", "printf") and _expands(seg):
-            asks.append(f"a variable in {name}: its value can be a script or an option the hook cannot see")
+            asks.append((f"a variable in {name}: its value can be a script or an option the hook cannot see", "unseen"))
         # Any glob: its matches can be named like options (`-v`, `-o`), and a
         # hook-side expansion would differ from zsh's (`[^…]`, an earlier cd).
         if name in ("sed", "sort", "printf") and _globbed_words(seg):
-            asks.append(f"a glob in {name} can expand to a file named like an option (`-v`, `-o`)")
+            asks.append((f"a glob in {name} can expand to a file named like an option (`-v`, `-o`)", "unseen"))
         if name == "sort" and not _sort_ok(args):
-            asks.append("a sort option not on the safe list (-o writes a file, --files0-from reads a list of them)")
+            asks.append(("a sort option not on the safe list (-o writes a file, --files0-from reads a list of them)",
+                         "unseen"))
         if name == "sed":
             parts = _sed_parts(args)
             if parts["in_place"]:
                 return names, "block", "sed -i edits files in place (use the Edit tool)"
             if parts["why"]:
-                asks.append(parts["why"])
+                asks.append((parts["why"], "unseen"))
         if name == "find" and FIND_RUNS.intersection(args):
-            asks.append("find -exec/-delete runs or deletes beyond the allowlist")
-        if name in TOOL_RUNS and _runs(args, *TOOL_RUNS[name]):
-            asks.append(f"this {name} option runs a program")
+            asks.append(("find -exec/-delete runs or deletes beyond the allowlist", "destructive"))
+        if name in TOOL_RUNS and _runs(args, *TOOL_RUNS[name]) and not (name == "curl" and _curl_status_only(args)):
+            asks.append((f"this {name} option runs a program", "unseen"))
         if name == "git" and not _forge_config_read(args):
             reason = _git_reason(args)
             if reason:
-                asks.append(reason)
+                asks.append((reason, cat if "not on the safe subcommand list" in reason else "unseen"))
         if name in ("break", "continue") and any(not a.isdigit() for a in args):
-            asks.append(f"{name} takes only a loop count here (zsh evaluates its argument as arithmetic)")
+            asks.append((f"{name} takes only a loop count here (zsh evaluates its argument as arithmetic)", "unseen"))
         if name in ("cd", "pushd", "popd"):
             # Only a plain `cd <project root>` keeps the checks' folder known.
             # An absolute or ./ ../ path (a name, even `.claude`, can follow
@@ -1190,7 +1611,8 @@ def analyze_command(command: str, allowed: set, cwd: str = "") -> Tuple[List[str
 
     if not names:
         return [], "block", "Could not parse command for security validation"
-    return names, ("ask" if asks else "allow"), (asks[0] if asks else "")
+    still = lifted(asks, trusted)
+    return names, ("ask" if still else "allow"), (still[0] if still else "")
 
 
 
@@ -2054,8 +2476,10 @@ def _own_worktree(target: str, root: str) -> bool:
         return False
 
 
-def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
-    """("block" | "ask" | "", reason) from the parsed path rules."""
+def _path_verdict(command: str, config: Dict[str, Any], trusted: frozenset = frozenset()) -> Tuple[str, str]:
+    """("block" | "ask" | "", reason) from the parsed path rules. T1055: each
+    ask is tagged with a category; `trusted` lifts the owner's ("read" for a
+    cd into a protected folder that only reads, …), never "destructive" or "unseen"."""
     zero = config.get("zeroAccessPaths", [])
     read_only = config.get("readOnlyPaths", [])
     no_delete = config.get("noDeletePaths", [])
@@ -2066,7 +2490,10 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
     cwd = os.path.realpath(os.getcwd())
     # An ask is remembered, never returned early: a later segment (or a later
     # check in the same one) that blocks must still block.
-    asked = ""
+    noted: List[Tuple[str, str]] = []
+
+    def note(reason: str, category: str = "unseen") -> None:
+        noted.append((reason, category))
     # Names the command sets itself: the hook's own value of them is stale.
     loop = set(re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\b", command))
     assigned = set(_ASSIGNED.findall(command)) | loop
@@ -2077,35 +2504,46 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
     plain = re.compile(r"""[A-Za-z_]\w*:?[-=+?](?:"[^"'`$\\]*"|'[^'"]*')""")
     if any(("'" in body or '"' in body) and not plain.fullmatch(body)
            for body in re.findall(r"\$\{([^}]*)\}", command)):
-        asked = "a quote inside ${…}: bash and zsh split the command differently there"
+        note("a quote inside ${…}: bash and zsh split the command differently there")
     try:
         segments = _scan(command)
     except ValueError:
         return "block", "Could not parse command for path validation"
-    for seg in segments:
+    try:
+        cats = [command_category(_argv(seg)[0], cwd) for seg in segments]
+    except ValueError:
+        return "block", "Could not parse command for path validation"
+    for k, seg in enumerate(segments):
         try:
             words, redirects = _tokens(seg)
         except ValueError:
             return "block", "Could not parse command for path validation"
+        cat = cats[k]
         reads = [t for op, t in redirects if not _is_write_redirect(op)]
         writes = [t for op, t in redirects if _is_write_redirect(op)]
         if _unquoted_brace(seg):
-            asked = asked or "brace expansion: the hook cannot see the paths it makes"
+            # T1055: a reader's plain `{a,b}` list, each word written out and checked as an operand
+            spelled = _brace_words(seg) if cat == "read" else None
+            if spelled is not None:
+                hit = _hit(spelled, zero, cwd, root, expand=True)
+                if hit:
+                    return "block", f"Blocked: zero-access path {hit}"
+            note("brace expansion: the hook cannot see the paths it makes", "read" if spelled is not None else "unseen")
         # `~NAME` is another user's home or, in zsh, a named directory
         # (`~HOME/.zshrc` is the home folder's); `~+`/`~-` are $PWD/$OLDPWD.
         # The path rules resolve none of them, so any unquoted one asks (T1001).
         if re.search(r"(^|[\s<>&])Q*~[^/\s]", _mask_quotes(seg)):  # Q*: zsh's ""~HOME
-            asked = asked or "~NAME, ~user, ~+ or ~- expansion: the hook cannot see the path"
+            note("~NAME, ~user, ~+ or ~- expansion: the hook cannot see the path")
         # T1009: zsh turns an unquoted `=name` into the path of the program
         # `name` (`rm =gh`, `> =git` hit the installed binary).
         if re.search(r"(^|[\s<>&|;(])Q*=[A-Za-z_]", _mask_quotes(seg)):  # Q*: zsh's ""=gh
-            asked = asked or "zsh =name expansion: it names an installed program's path"
+            note("zsh =name expansion: it names an installed program's path")
         if any("$" in w or _is_glob(w) for w in writes):
-            asked = asked or "a redirect target uses a variable or glob the hook cannot resolve"
+            note("a redirect target uses a variable or glob the hook cannot resolve")
         for target in reads:
             why = _unresolved(target, cwd, root, assigned)
             if why:
-                asked = asked or f"input redirect {target}: {why}"
+                note(f"input redirect {target}: {why}")
         # Glob every word against the disk, except for the search tools, whose
         # non-operand words are patterns (their file operands are globbed below).
         head = os.path.basename(words[0]) if words else ""
@@ -2116,12 +2554,25 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         hit = _hit(writes, read_only + no_delete, cwd, root)
         if hit:
             return "block", f"Blocked: write to protected path {hit}"
+        # T1055: a redirect that writes outside the project: the temp folder is
+        # the owner's "write" category, anywhere else destructive (before, only
+        # the newline rule stopped `cat > ~/x <<'EOF'`; `echo x > ~/x` passed).
+        for t in writes:
+            if t.startswith("/dev/") or re.fullmatch(r"\d+|-", t) or "$" in t or _is_glob(t):
+                continue  # /dev/null, an fd (`>&2`), or already asked above
+            resolved = _resolve(t, cwd)
+            if not resolved:
+                note(f"a redirect to {t or 'nothing'}: the hook cannot resolve it")
+                continue
+            given = os.path.abspath(resolved[0])
+            if _outside(os.path.realpath(given), root) and not _in_temp(given):
+                note(f"a redirect to {t}: writes outside the project", "destructive")  # the temp folder is scratch
         if not words:
             continue
         name, args = os.path.basename(words[0]), words[1:]
         if name in ("sed", "sort", "printf") and any(
                 t != "/dev/null" and _outside(os.path.realpath(_resolve(t, cwd)[0]), root) for t in writes):
-            asked = asked or f"{name} writes a file outside the project"
+            note(f"{name} writes a file outside the project", "destructive")
         # echo reads no file; git's arguments are mostly messages and refs
         # (`-m 'use $HOME'`), so only its path-taking ones are checked.
         if name in PATH_READERS - {"echo", "git"}:
@@ -2140,7 +2591,7 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             for a in folders:
                 path = os.path.realpath(_resolve(a, cwd)[0])
                 if "--no-index" in args or not top or _outside(path, top):
-                    asked = asked or f"git diff {a}: diffing a folder prints every file in it"
+                    note(f"git diff {a}: diffing a folder prints every file in it")
         else:
             operands = []
             # T989: any other tool's file operands still get the glob and
@@ -2148,51 +2599,56 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             # echo, printf and test open no file; a bare `$` (a regex end) is no variable.
             if head not in _SEARCH and head not in {"find", "printf"} | _NO_WRITE:
                 # A loop's values are checked in its own `for` segment.
-                for a in (x for x in args if not x.startswith("-") and (_is_glob(x) or (
+                code = _inline_code(args) if head in ("node", "bun", "deno", "python", "python3") else None
+                for a in (x for x in args if x is not code and not x.startswith("-") and (_is_glob(x) or (
                         _VAR_REF.search(x) and not set(_VAR_REF.findall(x)) <= loop))):
                     why = _unresolved(a, cwd, root, assigned)
                     if why:
-                        asked = asked or f"{name} {a}: {why}, so the zero-access rules cannot see what it names"
+                        note(f"{name} {a}: {why}, so the zero-access rules cannot see what it names")
                         break
         for a in operands:
             why = _unresolved(a, cwd, root, assigned)
             if why:
-                asked = asked or f"{name} {a}: {why}, so the zero-access rules cannot see what it reads"
+                note(f"{name} {a}: {why}, so the zero-access rules cannot see what it reads")
         hit = _hit(operands + reads, zero, cwd, root, expand=True)
         if hit:
             return "block", f"Blocked: zero-access path {hit}"
-        if name in ("grep", "rg") and not asked:
-            asked = _folder_read(name, args, operands, cwd, root, zero)
+        if name in ("grep", "rg"):
+            why = _folder_read(name, args, operands, cwd, root, zero)
+            if why:
+                note(why)
         if name == "cd":
             targets = [a for a in args if not a.startswith("-") or a == "-"]
             target = targets[0] if targets else "~"
             if target in ("-", "") or "$" in target or _is_glob(target):
-                asked = asked or f"cd {target}: the hook cannot tell where that goes"
+                note(f"cd {target}: the hook cannot tell where that goes")
                 continue
             dest = _resolve(target, cwd)[0]
             # T1023: a worktree of this repo is the project too (a --parallel
             # ticket's folder); the push gate allows the same cd.
             if _outside(dest, root) and not _own_worktree(target, root):
-                asked = asked or f"cd {target} leaves the project, so later paths skip the path rules"
+                note(f"cd {target} leaves the project, so later paths skip the path rules", "destructive")
             rel = os.path.relpath(dest, root)
             nested = [r.rstrip("/") for r in protected if "/" in r.rstrip("/") and not os.path.isabs(r)
                       and not r.startswith("~")]
             if _hit([target], protected, cwd, root) or any(n.startswith(rel + "/") for n in nested if rel != "."):
-                asked = asked or f"cd {target} enters or sits above a protected path"
+                # T1055: harmless when every later command only reads, or runs
+                # the project's own tests and tools: their category decides
+                later = set(cats[k + 1:]) - {"read", "git"}
+                tag = "+".join(sorted(later | {"read"})) if later <= {"tests", "tools"} else "destructive"
+                note(f"cd {target} enters or sits above a protected path", tag)
             cwd = dest
             continue
         sub, sub_args = name, args
         if name == "git":
-            i = 0
-            while i < len(args) and args[i].startswith("-"):
-                i += 2 if args[i] in GIT_VALUED_GLOBALS else 1
-            sub, sub_args = ("git " + args[i], args[i + 1:]) if i < len(args) else ("git", [])
+            git_sub, git_rest = _git_sub(args)
+            sub, sub_args = ("git " + git_sub, git_rest) if git_sub is not None else ("git", [])
         if sub in PATH_WRITERS and any("$" in a or _is_glob(a) for a in sub_args):
-            asked = asked or f"{sub} with a variable or glob: the hook cannot see what it expands to"
+            note(f"{sub} with a variable or glob: the hook cannot see what it expands to")
         if sub in ("git rm", "git mv") and (any(a.startswith(":") for a in sub_args)
                                             or _long_is(sub_args, "--pathspec-from-file")
                                             or _long_is(sub_args, "--pathspec-file-nul")):
-            asked = asked or "git pathspec magic or --pathspec-from-file can name protected paths"
+            note("git pathspec magic or --pathspec-from-file can name protected paths")
         if sub == "rm":
             if _short_has(sub_args, "rRf") or _long_is(sub_args, "--recursive") or _long_is(sub_args, "--force"):
                 return "block", "Blocked: rm with recursive or force flags"
@@ -2208,12 +2664,12 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
         numeric = name != "printf" or "$" in fmt or bool(re.search(r"%[-+ #0-9.*]*[diouxXeEfFgGaAc]", fmt))
         if name in ("printf", "test", "[", "[[") and numeric and any(_ASSIGN.match(a) or re.match(
                 r"[A-Za-z_]\w*(\[[^\]]*\])?\s*([-+*/%&|^]|<<|>>|\*\*)=", a) for a in args[1:]):
-            asked = asked or f"{name} with an assignment-shaped operand: zsh evaluates it as arithmetic"
+            note(f"{name} with an assignment-shaped operand: zsh evaluates it as arithmetic")
         # T1014: deleting a path outside the project asks (rm, rmdir, unlink,
         # shred, trash, and mv's sources: the move deletes them there). Temp folders are scratch space, unless
         # the project itself sits in one.
         if sub in _DELETERS:
-            temps = _TEMP_ROOTS + (os.path.realpath(os.environ.get("TMPDIR") or "/tmp") + "/",)
+            temps = _temp_roots()
             given_ops = [x for i, x in enumerate(sub_args) if not x.startswith("-")
                          and (i == 0 or sub_args[i - 1] not in ("-t", "--target-directory"))]
             moved_to = any(x in ("-t", "--target-directory") or x.startswith(("--target-directory=", "-t"))
@@ -2223,7 +2679,7 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
                 path = os.path.join(os.path.realpath(os.path.dirname(given)), os.path.basename(given))
                 scratch = (path + "/").startswith(temps) and not (root + "/").startswith(temps)
                 if _outside(path, root) and not scratch:
-                    asked = asked or f"{sub} {a}: outside the project"
+                    note(f"{sub} {a}: outside the project", "destructive")
                     break
         # T1010: a hard link to a protected file writes through to it.
         if sub == "cp" and (_short_has(sub_args, "l") or _long_is(sub_args, "--link")):
@@ -2240,14 +2696,57 @@ def _path_verdict(command: str, config: Dict[str, Any]) -> Tuple[str, str]:
             if hit:
                 return "block", f"Blocked: cp over protected path {hit}"
         if sub == "git rm" and (_short_has(sub_args, "rf") or _long_is(sub_args, "--force")):
-            asked = asked or "git rm -r/-f removes more than one file"
+            note("git rm -r/-f removes more than one file", "destructive")
         if sub == "git reset" and _long_is(sub_args, "--hard"):
             return "block", "Blocked: git reset --hard (use --soft or stash)"
         if name not in PATH_READERS:
             hit = _hit(args, ro_named, cwd, root)
             if hit:
-                asked = asked or f"{name} names the read-only path {hit}"
-    return ("ask", asked) if asked else ("", "")
+                note(f"{name} names the read-only path {hit}", "destructive")
+        # T1055: a write outside the project (cp, mv, touch, mkdir, ln, install): only the temp folder
+        if sub in ("cp", "mv", "touch", "mkdir", "ln", "install"):
+            ops = [x for x in sub_args if not x.startswith("-")]
+            target_dir = next((sub_args[i + 1] for i, x in enumerate(sub_args[:-1]) if x in ("-t", "--target-directory")),
+                              None)
+            dests = [target_dir] if target_dir else (ops if sub in ("touch", "mkdir") else ops[-1:])
+            for d in dests:
+                resolved = _resolve(d, cwd) or [""]
+                path = os.path.realpath(resolved[0] or "/")
+                if not resolved[0] or (_outside(path, root) and not _in_temp(os.path.abspath(resolved[0]))):
+                    note(f"{sub} {d}: writes outside the project", "destructive")
+                    break
+        # T1055: `git -C <folder>` runs git there, with that folder's own config
+        # (core.fsmonitor, a pager, hooks): only the project and its worktrees.
+        if name == "git":
+            chdirs = [args[i + 1] for i, x in enumerate(args[:-1]) if x == "-C"]
+            place = cwd
+            for d in chdirs:
+                place = os.path.normpath((_resolve(d, place) or ["/"])[0])
+                if _outside(os.path.realpath(place), root) and not _own_worktree(place, root):
+                    note(f"git -C {d}: a folder outside the project runs its own git config", "destructive")
+                    break
+        # T1055: a test or build tool given a config, plugin or project outside
+        # the project runs that file: any path word outside it asks.
+        tool_words = words[1:]
+        if name in ("bunx", "npx") or (name == "bun" and args[:1] == ["x"]):
+            tool_words = [x for x in (args[1:] if name == "bun" else args)]
+            tool_name = os.path.basename(_package(tool_words))
+            tool_words = tool_words[1:]
+        elif name == "bun" and args[:1] == ["test"]:
+            tool_name, tool_words = "bun test", args[1:]
+        else:
+            tool_name = name
+        if tool_name in TEST_TOOLS | {"vite", "webpack", "esbuild", "rollup", "next", "playwright", "bun test"}:
+            for w in tool_words:
+                value = w.split("=", 1)[1] if w.startswith("-") and "=" in w else w
+                if "/" in value or value.startswith(("~", ".")):
+                    path = os.path.realpath((_resolve(value, cwd) or ["/"])[0])
+                    if _outside(path, root):
+                        note(f"{tool_name} {value}: a file outside the project would run as its config or code",
+                             "unseen")
+                        break
+    still = lifted(noted, trusted)
+    return ("ask", still[0]) if still else ("", "")
 
 
 # ============================================================================
@@ -2576,7 +3075,205 @@ def _approved(command: str, reason: str, cwd: str, root: str) -> bool:
 # MAIN COMMAND CHECKER
 # ============================================================================
 
-def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[bool, bool, str]:
+def _brace_words(segment: str) -> "List[str] | None":
+    """T1055: the words a plain `{a,b}` list in the segment spells, or None
+    when a brace is nested, holds a `$` or backtick, or a word has two."""
+    try:
+        words = shlex.split(segment)
+    except ValueError:
+        return None
+    out: List[str] = []
+    for w in words:
+        m = re.fullmatch(r"([^{}]*)\{([^{}$`]*,[^{}$`]*)\}([^{}]*)", w)
+        if "{" in w and not m:
+            return None
+        out += [m.group(1) + x + m.group(3) for x in m.group(2).split(",")] if m else []
+    return out
+
+
+_LOOP = re.compile(r"(?:^|[;&|\n(]|\bdo|\bthen)[ \t]*for[ \t]+([a-z][a-z0-9_]{0,15})[ \t]+in[ \t]+([^;\n`$()<>|&]*?)[ \t]*[;\n]"
+                   r"[ \t\n]*do\b")
+
+
+def _loop_variants(command: str) -> "List[str] | None":
+    """T1055: `for f in a b; do cat -n $f; done`, judged once per value: the
+    command with each `$f`/`${f}` written as that value. Only one loop, its
+    name a short lowercase one that is set nowhere else (no `f=`, `read f`, a
+    second loop), its values plain words (globs too: the readers glob them),
+    at most 50. None when there is no such loop."""
+    loops = list(_LOOP.finditer(command))
+    if len(loops) != 1 or len(re.findall(r"\bfor\b", _mask_quotes(command))) != 1:
+        return None
+    name, values = loops[0].group(1), loops[0].group(2).split()
+    try:
+        from _shell_literals import _SHELL_NAMES as shell_names
+    except Exception:  # noqa: BLE001
+        return None
+    if name in shell_names:  # zsh sets `match`, `reply`, … itself (`[[ =~ ]]`, `read`)
+        return None
+    if not values or len(values) > 50 or not _loop_var_ok(name) or any(
+            not re.fullmatch(r"[\w./@%+,:*?\[\]-]+", v) for v in values):
+        return None
+    if not re.search(rf"\$\{{{name}\}}|\${name}(?![\w])", command):
+        return None  # nothing to write in (a variant of its own, or a loop that never uses its name)
+    rest = command[:loops[0].start(1)] + command[loops[0].end(1):]
+    if re.search(rf"(?<![\w$.{{/-]){name}(?![\w])", re.sub(rf"\$\{{{name}\}}|\${name}(?![\w])", "", rest)):
+        return None
+    if re.search(rf"\$\{{{name}[^}}]|\${name}[:\[(]", command):
+        return None  # a modifier, subscript or default changes the value
+    mask = _literal_mask(command)
+    if mask is None:
+        return None
+    uses = [m.span() for m in re.finditer(rf"\$\{{{name}\}}|\${name}(?![\w])", mask)]
+    if not uses:
+        return None
+
+    def spelled(v: str) -> str:
+        out, last = [], 0
+        for a, b in uses:
+            out += [command[last:a], v]
+            last = b
+        return "".join(out) + command[last:]
+    return [spelled(v) for v in values]
+
+
+def _literal_mask(command: str) -> "str | None":
+    """T1055: the command, same length, with literal text blanked (`\\0`):
+    single-quoted strings and quoted-delimiter heredoc bodies, where `$`,
+    backticks and `$(` run nothing. None when a heredoc's delimiter is
+    unquoted (its body expands) or a quote or heredoc never closes."""
+    out = list(command)
+    quote, i, n = "", 0, len(command)
+    pending: List[Tuple[str, bool]] = []
+    while i < n:
+        ch = command[i]
+        if quote == "'":
+            if ch == "'":
+                quote = ""
+            else:
+                out[i] = "\0"
+            i += 1
+            continue
+        if ch == "\\":
+            if i + 1 < n and command[i + 1] != "\n":
+                out[i + 1] = "\0"  # an escaped character is literal (`\$(`, `\``)
+            i += 2
+            continue
+        if quote == '"':
+            quote = "" if ch == '"' else quote
+            i += 1
+            continue
+        if ch == "'":
+            quote = "'"
+        elif ch == '"':
+            quote = '"'
+        elif command.startswith("<<", i) and not command.startswith("<<<", i):
+            found = _heredoc_at(command, i)
+            if not found or not found[1]:
+                return None  # an unquoted delimiter: the body expands
+            pending.append((found[0], found[2]))
+            i = found[3]
+            continue
+        elif ch == "\n" and pending:
+            i += 1
+            for delim, tabs in pending:
+                end = _body_end(command, i, delim, tabs)
+                if end < 0:
+                    return None
+                body = command.rfind("\n", i, end - 1) if end - 1 > i else i  # the body, not its end line
+                for k in range(i, max(i, body)):
+                    out[k] = "\0"
+                i = end
+            pending = []
+            continue
+        i += 1
+    return None if quote or pending else "".join(out)
+
+
+def _backticks_as_subs(command: str) -> str:
+    """Each plain backtick pair outside literal text (no quote, backslash or
+    `$` inside it) written as `$(…)`; the command as given when any is not plain."""
+    mask = _literal_mask(command)
+    if mask is None or "`" not in mask:
+        return command
+    out, i = [], 0
+    while True:
+        j = mask.find("`", i)
+        if j < 0:
+            return "".join(out) + command[i:]
+        k = mask.find("`", j + 1)
+        if k < 0 or re.search(r"['\"\\$\0]", mask[j + 1:k]):
+            return command
+        out.append(command[i:j] + "$(" + command[j + 1:k] + ")")
+        i = k + 1
+
+
+def _substitutions(command: str) -> "List[Tuple[int, int]] | None":
+    """T1055: the spans of each `$(…)` outside literal text, or None when one
+    nests, never closes, holds a quote, backtick, `$`, comment or newline, or
+    an unquoted-delimiter heredoc may expand one. [] when there is none."""
+    mask = _literal_mask(command)
+    if mask is None:
+        return None if "$(" in command else []
+    if "$(" not in mask:
+        return []
+    if "`" in mask or "$((" in mask:
+        return None
+    spans, i = [], 0
+    while True:
+        a = mask.find("$(", i)
+        if a < 0:
+            return spans
+        j = a + 2
+        while j < len(mask) and mask[j] not in "()'\"`\\#\n$\0":
+            j += 1
+        if j >= len(mask) or mask[j] != ")":
+            return None
+        spans.append((a, j + 1))
+        i = j + 1
+
+
+_SUB_WORD = "$__forge_substitution"  # an unresolved variable: no path rule can be met by it
+
+
+def _worst(verdicts: List[Tuple[bool, bool, str]]) -> Tuple[bool, bool, str]:
+    return next((v for v in verdicts if v[0]), None) or next((v for v in verdicts if v[1]), None) \
+        or (False, False, "")
+
+
+def check_command(command: str, config: Dict[str, Any], cwd: str = "", _depth: int = 0) -> Tuple[bool, bool, str]:
+    """T1055 front: literal `S=/path` variables are written in; a `for` loop
+    over plain words is judged once per value; each `$(…)` the scan can read
+    is judged on its own, and the command with an unresolvable word in its
+    place (so a reader of its output still asks: `cat $(…)` may name a
+    secret). The worst verdict wins."""
+    if _depth == 0:
+        command = literal_vars(command)
+    # Whatever blocked before still blocks: the readings below only turn asks into finer verdicts.
+    plain = _check_one(command, config, cwd)
+    if plain[0] or not plain[1]:
+        return plain
+    if _depth < 3:
+        command = _backticks_as_subs(command)
+        variants = _loop_variants(command)
+        if variants:
+            return _worst([check_command(v, config, cwd, _depth + 1) for v in variants])
+        spans = _substitutions(command)
+        if spans:
+            inner = [check_command(command[a + 2:b - 1], config, cwd, _depth + 1) for a, b in spans]
+            # an unknown program inside `$(…)` asks, as the substitution did before (not a block)
+            inner = [(False, True, "'$(' can run code the hook cannot check")
+                     if v[0] and "is not in the allowed commands list" in v[2] else v for v in inner]
+            outer = command
+            for a, b in reversed(spans):
+                outer = outer[:a] + _SUB_WORD + outer[b:]
+            verdict = _worst(inner + [_check_one(outer, config, cwd)])
+            # the substitution itself asked before; it is now as visible as its inner command
+            return verdict
+    return _check_one(command, config, cwd)
+
+
+def _check_one(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[bool, bool, str]:
     """
     Check if command should be blocked or requires confirmation.
 
@@ -2603,12 +3300,16 @@ def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[
     bare = re.sub(r"[\\'\"]", "", command)
     if re.search(r"damage-control\W+approve(?!d)", bare):
         return True, False, "Blocked: forge damage-control approve runs only in your own terminal"
+    # T1055: choosing categories is the owner's step too (showing them is not)
+    if re.search(r"damage-control\W+categories\b.*--[sr]", bare, re.S):
+        return True, False, "Blocked: forge damage-control categories --set runs only in your own terminal"
     if _CLOBBER.search(_mask_quotes(command)):
         return True, False, "Blocked: a clobber redirect (>!, >|) — bash and zsh read it differently; use >"
-    commands, verdict, launch_reason = analyze_command(command, allowed_commands, cwd)
+    trusted = trusted_categories()
+    commands, verdict, launch_reason = analyze_command(command, allowed_commands, cwd, trusted)
     if verdict == "block":
         return True, False, launch_reason
-    path_verdict, path_reason = _path_verdict(command, config)
+    path_verdict, path_reason = _path_verdict(command, config, trusted)
     if path_verdict == "block":
         return True, False, path_reason
 
@@ -2631,18 +3332,21 @@ def check_command(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[
         except re.error:
             continue
 
-    # 3. SPECIAL VALIDATORS
-    for cmd in commands:
-        if cmd == "pkill":
-            allowed, reason = validate_pkill_command(command, config)
-            if not allowed:
-                return True, False, reason
-        elif cmd == "chmod":
-            allowed, reason = validate_chmod_command(command, config)
-            if not allowed:
-                return True, False, reason
-        elif cmd == "curl":
-            allowed, reason = validate_curl_command(command, config)
+    # 3. SPECIAL VALIDATORS — T1055: each pkill and chmod in the chain, not
+    # only the first (`chmod +x a; chmod 4755 b` passed); curl reads the whole command.
+    if "curl" in commands:
+        allowed, reason = validate_curl_command(command, config)
+        if not allowed:
+            return True, False, reason
+    try:
+        seg_argvs = [_argv(seg)[0] for seg in _scan(command)]
+    except ValueError:
+        return True, False, "Could not parse command for security validation"
+    for argv in seg_argvs:
+        name = os.path.basename(argv[0]) if argv else ""
+        if name in ("pkill", "chmod"):
+            check = validate_pkill_command if name == "pkill" else validate_chmod_command
+            allowed, reason = check(" ".join(shlex.quote(w) for w in [name] + argv[1:]), config)
             if not allowed:
                 return True, False, reason
 

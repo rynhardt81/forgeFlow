@@ -218,7 +218,6 @@ STOP = [
     "gh pr view 1 | wc notes.txt",
     "sed -n 's/[/]/;s/w /tmp/p' notes.txt",
     "sed -n '/[/s/a/b/;s|]/w /tmp/x||' notes.txt",
-    "sed 's/[;]/x/' notes.txt",
     "sed 's|[|]|x|' notes.txt",
     "sed 'sXaXbX' notes.txt",
     "sed -n 's/[[:alpha:]/]/;s/w /tmp/p' notes.txt",
@@ -265,7 +264,6 @@ STOP = [
     "(cat db.dump)",
     "echo $(cat x.pem)",
     "node -e \"require('fs').readFileSync(\\\"id.pem\\\")\"",
-    "bun run lint\ntail -5 notes.txt",
 ]
 
 

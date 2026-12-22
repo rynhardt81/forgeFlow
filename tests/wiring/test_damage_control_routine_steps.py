@@ -238,7 +238,6 @@ NOT_ROUTINE = [
     "bun run typecheck | tee /tmp/x",
     "(cd /tmp && bun run lint)",
     "GH_TOKEN=x gh pr view 12",
-    "gh pr view 12\nrm notes.txt",
     "! supabase db push",
     # review round 1: a quoted & or an empty word read as a redirect hid the next word
     "supabase db reset '&' --linked",
