@@ -68,6 +68,10 @@ def test_build_forms_get_no_decision(repo, cmd):
     # set twice, set by a builtin, or set where it may not run
     "S=status; S=push; git $S",
     "S=status\nread S\ngit $S",
+    # a quoted or escaped name is the same name to the shell
+    "ab=status\nprintf -v a''b %ssh pu\ngit $ab origin HEAD:main",
+    "ab=status\nprintf -v a''b %ssh pu\ngit $ab --force origin HEAD:main",
+    "ab=status\nread a\\b\ngit $ab origin HEAD:main", "ab=status\nexport \"ab\"=push\ngit $ab origin main",
     "S=status\neval \"S=pu\"\"sh\"\ngit $S",
     "S=status\nsource ./vars\ngit $S",
     "false && S=status; git $S",

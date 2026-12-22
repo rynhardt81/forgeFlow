@@ -65,10 +65,12 @@ def literal_vars(command: str) -> str:
     `$NAME`/`${NAME}` followed by plain text. A use is `$NAME` or `${NAME}`
     after its assignment, outside single quotes and quoted-delimiter heredoc
     bodies, not escaped, and not extended (zsh's `$S:h`, `$S[1]`, `$S(…)`;
-    `${S:-x}` is not a use). Nothing is substituted when the command holds
-    IFS, a shell option change, typeset/declare/export/local/readonly, a
-    zsh `${^…}`/`${=…}`/`${~…}`, an unquoted-delimiter heredoc, or a quote
-    or heredoc the walk cannot close."""
+    `${S:-x}` is not a use). Names are matched on the words with quotes and
+    backslashes removed. Nothing is substituted when the command holds IFS,
+    setopt/unsetopt/emulate/shopt/`set -o`, eval/source/`.` at command
+    position, a zsh `${^…}`/`${=…}`/`${~…}`, an unquoted-delimiter heredoc,
+    or a quote or heredoc the walk cannot close; typeset, export, read and the
+    other setters name the variable, which the bare-name check finds."""
     if "$" not in command or _OPTION_CHANGE.search(command):
         return command
     values: dict[str, str] = {}
@@ -219,13 +221,16 @@ def literal_vars(command: str) -> str:
     result = "".join(out)
     # Assigned nowhere else and no other word: the walk wrote each value in,
     # so any remaining bare NAME is another assignment, a `read`, a loop, ….
+    # Judged on the words as the shell reads them: quotes and backslashes removed,
+    # so `a''b` and `a\\b` are the name `ab` (`printf -v a''b …` sets it).
+    plain = re.sub(r"['\"\\\\]", "", command)
     for name in values:
         # zsh's `${S::=x}`, `${S:=x}`, `${S=x}` assign inside a use; a name attached
         # to an option (`printf -vS`, `read -rS`) sets it too: leave the command as written
-        if re.search(rf"\$\{{{re.escape(name)}(?!\}})", command) or re.search(
-                rf"(?<![\w$.{{/])-[A-Za-z]+{re.escape(name)}(?![\w])", command):
+        if re.search(rf"\$\{{{re.escape(name)}(?!\}})", plain) or re.search(
+                rf"(?<![\w$.{{/])-[A-Za-z]+{re.escape(name)}(?![\w])", plain):
             return command
-        bare = re.findall(rf"(?<![\w$.{{/-]){re.escape(name)}(?![\w])", _strip_assignments(command, values))
+        bare = re.findall(rf"(?<![\w$.{{/-]){re.escape(name)}(?![\w])", _strip_assignments(plain, values))
         if bare:
             return command
     return result
