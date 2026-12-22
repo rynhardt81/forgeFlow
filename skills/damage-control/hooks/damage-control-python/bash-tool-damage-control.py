@@ -1284,11 +1284,18 @@ def command_category(argv: List[str], cwd: str = "") -> str:
         # the whole argument list: inline code can come grouped or attached (`-pe`, `-cCODE`, `--eval=`)
         if _INLINE_DANGER.search(" ".join(args)):
             return "destructive"
-        # the code it runs must be the project's: its script and its loader options (`-r`,
-        # `--import`, `--preload`) inside the project, the temp folder not excepted (a script
-        # there leaves no trace for review), and no URL (`data:` is inline code, `npm:` a
-        # fetch). The script's own arguments are its business (T1055 review).
-        for value in _interpreter_code_args(name, args):
+        # fail closed (T1055 review): every word it is given but its inline code, and every
+        # option value, may be code it loads; a URL (`data:` is inline code, `npm:` a fetch) or
+        # a path outside the project, the temp folder not excepted (a script there leaves no
+        # trace for review), is never lifted. `-m` runs a module: only a checker or the project's.
+        if "-m" in args:
+            mod = args[args.index("-m") + 1] if args.index("-m") + 1 < len(args) else ""
+            local = os.path.exists(os.path.join(cwd or os.getcwd(), mod.split(".")[0] + ".py")) or os.path.isdir(
+                os.path.join(cwd or os.getcwd(), mod.split(".")[0]))
+            if mod not in TEST_TOOLS and not local:
+                return "unseen"
+        code = _inline_code(args)
+        for value in (a.split("=", 1)[1] if a.startswith("-") and "=" in a else a for a in args if a is not code):
             if re.match(r"[A-Za-z][\w+.-]*:", value):
                 return "unseen"
             if "/" in value or value.startswith(("~", ".")) or value.endswith((".ts", ".tsx", ".js", ".mjs", ".cjs",
@@ -1315,43 +1322,16 @@ def command_category(argv: List[str], cwd: str = "") -> str:
         if sub == ["exec"] and _own_container(args[1:]):
             return "tools"
         return "unseen"
+    if name in ("npm", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "poetry") and args[:1] and args[0] in (
+            "install", "i", "add", "ci", "sync", "update", "upgrade", "remove", "rm", "uninstall", "link"):
+        named = [a for a in args[1:] if not a.startswith("-")]
+        frozen = not named and args[0] in ("install", "i", "ci", "sync")
+        return "tools" if frozen else "unseen"  # a named package is fetched from the registry
     if name in _RUNTIMES:
         return "tools"
     if name in _READ_CMDS:
         return "read"
     return "unseen"
-
-
-_LOADER_OPTS = {"-r", "--require", "--import", "--loader", "--experimental-loader", "--preload", "--env-file",
-                "--config", "-c", "--tsconfig", "--tsconfig-override", "-C", "--cwd", "--watch-path"}
-
-
-def _interpreter_code_args(name: str, args: List[str]) -> List[str]:
-    """What an interpreter loads as code: loader option values, then its script
-    (the first plain word after any subcommand), and for `bun test` every path."""
-    code, out, i = _inline_code(args), [], 0
-    while i < len(args):
-        a = args[i]
-        if a is code:
-            i += 1
-            continue
-        if a.startswith("-"):
-            if "=" in a:
-                out.append(a.split("=", 1)[1])
-            elif a in _LOADER_OPTS and i + 1 < len(args) and not (a == "-c" and name.startswith("python")):
-                out.append(args[i + 1])
-                i += 1
-            i += 1
-            continue
-        if name == "bun" and a == "test":
-            out += [x for x in args[i + 1:] if not x.startswith("-")]
-            break
-        if name in ("bun", "deno") and a in ("run", "x", "exec", "eval"):
-            i += 1
-            continue
-        out.append(a)  # the script: what follows is its own arguments
-        break
-    return out
 
 
 def _inline_code(args: List[str]) -> str:
