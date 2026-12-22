@@ -628,6 +628,8 @@ def cmd_merge_tier(args, project_root: Path) -> int:
     return 0
 
 
+# T1064: the branch of a run's closing PR, which names no ticket.
+_RUN_CLOSE = re.compile(r"chore/run-close(?:-[A-Za-z0-9._-]+)?")
 # T1005: the review evidence /create-pr writes in the PR body's Pre-flight
 # notes (create-pr/GATES.md → Merge tier), in its exact form at a line start
 # (a `- ` bullet allowed), so `Second review:` is not read as `Review:` and an
@@ -718,7 +720,13 @@ def cmd_merge(args, project_root: Path) -> int:
     # ticket the branch or title names counts (the riskiest wins).
     named = f"{pr.get('headRefName') or ''} {pr.get('title') or ''}"
     tasks = sorted({t.upper() for t in _TASK_ID.findall(named)})
-    if args.task.upper() not in tasks:
+    if args.closing:
+        # T1064: a run's closing PR (task records, the instructions file) names no
+        # ticket. Only that branch, and the tier still comes from its diff: every
+        # other check below is the same, and a ticket it does name still counts.
+        if not _RUN_CLOSE.fullmatch(str(pr.get("headRefName") or "")):
+            return refuse("--closing merges only a run's closing PR, from a chore/run-close branch")
+    elif args.task.upper() not in tasks:
         return refuse(f"{args.task} is not in the PR's title or branch name (create-pr puts it in the title)")
     # Both ends are the commits GitHub reports, never a local ref the caller
     # can move (`git branch -f main HEAD` would empty the diff).
@@ -732,8 +740,19 @@ def cmd_merge(args, project_root: Path) -> int:
     files = [str(f.get("path")) for f in (pr.get("files") or []) if isinstance(f, dict) and f.get("path")]
     if not isinstance(pr.get("changedFiles"), int) or not files or len(files) < pr["changedFiles"]:
         return refuse("GitHub's list of the PR's files is empty or incomplete; that counts as tier 3: a person merges")
+    if args.closing:
+        # T1064: no ticket's words can raise its tier, so it may carry only the run's
+        # records: docs, tests, agent instructions and the task registry, never source
+        diff = git("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}", "--")
+        paths = sorted({p for p in diff.stdout.split("\0") if p} | set(files))
+        from merge_tier import closing_path
+        stray = [p for p in paths if not closing_path(p)]
+        if diff.returncode or stray:
+            return refuse(f"a closing PR holds only docs, tests, agent instructions and task records, not "
+                          f"{stray[0] if stray else 'an unreadable diff'}: a person merges")
     try:  # a base or head missing from this clone fails the diff, so it refuses here
-        tier, reason, _ = max(_tier_of(project_root, base, head, t, files) for t in tasks)
+        tier, reason, _ = max(_tier_of(project_root, base, head, t, files)
+                              for t in (tasks or [None] if args.closing else tasks))
     except ValueError as exc:
         return refuse(f"{exc}; that counts as tier 3: a person merges")
     except ops.RegistryOpError as exc:
@@ -1834,7 +1853,11 @@ def build_parser() -> argparse.ArgumentParser:
               "'Second review: clean at <sha>' in the PR body); tier 3 is refused"),
     )
     mg.add_argument("pr", help="PR number")
-    mg.add_argument("--task", required=True, help="Task ID whose category and name also count, e.g. T042")
+    which = mg.add_mutually_exclusive_group(required=True)
+    which.add_argument("--task", help="Task ID whose category and name also count, e.g. T042")
+    which.add_argument("--closing", action="store_true",
+                       help="T1064: a run's closing PR, from a chore/run-close branch, which names no ticket; "
+                            "every other check is the same")
     mg.add_argument("--base", required=True, help="Target branch the PR merges into, e.g. main")
     mg.set_defaults(func=cmd_merge)
 
