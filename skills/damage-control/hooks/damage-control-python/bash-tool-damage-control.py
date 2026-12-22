@@ -2615,7 +2615,7 @@ def _path_verdict(command: str, config: Dict[str, Any], trusted: frozenset = fro
         hit = _hit(operands + reads, zero, cwd, root, expand=True)
         if hit:
             return "block", f"Blocked: zero-access path {hit}"
-        if name in ("grep", "rg") and not noted:
+        if name in ("grep", "rg"):
             why = _folder_read(name, args, operands, cwd, root, zero)
             if why:
                 note(why)
