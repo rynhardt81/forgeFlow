@@ -45,7 +45,7 @@ _CLOSERS = {"fi", "done", "esac", "}", "]]"}
 # keywords and precommand modifiers after which a command starts
 _CONTINUES = {"then", "else", "elif", "do", "!", "time", "builtin", "command", "exec", "noglob", "nocorrect", "-"}
 # A change to how words expand (IFS splits a value, GLOB_SUBST globs it).
-_OPTION_CHANGE = re.compile(r"\bIFS\b|\$\{?[\^=~]")
+_OPTION_CHANGE = re.compile(r"\bIFS\b|\$\{?[\^=~]|\b(setopt|unsetopt|emulate|shopt)\b|\bset[ \t]+[-+]o\b")
 # At command position, builtins that can set a name without writing it as a
 # word (`eval "$x"`, `source f`); every other setter names it (`read S`,
 # `export S`, `let S=1`, `typeset -n r=S`), which the bare-word check finds.
@@ -220,6 +220,11 @@ def literal_vars(command: str) -> str:
     # Assigned nowhere else and no other word: the walk wrote each value in,
     # so any remaining bare NAME is another assignment, a `read`, a loop, ….
     for name in values:
+        # zsh's `${S::=x}`, `${S:=x}`, `${S=x}` assign inside a use; a name attached
+        # to an option (`printf -vS`, `read -rS`) sets it too: leave the command as written
+        if re.search(rf"\$\{{{re.escape(name)}(?!\}})", command) or re.search(
+                rf"(?<![\w$.{{/])-[A-Za-z]+{re.escape(name)}(?![\w])", command):
+            return command
         bare = re.findall(rf"(?<![\w$.{{/-]){re.escape(name)}(?![\w])", _strip_assignments(command, values))
         if bare:
             return command

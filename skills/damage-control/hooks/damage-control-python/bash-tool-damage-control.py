@@ -253,6 +253,34 @@ class ParseError(ValueError):
     pass
 
 
+# T1055: one reading of a heredoc for _scan and _literal_mask. Only plain
+# delimiters (`'EOF'`, `"EOF"`, `\EOF` quoted; `EOF` unquoted), so a body ends
+# where bash ends it (`<<E"O"F` is EOF to bash: refused). This hook stands
+# alone (it must work without hooks/_shell_literals.py), so that module keeps
+# its own copy for the push gate.
+_HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([\w.-]+)'|\"([\w.-]+)\"|\\([\w.-]+)|([\w.-]+))(?=[\s;&|()<>]|$)")
+
+
+def _heredoc_at(text: str, i: int) -> "Tuple[str, bool, bool, int] | None":
+    """At a `<<` (not `<<<`): (delimiter, quoted, strips tabs, index after it), or None."""
+    m = _HEREDOC.match(text, i)
+    if not m:
+        return None
+    quoted = m.group(5) is None
+    return (m.group(2) or m.group(3) or m.group(4) or m.group(5)), quoted, m.group(1) == "-", m.end()
+
+
+def _body_end(text: str, i: int, delim: str, tabs: bool) -> int:
+    """Index just past a heredoc body starting at i and its end line, or -1 when it never ends."""
+    while i < len(text):
+        e = text.find("\n", i)
+        e = len(text) if e < 0 else e
+        if (text[i:e].lstrip("\t") if tabs else text[i:e]) == delim:
+            return min(e + 1, len(text))
+        i = e + 1
+    return -1
+
+
 def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
     """Split a shell string into command segments (quote-, escape- and
     heredoc-aware). `(` and `)` are separators; no substitution is modelled —
@@ -300,28 +328,21 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
             i += 1
             continue
         if s.startswith("<<", i) and not s.startswith("<<<", i):
-            # T1055: only plain delimiters (`'EOF'`, `"EOF"`, `\EOF`, `EOF`), so
-            # the body ends where bash ends it (`<<E"O"F` is EOF to bash).
-            m = re.match(r"<<(-?)[ \t]*(?:'([\w.-]+)'|\"([\w.-]+)\"|\\?([\w.-]+))(?=[\s;&|()<>]|$)", s[i:])
-            if not m:
+            found = _heredoc_at(s, i)
+            if not found:
                 raise ParseError("bad heredoc")
-            heredocs.append((m.group(2) or m.group(3) or m.group(4), m.group(1) == "-"))
-            buf.append(m.group(0))
-            i += len(m.group(0))
+            heredocs.append((found[0], found[2]))
+            buf.append(s[i:found[3]])
+            i = found[3]
             continue
         if ch == "\n":
             flush()
             ops.append(ch)
             i += 1
             for delim, tabs in heredocs:  # skip each body up to its delimiter line, exactly as bash reads it
-                while True:
-                    if i >= n:
-                        raise ParseError("unterminated heredoc")
-                    e = s.find("\n", i)
-                    line = s[i:] if e == -1 else s[i:e]
-                    i = n if e == -1 else e + 1
-                    if (line.lstrip("\t") if tabs else line) == delim:
-                        break
+                i = _body_end(s, i, delim, tabs)
+                if i < 0:
+                    raise ParseError("unterminated heredoc")
             heredocs = []
             continue
         # A redirect (`>&`, `&>`), not a separator — only right after a real
@@ -347,7 +368,7 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
 
 
 # A chain whose parts each run on their own: pipes, `&&`, `||` and `;` only
-# (no background `&`, `|&`, subshell or newline).
+# (no background `&`, `|&` or subshell; a newline is `;`, T1055).
 CHAIN_OPS = {"|", "&&", "||", ";", "\n"}  # T1055: a line break ends a command like `;`
 
 
@@ -450,12 +471,8 @@ def _safe_sub_reason(name: str, args: List[str]) -> str:
 
 def _git_reason(args: List[str]) -> str:
     """Why this git call can run a program, or "" when it can't."""
-    i = 0
-    while i < len(args) and args[i].startswith("-"):
-        if args[i] in GIT_VALUED_GLOBALS:
-            i += 1
-        i += 1
-    globals_, sub, rest = args[:i], (args[i] if i < len(args) else None), args[i + 1:]
+    sub, rest = _git_sub(args)
+    globals_ = args[:len(args) - len(rest) - (1 if sub is not None else 0)]
     if _runs(globals_, *GIT_GLOBAL_RUNS):
         return "git -c/--config-env/--exec-path can run a program"
     if sub is None:
@@ -1116,6 +1133,7 @@ def _forge_config_read(args: List[str]) -> bool:
 # deleting on GitHub) and "unseen" (what the hook cannot see: a shell, an
 # unresolved path a secret could hide behind, PATH or NODE_OPTIONS, `~user`,
 # substitutions it cannot read). A block is never lifted.
+# Kept in step with scripts/forge/damage_control_rules.py (CATEGORIES_FILE, CATEGORY_HELP): this hook stands alone.
 CATEGORY_FILE = Path(".claude") / "hooks" / "damage-control" / "categories.json"
 CATEGORIES = ("read", "write", "tests", "tools", "git", "network")
 
@@ -1413,12 +1431,17 @@ def _routine_category(why: str, cat: str) -> str:
     return cat
 
 
+def _temp_roots() -> Tuple[str, ...]:
+    """The temp folders: the system ones and this session's TMPDIR."""
+    return _TEMP_ROOTS + (os.path.realpath(os.environ.get("TMPDIR") or "/tmp") + "/",)
+
+
 def _in_temp(path: str) -> bool:
     """A path in the temp folder (where a build keeps logs and review copies), not a link."""
     if not path.startswith("/"):
         return False
     real = os.path.realpath(path)
-    temps = _TEMP_ROOTS + (os.path.realpath(os.environ.get("TMPDIR") or "/tmp") + "/",)
+    temps = _temp_roots()
     root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or "/nonexistent") + "/"
     return (real + "/").startswith(temps) and not root.startswith(temps) and not os.path.islink(path)
 
@@ -1426,7 +1449,7 @@ def _in_temp(path: str) -> bool:
 def _curl_status_only(args: List[str]) -> bool:
     """curl's only writing options are `-o /dev/null` and a `-w` format that
     prints to stdout (no `%output{…}` or `%{stderr}` file switch, no `@file`)."""
-    i, ok = 0, True
+    i = 0
     while i < len(args):
         a = args[i]
         value = None
@@ -1445,7 +1468,7 @@ def _curl_status_only(args: List[str]) -> bool:
             if a in ("-w", "--write-out") and (value.startswith("@") or re.search(r"%(output|\{stderr)", value)):
                 return False
         i += 1
-    return ok
+    return True
 
 
 def analyze_command(command: str, allowed: set, cwd: str = "", trusted: frozenset = frozenset()
@@ -2613,10 +2636,8 @@ def _path_verdict(command: str, config: Dict[str, Any], trusted: frozenset = fro
             continue
         sub, sub_args = name, args
         if name == "git":
-            i = 0
-            while i < len(args) and args[i].startswith("-"):
-                i += 2 if args[i] in GIT_VALUED_GLOBALS else 1
-            sub, sub_args = ("git " + args[i], args[i + 1:]) if i < len(args) else ("git", [])
+            git_sub, git_rest = _git_sub(args)
+            sub, sub_args = ("git " + git_sub, git_rest) if git_sub is not None else ("git", [])
         if sub in PATH_WRITERS and any("$" in a or _is_glob(a) for a in sub_args):
             note(f"{sub} with a variable or glob: the hook cannot see what it expands to")
         if sub in ("git rm", "git mv") and (any(a.startswith(":") for a in sub_args)
@@ -2643,7 +2664,7 @@ def _path_verdict(command: str, config: Dict[str, Any], trusted: frozenset = fro
         # shred, trash, and mv's sources: the move deletes them there). Temp folders are scratch space, unless
         # the project itself sits in one.
         if sub in _DELETERS:
-            temps = _TEMP_ROOTS + (os.path.realpath(os.environ.get("TMPDIR") or "/tmp") + "/",)
+            temps = _temp_roots()
             given_ops = [x for i, x in enumerate(sub_args) if not x.startswith("-")
                          and (i == 0 or sub_args[i - 1] not in ("-t", "--target-directory"))]
             moved_to = any(x in ("-t", "--target-directory") or x.startswith(("--target-directory=", "-t"))
@@ -3111,38 +3132,6 @@ def _loop_variants(command: str) -> "List[str] | None":
     return [spelled(v) for v in values]
 
 
-def _substitutions(command: str) -> "List[Tuple[int, int]] | None":
-    """T1055: the spans of each `$(…)` outside single quotes, or None when one
-    nests, never closes, holds a quote, heredoc, backtick or comment the scan
-    does not follow, or sits in an unquoted heredoc body (the command holds
-    `<<` with an unquoted delimiter). [] when there is none."""
-    if "$(" not in command:
-        return []
-    if re.search(r"<<-?[ \t]*[^'\"\\ \t]", command) or "`" in command or "$((" in command:
-        return None
-    spans, quote, i = [], "", 0
-    while i < len(command):
-        ch = command[i]
-        if quote == "'":
-            quote = "" if ch == "'" else quote
-        elif ch == "\\":
-            i += 1
-        elif command.startswith("$(", i):
-            j = i + 2
-            while j < len(command) and command[j] not in "()'\"`\\#\n$":
-                j += 1
-            if j >= len(command) or command[j] != ")":
-                return None
-            spans.append((i, j + 1))
-            i = j
-        elif ch == "'" and not quote:
-            quote = "'"
-        elif ch == '"':
-            quote = "" if quote == '"' else '"'
-        i += 1
-    return spans
-
-
 def _literal_mask(command: str) -> "str | None":
     """T1055: the command, same length, with literal text blanked (`\\0`):
     single-quoted strings and quoted-delimiter heredoc bodies, where `$`,
@@ -3174,27 +3163,22 @@ def _literal_mask(command: str) -> "str | None":
         elif ch == '"':
             quote = '"'
         elif command.startswith("<<", i) and not command.startswith("<<<", i):
-            m = re.match(r"<<(-?)[ \t]*(?:'([\w.-]+)'|\"([\w.-]+)\")(?=[\s;&|()<>]|$)", command[i:])
-            if not m:
-                return None
-            pending.append((m.group(2) or m.group(3), m.group(1) == "-"))
-            i += m.end()
+            found = _heredoc_at(command, i)
+            if not found or not found[1]:
+                return None  # an unquoted delimiter: the body expands
+            pending.append((found[0], found[2]))
+            i = found[3]
             continue
         elif ch == "\n" and pending:
             i += 1
             for delim, tabs in pending:
-                while True:
-                    if i >= n:
-                        return None
-                    e = command.find("\n", i)
-                    e = n if e < 0 else e
-                    line = command[i:e]
-                    if (line.lstrip("\t") if tabs else line) == delim:
-                        i = min(e + 1, n)
-                        break
-                    for k in range(i, e):
-                        out[k] = "\0"
-                    i = e + 1
+                end = _body_end(command, i, delim, tabs)
+                if end < 0:
+                    return None
+                body = command.rfind("\n", i, end - 1) if end - 1 > i else i  # the body, not its end line
+                for k in range(i, max(i, body)):
+                    out[k] = "\0"
+                i = end
             pending = []
             continue
         i += 1

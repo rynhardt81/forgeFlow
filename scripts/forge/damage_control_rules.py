@@ -187,10 +187,11 @@ def approve(root: Path, picks: list[int], take_all: bool, interactive: bool,
 # merging or deleting on GitHub) and what the hook cannot see (a shell, a path
 # a secret could hide behind, PATH or NODE_OPTIONS) always ask or block: they
 # are no category here. A block is never lifted.
+# Kept in step with the bash hook's CATEGORY_FILE and CATEGORIES (the hook stands alone).
 CATEGORIES_FILE = Path(".claude") / "hooks" / "damage-control" / "categories.json"
 CATEGORY_HELP = {
     "read": "reading files, the framework's own .claude/ included (cat, ls, rg, sed -n, a cd that only reads)",
-    "write": "writing inside the project and the temp folder (mkdir, cp, redirects, git add/commit/stash/worktree)",
+    "write": "writing inside the project (mkdir, cp, redirects, git add/commit/stash/worktree); the temp folder is scratch",
     "tests": "tests, lint and type checks (bun test, bun run test|lint|typecheck, bunx tsc|biome|jscpd, playwright test)",
     "tools": "the project's own tools: its package runner and scripts, its local database CLI, docker for its own "
              "stack, inline code that names no delete, process or shell",
