@@ -87,7 +87,6 @@ ROUTINE = [
     "SUPABASE_PROJECT_ID=shop bunx supabase status -o env 2>&1 | rg -v KEY | head",
     "bun scripts/local.ts test src; bun node_modules/.bin/biome --version",
     "bun scripts/local.ts bun {s}/shots.ts 2>&1 | tail -5",  # a project script: its arguments are its own
-    "docker exec supabase_db_shopapp psql -U postgres -At -c 'select 1'",
     "( bun run lint; bun run typecheck ) 2>&1 | tail -20",
     "cat src/{a,b}.ts",
 ]

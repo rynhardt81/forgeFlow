@@ -50,7 +50,8 @@ _OPTION_CHANGE = re.compile(r"\bIFS\b|\$\{?[\^=~]|\b(setopt|unsetopt|emulate|sho
 # name can be built by quoting, `$'…'` escapes or an expansion): no substitution
 # at all, rather than trying to spot the name.
 _SETTER_ANYWHERE = re.compile(r"\b(?:printf|print)\b[^;&|\n]*\s-[A-Za-z]*v|\b(?:read|mapfile|readarray|getopts|declare|"
-                              r"typeset|export|local|readonly|let|unset|vared|zparseopts|integer|float)\b")
+                              r"typeset|export|local|readonly|let|unset|vared|zparseopts|integer|float|getln|sysread|strftime|zstat|"
+                              r"pushln|zformat|zregexparse|zle|sched)\b|\$\{\(")
 # At command position, builtins that can set a name without writing it as a
 # word (`eval "$x"`, `source f`); every other setter names it (`read S`,
 # `export S`, `let S=1`, `typeset -n r=S`), which the bare-word check finds.

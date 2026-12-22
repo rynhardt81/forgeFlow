@@ -1239,8 +1239,8 @@ def command_category(argv: List[str], cwd: str = "") -> str:
             return "git"
         if sub == "config":
             return "git" if _git_config_read(rest) else "unseen"
-        if sub in ("worktree", "init") and _git_places_outside(sub, rest, cwd, root):
-            return "destructive"  # a new repo or worktree outside the project and the temp folder
+        if sub == "init" or (sub == "worktree" and rest[:1] == ["add"]):
+            return "unseen"  # T1055 review: where it lands is not checked, so it always asks, as on main
         if sub == "worktree":
             if rest[:1] == ["list"]:
                 return "git"
@@ -1312,13 +1312,14 @@ def command_category(argv: List[str], cwd: str = "") -> str:
         # the cloud project (link, db push, --linked …) is outward: never lifted
         cloud = {"link", "login", "logout", "projects", "orgs", "secrets", "branches", "push", "deploy", "sso",
                  "domains", "vanity-subdomains", "network-bans", "network-restrictions", "postgres-config",
-                 "snippets", "storage", "repair", "--linked", "--db-url", "--project-ref", "--experimental"}
+                 "snippets", "storage", "repair", "--linked", "--db-url", "--project-ref", "--experimental",
+                 "--workdir", "--project-id", "--all"}
         return "destructive" if cloud & {a.split("=")[0] for a in args} else "tools"
     if name in ("docker", "docker-compose"):
         sub = args[:1]
         if sub in (["ps"], ["logs"], ["inspect"], ["images"], ["version"], ["info"]):
             return "tools"
-        return "tools" if sub == ["exec"] and _own_psql(args[1:]) else "unseen"
+        return "unseen"  # T1055 review: docker exec runs anything in a container; it always asks, as on main
     if name in ("npm", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "poetry") and args[:1] and args[0] in (
             "install", "i", "add", "ci", "sync", "update", "upgrade", "remove", "rm", "uninstall", "link"):
         # from the lockfile only: no package named, and no option but these (`-r file`,
@@ -1360,15 +1361,6 @@ def _project_file(word: str, cwd: str, root: str) -> bool:
     return os.path.isfile(path) and not _outside(path, root)
 
 
-def _git_places_outside(sub: str, rest: List[str], cwd: str, root: str) -> bool:
-    words = [a for a in rest if not a.startswith("-")]
-    target = (words[1:2] if sub == "worktree" and words[:1] == ["add"] else words[:1] if sub == "init" else [])
-    if not target:
-        return False
-    given = os.path.abspath(os.path.join(cwd or os.getcwd(), os.path.expanduser(target[0])))
-    return _outside(os.path.realpath(given), root) and not _in_temp(given)
-
-
 def _inline_code(args: List[str]) -> str:
     """The code an interpreter runs from its own arguments (`-e`, `-c`, `--eval`, `-p`), or ""."""
     for i, a in enumerate(args[:-1]):
@@ -1377,47 +1369,32 @@ def _inline_code(args: List[str]) -> str:
     return ""
 
 
-def _own_psql(args: List[str]) -> bool:
-    """`docker exec [-i] [-t] <the stack's database container> psql <listed options>`:
-    the container exactly `supabase_db_<project>` (the project_id in supabase/config.toml,
-    or the folder's name), psql with no `\\!` (which runs a shell) and no file option."""
-    root = os.environ.get("CLAUDE_PROJECT_DIR", "")
-    if not root:
-        return False
-    i = 0
-    while i < len(args) and args[i] in ("-i", "-t", "-it", "-ti", "--interactive", "--tty"):
-        i += 1
-    if i >= len(args) or args[i].startswith("-"):
-        return False  # any other docker option (--detach-keys takes a value, -u, --privileged …)
-    names = {f"supabase_db_{os.path.basename(os.path.realpath(root))}"}
-    try:
-        m = re.search(r'^\s*project_id\s*=\s*"([\w.-]+)"', Path(root, "supabase", "config.toml").read_text(), re.M)
-        if m:
-            names.add(f"supabase_db_{m.group(1)}")
-    except OSError:
-        pass
-    if args[i] not in names or args[i + 1:i + 2] != ["psql"]:
-        return False
-    psql = args[i + 2:]
-    valued = {"-U", "-d", "-c", "-P", "-h", "-p", "-v"}
-    k = 0
-    while k < len(psql):
-        a = psql[k]
-        if a in valued:
-            if k + 1 >= len(psql) or "\\!" in psql[k + 1] or "\\o" in psql[k + 1] or "\\copy" in psql[k + 1]:
-                return False
-            k += 2
-        elif re.fullmatch(r"-[AtXqx]+", a) or (not a.startswith("-") and k == len(psql) - 1 and re.fullmatch(r"\w+", a)):
-            k += 1
-        else:
-            return False
-    return True
+# T1055 review: a category lifts only the routine reasons listed for it. Every
+# other ask (an option that writes, a folder flag, a fetch, a script given extra
+# arguments, a pipe into something that reads files, any write) encodes a
+# specific danger and stays, whatever the owner chose.
+_LIFTABLE = {
+    "read": re.compile(r"^cd \S+ enters or sits above a protected path$|^brace expansion: "),
+    "git": re.compile(r"^git (config|ls-tree|for-each-ref|show-ref|name-rev|cherry|count-objects) is not on the "
+                      r"safe subcommand list$"),
+    "tests": re.compile(r"^(bun|bunx|npx) runs unprompted only at the head of a pipeline|^(bunx|npx|bun): only "
+                        r"playwright or supabase|^setting \w+ is not on the safe environment list$"),
+    "tools": re.compile(r"^(bun|bunx|npx|supabase|gh) runs unprompted only at the head of a pipeline|^(bunx|npx|bun): "
+                        r"only playwright or supabase|^setting \w+ is not on the safe environment list$|^bun \S+ can "
+                        r"run scripts the hook cannot check$|^supabase: only start, status, stop and db reset|"
+                        r"^python3? runs code the hook cannot check$|^\S*/\S+ runs a file by path"),
+    "network": re.compile(r"^gh: only reading PRs|^gh runs unprompted only at the head of a pipeline"),
+}
 
 
 def lifted(asks: List[Tuple[str, str]], trusted: frozenset) -> List[str]:
-    """The reasons that still ask: each one whose category is not trusted."""
-    return [r for r, c in asks if not all(part in trusted for part in c.split("+"))
-            or c in ("destructive", "unseen")]
+    """The reasons that still ask: each whose category is not trusted, or is
+    trusted but the reason is not one that category lifts (_LIFTABLE)."""
+    def lifts(reason: str, category: str) -> bool:
+        parts = category.split("+")
+        return all(c in trusted and c in _LIFTABLE and _LIFTABLE[c].search(reason) for c in parts) or (
+            len(parts) > 1 and all(c in trusted for c in parts) and _LIFTABLE["read"].search(reason))
+    return [r for r, c in asks if not lifts(r, c)]
 
 
 def _shell_local(name: str) -> bool:
@@ -1429,6 +1406,16 @@ def _shell_local(name: str) -> bool:
         return False
     return name not in os.environ and not _NEVER_ENV.fullmatch(name) and name not in shell_names \
         and not re.fullmatch(r"[A-Z_]*(PATH|OPTS|OPTIONS|ENV|RC|PS\d|PROMPT\w*|HIST\w*|TMOUT|FIGNORE|MAIL\w*)", name)
+
+
+def _filters_after(k: int, segments: List[str], parsed: list, seps: List[str]) -> bool:
+    """Every part piped after segment k (up to the next non-pipe operator) is a plain text filter."""
+    j = k + 1
+    while j < len(segments) and seps[j].replace("\n", "") in ("|", "|&"):
+        if seps[j] == "|&" or not _pipe_filter(segments[j], parsed[j][0]):
+            return False
+        j += 1
+    return True
 
 
 def _routine_category(why: str, cat: str) -> str:
@@ -1564,7 +1551,14 @@ def analyze_command(command: str, allowed: set, cwd: str = "", trusted: frozense
                    else f"{name} runs unprompted only at the head of a pipeline into "
                         f"{', '.join(sorted(PIPE_FILTERS))}, in a chain of ;, &&, || with no cd before it")
             if why:
-                asks.append((why, _routine_category(why, cat)))
+                tag = _routine_category(why, cat)
+                if not placed(k) and not _filters_after(k, segments, parsed, seps):
+                    tag = "unseen"  # piped into something other than a plain text filter
+                elif not placed(k):
+                    inner = _routine_reason(seg, here)  # the shape around it is the only reason: its own form still counts
+                    if inner:
+                        why, tag = inner, _routine_category(inner, cat)
+                asks.append((why, tag))
         elif name in CODE_RUNNERS and not (placed(k) and all(_writes_nothing(segments[j], parsed[j][0])
                                                             or j in rooted for j in range(k))
                                            and _exact_forge_cli(seg, here)):
@@ -2621,7 +2615,7 @@ def _path_verdict(command: str, config: Dict[str, Any], trusted: frozenset = fro
         hit = _hit(operands + reads, zero, cwd, root, expand=True)
         if hit:
             return "block", f"Blocked: zero-access path {hit}"
-        if name in ("grep", "rg"):
+        if name in ("grep", "rg") and not noted:
             why = _folder_read(name, args, operands, cwd, root, zero)
             if why:
                 note(why)

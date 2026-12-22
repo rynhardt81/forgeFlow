@@ -193,8 +193,8 @@ CATEGORY_HELP = {
     "read": "reading files, the framework's own .claude/ included (cat, ls, rg, sed -n, a cd that only reads)",
     "write": "writing inside the project (mkdir, cp, redirects, git add/commit/stash/worktree); the temp folder is scratch",
     "tests": "tests, lint and type checks (bun test, bun run test|lint|typecheck, bunx tsc|biome|jscpd, playwright test)",
-    "tools": "the project's own tools: its package runner and scripts, its local database CLI, docker for its own "
-             "stack, inline code that names no delete, process or shell",
+    "tools": "the project's own tools: its package runner and scripts, a project script file, its local database "
+             "CLI (inline code and docker exec always ask)",
     "git": "read-only git (status, log, diff, show, ls-tree, config reads, worktree list)",
     "network": "network calls (gh beyond reading PRs, curl to other hosts, a package fetched from the registry, "
                "the database CLI's cloud commands)",
