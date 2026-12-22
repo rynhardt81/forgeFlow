@@ -310,11 +310,7 @@ def _restack_current(gate, root: Path, moved: dict[str, str], skip: set[str]) ->
     print(f"{current} (checked out, not on origin): rebased onto {moved[old][:7]}; not pushed")
 
 
-# A run's closing PR (forge merge --closing): docs, agent instructions and the task registry.
-RUN_CLOSE = re.compile(r"chore/run-close(?:-[A-Za-z0-9._-]+)?")
-
-
-def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
+def restack(project_root: Path, pr_id: str, merged: dict | None = None, complete: bool = True) -> int:
     """After PR `pr_id` merged: complete its tickets; retarget every open PR
     based on its branch to its base (before that branch is deleted, so GitHub
     does not close them); rebase each onto the new base and force-push it with
@@ -336,8 +332,11 @@ def restack(project_root: Path, pr_id: str, merged: dict | None = None) -> int:
     if not _SHA.fullmatch(tip) or merged.get("isCrossRepository") or not re.fullmatch(gate._NAME, head):
         raise ValueError(f"PR {pr_id} is not a branch of this repo with a full head commit id")
     registry = root / "docs" / "tasks" / "registry.json"
-    # T1064: a run's closing PR completes no ticket: each ticket is done by its own PR
-    named = [] if RUN_CLOSE.fullmatch(head) else _tasks_named(f"{head} {merged.get('title') or ''}")
+    named = _tasks_named(f"{head} {merged.get('title') or ''}")
+    if not complete and named:
+        # T1064: a closing PR (forge merge --closing) completes no ticket: each is done by its own PR
+        print(f"not completing {', '.join(named)}: a run's closing PR completes no ticket")
+        named = []
     for task in named:  # merged: done, whatever follows
         try:
             status = ops.find_task(ops.load_registry(registry), task).get("status")

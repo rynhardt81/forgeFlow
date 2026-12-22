@@ -635,6 +635,7 @@ def cmd_merge_tier(args, project_root: Path) -> int:
 
 
 # T1064: the branch of a run's closing PR, which names no ticket.
+_RUN_CLOSE = re.compile(r"chore/run-close(?:-[A-Za-z0-9._-]+)?")
 # T1005: the review evidence /create-pr writes in the PR body's Pre-flight
 # notes (create-pr/GATES.md → Merge tier), in its exact form at a line start
 # (a `- ` bullet allowed), so `Second review:` is not read as `Review:` and an
@@ -729,8 +730,7 @@ def cmd_merge(args, project_root: Path) -> int:
         # T1064: a run's closing PR (task records, the instructions file) names no
         # ticket. Only that branch, and the tier still comes from its diff: every
         # other check below is the same, and a ticket it does name still counts.
-        from pr_flow import RUN_CLOSE
-        if not RUN_CLOSE.fullmatch(str(pr.get("headRefName") or "")):
+        if not _RUN_CLOSE.fullmatch(str(pr.get("headRefName") or "")):
             return refuse("--closing merges only a run's closing PR, from a chore/run-close branch")
     elif args.task.upper() not in tasks:
         return refuse(f"{args.task} is not in the PR's title or branch name (create-pr puts it in the title)")
@@ -748,7 +748,7 @@ def cmd_merge(args, project_root: Path) -> int:
         return refuse("GitHub's list of the PR's files is empty or incomplete; that counts as tier 3: a person merges")
     if args.closing:
         # T1064: no ticket's words can raise its tier, so it may carry only the run's
-        # records: docs, tests, agent instructions and the task registry, never source
+        # records: docs, agent instructions and the task registry; never source or tests
         from merge_tier import closing_path
         try:
             stray = [p for p in _changed_paths(project_root, base, head, files) if not closing_path(p)]
@@ -824,7 +824,7 @@ def cmd_merge(args, project_root: Path) -> int:
     print(f"Merged PR {pr_id} at {head[:7]} (tier {tier}: {reason}); method {method}.")
     from pr_flow import restack
 
-    return restack(project_root, pr_id, {**pr, "state": "MERGED"})
+    return restack(project_root, pr_id, {**pr, "state": "MERGED"}, complete=not args.closing)
 
 
 @_cli_errors(transition_exit=2)

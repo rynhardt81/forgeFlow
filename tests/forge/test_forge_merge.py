@@ -605,6 +605,14 @@ def test_a_closing_pr_that_holds_source_or_config_is_refused(tmp_path, repo, pat
     assert "a closing PR holds only" in proc.stderr
 
 
+def test_a_ticket_shipped_from_a_run_close_branch_with_task_is_completed(tmp_path, repo):
+    head = change(repo, "docs/guide.md")
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), branch="chore/run-close-docs",
+                            title="docs: run close (T101)")
+    assert proc.returncode == 0 and merged(calls), proc.stderr
+    assert "completed T101" in proc.stdout
+
+
 def test_a_suffixed_run_close_branch_is_accepted(tmp_path, repo):
     head = change(repo, "docs/guide.md")
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), task=None,
@@ -643,7 +651,7 @@ def test_a_closing_pr_completes_no_ticket(tmp_path, repo):
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), task=None, branch=CLOSE,
                             title="chore: close the run (T101)")
     assert proc.returncode == 0 and merged(calls), proc.stderr
-    assert "completed T101" not in proc.stdout
+    assert "completed T101" not in proc.stdout and "not completing T101" in proc.stdout
     reg = json.loads((repo / "docs" / "tasks" / "registry.json").read_text())
     assert reg["tasks"][0]["status"] == "pr_pending"
 
