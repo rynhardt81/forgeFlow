@@ -102,10 +102,10 @@ except Exception as _import_error:  # noqa: BLE001
     def read_stdin_to_eof(timeout: float = 3.0, _e=_import_error):  # type: ignore[misc]
         raise RuntimeError(f"hook library unavailable: {_e}")
 try:  # T1055: literal `S=/path` variables written in; without the module every `$` counts, as before
-    from _shell_literals import literal_vars
+    from _shell_literals import readings
 except Exception:  # noqa: BLE001
-    def literal_vars(command: str) -> str:  # type: ignore[misc]
-        return command
+    def readings(command: str) -> list[str]:  # type: ignore[misc]
+        return [command]
 
 _BRANCH = r"(?:feature|fix|chore)/(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]*[A-Za-z0-9_-]"
 _ALLOW = re.compile(
@@ -230,8 +230,21 @@ def decide(command: str, cwd: str | None = None, root: str | None = None) -> str
     """The hook's verdict. Never "allow" for a git command holding a character
     outside printable ASCII, tab and newline: Python's strip()/split() drop a
     non-breaking space the shell keeps in a word, so `feature/x<NBSP>` (a
-    symref to main) would be judged as `feature/x` (T1018 review)."""
-    command = literal_vars(command)
+    symref to main) would be judged as `feature/x` (T1018 review).
+    T1072: each reading of the command is judged and the strictest wins."""
+    best, why = "unset", _WHY[0]
+    for reading in readings(command):
+        verdict = _decide_reading(reading, cwd, root)
+        if best == "unset" or _STRICTNESS.get(verdict, 2) > _STRICTNESS.get(best, 2):
+            best, why = verdict, _WHY[0]
+    _WHY[0] = why
+    return best
+
+
+_STRICTNESS = {"allow": 0, None: 1, "ask": 2, "deny": 3}
+
+
+def _decide_reading(command: str, cwd: str | None, root: str | None) -> str | None:
     verdict = _decide(command, cwd, root)
     if verdict == "allow" and re.search(r"[^\x20-\x7e\t\n]", command):
         return _ask("a character outside printable ASCII in a git command")

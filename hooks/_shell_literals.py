@@ -58,8 +58,24 @@ _SETTER_ANYWHERE = re.compile(r"\b(?:printf|print)\b[^;&|\n]*\s-[A-Za-z]*v|\b(?:
 _SETTERS = {"eval", "source", "."}
 
 
+def readings(command: str) -> list[str]:
+    """T1072: the commands to judge, the strictest verdict winning. Where the walk
+    may misread the command (an assignment in a comment, `# ;e=x`; see _walk),
+    the command as written is judged too."""
+    result, hidden = _walk(command)
+    return [result, command] if hidden and result != command else [result]
+
+
 def literal_vars(command: str) -> str:
-    """The command with each literal variable written in, or as given.
+    """One reading, for a caller that judges only one (an installed damage-control
+    hook from before T1072): where the walk may misread it, the command as written."""
+    result, hidden = _walk(command)
+    return command if hidden else result
+
+
+def _walk(command: str) -> tuple[str, bool]:
+    """The command with each literal variable written in, or as given, and
+    whether the walk may have misread it (see readings and `hidden` below).
 
     Resolved: `NAME=value` as a whole simple command at the top level (the
     command starts at the beginning, after `;` or a newline; not after `&&`,
@@ -81,7 +97,7 @@ def literal_vars(command: str) -> str:
     # file / eval anywhere: no substitution, the command is judged as written
     if "$" not in command or "<<" in command or _OPTION_CHANGE.search(command) or "$'" in command or '$"' in command \
             or _SETTER_ANYWHERE.search(re.sub(r"['\"\\\\]", "", command)):
-        return command
+        return command, False
     values: dict[str, str] = {}
     out: list[str] = []
     n = len(command)
@@ -91,6 +107,12 @@ def literal_vars(command: str) -> str:
     at_command = True    # the next word starts a simple command
     top_start = True     # ...and that command always runs (start, `;` or newline before it, at depth 0)
     heredocs: list[tuple[str, bool]] = []  # (delimiter, strip tabs) waiting for the next newline
+    # T1072: something the walk may misread, so the command as written is judged too:
+    # an unquoted comment or backtick (found below), any blank but space, tab and
+    # newline (the walk's regexes split on CR, FF, NBSP …; the shell does not), or a
+    # `$name` running on into non-ASCII (zsh: the name aé) or, over a backslash-newline, into a name
+    hidden = any(c.isspace() and c not in " \t\n" for c in command) or bool(
+        re.search(r"\$[A-Za-z_][A-Za-z0-9_]*(?:[^\x00-\x7f]|\\\n[A-Za-z0-9_])", command))
     while i < n:
         ch = command[i]
         if quote == "'":
@@ -107,11 +129,11 @@ def literal_vars(command: str) -> str:
             if ch == '"':
                 quote = ""
             elif ch == "`" or command.startswith("$(", i):
-                return command  # a command inside double quotes: its own quoting is not walked
+                return command, False  # a command inside double quotes: its own quoting is not walked
             elif ch == "$":
                 i = _use(command, i, values, out)
                 if i < 0:
-                    return command
+                    return command, False
                 continue
             out.append(ch)
             i += 1
@@ -131,7 +153,7 @@ def literal_vars(command: str) -> str:
         if ch == "$":
             i = _use(command, i, values, out)
             if i < 0:
-                return command
+                return command, False
             at_command = False
             continue
         if ch == "\n":
@@ -140,7 +162,7 @@ def literal_vars(command: str) -> str:
             for delim, tabs in heredocs:  # quoted-delimiter bodies are literal text: copy them
                 end = _body_end(command, i, delim, tabs)
                 if end < 0:
-                    return command
+                    return command, False
                 out.append(command[i:end])
                 i = end
             heredocs.clear()
@@ -153,7 +175,7 @@ def literal_vars(command: str) -> str:
         if command.startswith("<<", i) and not command.startswith("<<<", i):
             m = re.match(r"<<(-?)[ \t]*(?:'([A-Za-z0-9_.-]+)'|\"([A-Za-z0-9_.-]+)\"|\\([A-Za-z0-9_.-]+))", command[i:])
             if not m:
-                return command  # an unquoted delimiter: the body expands, so it would need substituting too
+                return command, False  # an unquoted delimiter: the body expands, so it would need substituting too
             heredocs.append((m.group(2) or m.group(3) or m.group(4), m.group(1) == "-"))
             out.append(m.group(0))
             i += m.end()
@@ -172,7 +194,7 @@ def literal_vars(command: str) -> str:
             elif op == ")":
                 depth -= 1
                 if depth < 0:
-                    return command
+                    return command, False
             at_command = True
             top_start = op == ";" and depth == 0
             continue
@@ -182,17 +204,22 @@ def literal_vars(command: str) -> str:
             if assign and re.match(r"[ \t]*(?:$|[;\n])", command[assign.end():]) and after not in ("&&", "||"):
                 name, ref, text = assign.groups()
                 if not _NAME.fullmatch(name) or name in os.environ or name in _SHELL_NAMES or name in values:
-                    return command
+                    return command, False
                 if ref:
                     inner = ref.strip("${}")
                     if inner not in values or ref.count("{") != ref.count("}"):
-                        return command
+                        return command, False
                     text = values[inner] + text
                 values[name] = text
                 out.append(assign.group(0))
                 i = assign.end()
                 at_command = False
                 continue
+        # T1072: an unquoted `#` at a word start opens a comment (unless zsh's
+        # interactive_comments is off), and a backtick a command whose own
+        # comments the walk does not see: an assignment after either may never run.
+        if ch == "#" and (i == 0 or command[i - 1] in " \t\n;&|()<>") or ch == "`":
+            hidden = True
         # a word
         m = re.match(r"[^\s;&|()<>'\"\\$]+", command[i:])
         if not m:  # a redirect operator or a word starting with a quote or `$` mid-word
@@ -200,15 +227,16 @@ def literal_vars(command: str) -> str:
             i += 1
             continue
         word = m.group(0)
+        hidden = hidden or "`" in word
         if at_command:
             if word in _SETTERS:
-                return command
+                return command, False
             if word in _OPENERS:
                 depth += 1
             elif word in _CLOSERS:
                 depth -= 1
                 if depth < 0:
-                    return command
+                    return command, False
             if word in _OPENERS or word in _CLOSERS or word in _CONTINUES:
                 out.append(word)
                 i += m.end()
@@ -218,7 +246,7 @@ def literal_vars(command: str) -> str:
             if _ASSIGNMENT.match(word):  # a prefix assignment (`X=1 cmd`) or a nested one
                 name = word.split("=", 1)[0]
                 if name in values:
-                    return command
+                    return command, False
                 out.append(word)
                 i += m.end()
                 continue
@@ -226,7 +254,7 @@ def literal_vars(command: str) -> str:
         i += m.end()
         at_command = False
     if quote or heredocs or depth != 0 or not values:
-        return command
+        return command, False
     result = "".join(out)
     # Assigned nowhere else and no other word: the walk wrote each value in,
     # so any remaining bare NAME is another assignment, a `read`, a loop, ….
@@ -238,11 +266,11 @@ def literal_vars(command: str) -> str:
         # to an option (`printf -vS`, `read -rS`) sets it too: leave the command as written
         if re.search(rf"\$\{{{re.escape(name)}(?!\}})", plain) or re.search(
                 rf"(?<![\w$.{{/])-[A-Za-z]+{re.escape(name)}(?![\w])", plain):
-            return command
+            return command, False
         bare = re.findall(rf"(?<![\w$.{{/-]){re.escape(name)}(?![\w])", _strip_assignments(plain, values))
         if bare:
-            return command
-    return result
+            return command, False
+    return result, hidden
 
 
 def _strip_assignments(command: str, values: dict[str, str]) -> str:
