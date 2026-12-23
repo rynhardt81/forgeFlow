@@ -99,6 +99,7 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ### Security
 
+- **uniq's output file is checked as a write** (T1074). `uniq <in> <out>` overwrites its second file operand; damage-control now judges that operand as it judges a redirect to it (inside the project, outside it, or a protected path), and a glob, variable or brace in a uniq command asks. The other filters T1055 allowed write nothing. Re-run `/damage-control install` to get it: a refresh never updates installed hooks.
 - **Damage-control closes several routes past its checks** (T1055): a copy, move, touch, mkdir or redirect that writes outside the project (the temp folder excepted) asks; `git -C` into a folder that is not the project or one of its worktrees asks; a test or build tool (and `bun test`) given a path outside the project asks; an interpreter's script or loader outside the project, or a URL, is never lifted; chmod and pkill are checked in every part of a chain; the hook folder, its patterns, the owner's categories and the shared shell reader are read-only, and the Write and Edit hooks check where a path really leads.
 
 - **`/damage-control`: a command after a sed `a`/`i`/`c` line went unchecked**: the sed reader stopped at the text command, so a write, read or run on the next line (`1a x` then `w ~/.zshrc`, or `s/a/b/e`; also after BSD's `1a\` form) passed. It now skips only the text (with backslash-continued lines) and keeps reading; a newline separates commands
