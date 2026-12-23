@@ -78,8 +78,7 @@ def test_uniq_as_a_filter_still_runs_unasked(repo, cmd):
                                  "uniq 10>/dev/null ../outside.txt", "uniq<src/a.ts - ../outside.txt",
                                  "uniq>src/a.ts in.txt .claude/settings.json", "uniq 1&>/dev/null ../outside.txt",
                                  "uniq 2&>/dev/null ../outside.txt", "uniq 1&>>/dev/null .claude/settings.json",
-                                 "uniq \r&>/dev/null ../outside.txt", "uniq \r2>/dev/null ../outside.txt",
-                                 "uniq in.txt ../x\\ 2>./src/foo"])
+                                 "uniq \r&>/dev/null ../outside.txt", "uniq \r2>/dev/null ../outside.txt"])
 def test_a_redirect_touching_a_word_asks(repo, cmd):
     assert verdict(cmd) != "allow"
 
@@ -115,3 +114,8 @@ def test_an_output_named_like_an_option_is_checked(repo):
 def test_an_output_named_dash_is_a_file_too(repo, out):
     """macOS uniq writes a file named `-` or `--` when it is the second operand."""
     assert verdict(f"cd .claude && uniq ../in.txt {out}") == verdict(f"cd .claude && cat ../in.txt > ./{out}")
+
+
+def test_an_escaped_blank_before_2_is_not_a_descriptor(repo):
+    """`x\\ 2>` is the word `x 2` and a redirect: the hook must not read one path back into the project."""
+    assert verdict(f"uniq in.txt ../x\\ 2>./../{repo.name}/foo") != "allow"
