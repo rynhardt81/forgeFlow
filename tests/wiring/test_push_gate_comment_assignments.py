@@ -154,3 +154,15 @@ def test_a_misread_risk_keeps_the_verdict_the_values_earn(repo, cmd, gate_at_lea
     rank = {None: 0, "allow": 0, "ask": 1, "deny": 2, "block": 2}
     assert rank[gate(cmd, repo)] >= rank[gate_at_least]
     assert rank[dc_verdict(cmd)] >= rank[dc_at_least]
+
+
+@pytest.mark.parametrize("cmd", ["S=merge\n# ;e=x\ngh pr $S${e} 5", "S=pu\n# ;e=x\ngit $S${e}sh origin main"])
+def test_a_real_assignment_beside_a_comment_only_decoy_still_counts(repo, cmd):
+    assert gate(cmd, repo) == "ask"   # (a `$` beside push or gh pr asks; T1078 covers a resolved deny)
+    assert dc_verdict(cmd) != "allow"
+
+
+@pytest.mark.parametrize("cmd", ["a=x\ngit reset --hard$a\\\n\\\nb HEAD~3", 'a=x\ngit "pu$a\\\n\\\nb"sh origin main'])
+def test_repeated_line_joins_after_a_name_are_judged_as_written_too(repo, cmd):
+    assert cmd in lit.readings(cmd)
+    assert gate(cmd, repo) == "ask" and dc_verdict(cmd) != "allow"
