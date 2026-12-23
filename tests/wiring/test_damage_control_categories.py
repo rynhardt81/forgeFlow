@@ -201,7 +201,7 @@ def test_set_categories_refuses_destructive_and_writes_the_rest(project, capsys)
     assert rules.set_categories(root, ["destructive=allow"], False) == 1
     assert rules.set_categories(root, ["read=maybe"], False) == 1
     assert not (root / rules.CATEGORIES_FILE).exists() or "destructive" not in (root / rules.CATEGORIES_FILE).read_text()
-    assert rules.set_categories(root, ["network=allow"], True) == 0
+    assert rules.set_categories(root, ["network=allow"], True, interactive=True, confirm=lambda _: "yes") == 0
     data = json.loads((root / rules.CATEGORIES_FILE).read_text())
     assert {k: data[k] for k in CATS} == {**RECOMMENDED, "network": "allow"}
     assert dc.trusted_categories() == frozenset(CATS)
@@ -278,7 +278,7 @@ def test_destructive_and_unseen_in_the_file_lift_nothing(project):
 
 def test_a_refused_choice_leaves_the_file_as_it_was(project):
     root, _ = project
-    assert rules.set_categories(root, [], True) == 0
+    assert rules.set_categories(root, [], True, interactive=True, confirm=lambda _: "yes") == 0
     before = (root / rules.CATEGORIES_FILE).read_bytes()
     assert rules.set_categories(root, ["destructive=allow"], False) == 1
     assert rules.set_categories(root, ["read=maybe"], False) == 1
