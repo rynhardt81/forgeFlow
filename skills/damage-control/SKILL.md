@@ -80,7 +80,7 @@ python3 .claude/scripts/forge/forge.py damage-control approve <#> [<#> …]
 
 **Trigger phrases**: "damage-control asks too much", "let tests run without asking", "which categories are on"
 
-**Workflow**: Each ask belongs to a category (read, write, tests, tools, git, network); destructive commands and what the hook cannot see always ask or block. Show the choice with `python3 .claude/scripts/forge/forge.py damage-control categories`. Setting it is the owner's step: before the hooks are wired the agent may run `… categories --recommended` (or `--set read=allow …`); once wired, the hook refuses that to the agent, so tell the owner to run it as `! <command>`. ARCHITECTURE.md → Categories has what each one covers.
+**Workflow**: Each ask belongs to a category (read, write, tests, tools, git, network); destructive commands and what the hook cannot see always ask or block. Show the choice with `python3 .claude/scripts/forge/forge.py damage-control categories`. Setting it is the owner's step: letting a category run (`… categories --recommended` or `--set read=allow …`) refuses without a terminal and asks for a typed `yes`, so tell the owner to run it in their own terminal (once the hooks are wired, the hook refuses any `--set` to the agent too). ARCHITECTURE.md → Categories has what each one covers.
 
 ### List Configuration Pathway
 

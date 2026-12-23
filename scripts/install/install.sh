@@ -2214,17 +2214,16 @@ choose_damage_control_categories() {
         ok "damage-control categories kept ($cats)"
         return 0
     fi
-    if [ "${AUTO_YES:-0}" = "1" ] || [ ! -t 0 ]; then
+    if [ "${AUTO_YES:-0}" = "1" ] || [ ! -t 0 ] || [ ! -t 1 ]; then  # T1077: the command needs both
         warn "damage-control asks in every category; choose with: $forge_cmd --recommended (or --set read=allow ...)"
         return 0
     fi
     echo ""
-    echo "damage-control asks before every command it cannot fully read. Let these run:"
-    echo "  reading, writing inside the project, tests/lint/typecheck, the project's own tools, read-only git?"
-    echo "  (network calls and destructive commands keep asking)"
-    read -r -p "Use the recommended categories? [y/N] " cat_choice
-    if [[ "$cat_choice" =~ ^[Yy]$ ]]; then
-        (cd "$PROJECT_DIR" && $forge_cmd --recommended >/dev/null) && ok "damage-control categories set ($cats)"
+    echo "damage-control asks before every command it cannot fully read. Recommended: let these run"
+    echo "  (network calls and destructive commands keep asking; type anything but yes to keep every ask)."
+    # T1077: the command's own typed yes is the one question (it needs this terminal)
+    if (cd "$PROJECT_DIR" && $forge_cmd --recommended); then
+        ok "damage-control categories set ($cats)"
     else
         echo "   Every category keeps asking; change it any time with: $forge_cmd --set <category>=allow"
     fi

@@ -222,8 +222,11 @@ def show_categories(root: Path) -> str:
     return "\n".join(lines)
 
 
-def set_categories(root: Path, pairs: list, recommended: bool) -> int:
-    """Write the owner's choices; refuses anything but the six categories and allow/ask."""
+def set_categories(root: Path, pairs: list, recommended: bool, interactive: bool = False,
+                   confirm: Callable[[str], str] = input) -> int:
+    """Write the owner's choices; refuses anything but the six categories and allow/ask.
+    T1077: a choice that lets a category run (`=allow`, --recommended) needs a
+    person at a terminal and a typed `yes`, as approve does; `=ask` needs neither."""
     chosen = dict(RECOMMENDED) if recommended else load_categories(root)
     for pair in pairs:
         name, _, value = pair.partition("=")
@@ -236,6 +239,18 @@ def set_categories(root: Path, pairs: list, recommended: bool) -> int:
                   f"(categories: {', '.join(CATEGORY_HELP)})", file=sys.stderr)
             return 1
         chosen[name] = value
+    if recommended or any(pair.partition("=")[2] == "allow" for pair in pairs):
+        if not interactive:
+            print("forge damage-control categories: letting a category run needs you at your own terminal "
+                  "(it asks you to type yes); an agent cannot lift its own asks. Setting one to ask needs "
+                  "no terminal.", file=sys.stderr)
+            return 1
+        print("These categories will run without asking:")
+        for name in (k for k in CATEGORY_HELP if chosen.get(k) == "allow"):
+            print(f"  {name:<8} {CATEGORY_HELP[name]}")
+        if confirm("Type yes to set them: ").strip() != "yes":
+            print("Not set; nothing written.")
+            return 1
     path = root / CATEGORIES_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"_note": "The owner's damage-control choices (forge damage-control categories). "
