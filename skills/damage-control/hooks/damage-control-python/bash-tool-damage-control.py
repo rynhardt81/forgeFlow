@@ -1575,8 +1575,9 @@ def analyze_command(command: str, allowed: set, cwd: str = "", trusted: frozense
             asks.append((f"a glob in {name} can expand to a file named like an option (`-v`, `-o`)", "unseen"))
         # T1074: a redirect touching a word (`'1'>x`, `\\1>x`, `10>x`) may or may not
         # take a uniq operand with it; only a lone 2 (`2>&1`) is read as a descriptor.
-        if name == "uniq" and re.search(r"(?<![ \t\n]2)(?<=[^ \t\n<>&])[<>]|(?<=[^ \t\n])&>|[\x00-\x08\x0b-\x1f\x7f]",
-                                        seg):  # and `1&>x`; a CR the shell reads as part of a word
+        # (on the quote-masked text, so an escaped blank before `2>` is a word: `x\\ 2>y`)
+        if name == "uniq" and (re.search(r"(?<![ \t\n]2)(?<=[^ \t\n<>&])[<>]|(?<=[^ \t\n])&>", _mask_quotes(seg))
+                               or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", seg)):  # and `1&>x`; a CR is part of a word
             asks.append(("a redirect touching a word in uniq: the hook cannot tell which file it writes", "unseen"))
         if name == "sort" and not _sort_ok(args):
             asks.append(("a sort option not on the safe list (-o writes a file, --files0-from reads a list of them)",

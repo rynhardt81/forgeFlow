@@ -78,7 +78,8 @@ def test_uniq_as_a_filter_still_runs_unasked(repo, cmd):
                                  "uniq 10>/dev/null ../outside.txt", "uniq<src/a.ts - ../outside.txt",
                                  "uniq>src/a.ts in.txt .claude/settings.json", "uniq 1&>/dev/null ../outside.txt",
                                  "uniq 2&>/dev/null ../outside.txt", "uniq 1&>>/dev/null .claude/settings.json",
-                                 "uniq \r&>/dev/null ../outside.txt", "uniq \r2>/dev/null ../outside.txt"])
+                                 "uniq \r&>/dev/null ../outside.txt", "uniq \r2>/dev/null ../outside.txt",
+                                 "uniq in.txt ../x\\ 2>./src/foo"])
 def test_a_redirect_touching_a_word_asks(repo, cmd):
     assert verdict(cmd) != "allow"
 
