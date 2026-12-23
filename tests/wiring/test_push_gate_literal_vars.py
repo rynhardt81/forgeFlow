@@ -49,7 +49,8 @@ def decide(cmd: str, work: Path) -> "str | None":
     S + "if bun run test > $S/t9.log 2>&1; then\n  git add -A && git commit -q -m x\nfi\ngit status --short",
     "git diff -U1 -- tests | rg \"^[-+@d]\" | cut -c1-170\n" + S + "(time bun run test) > $S/tidy.log 2>&1; echo \"exit $?\"",
     # an interpreter's inline code: `$` is JavaScript there, `.push(` a method call
-    "bun -e 'const a=[];a.push(1);console.log(`${a}`)'\ngit status --short",
+    # (T1073: beside a git command the `.push(` counts again; see test_push_gate_inline_push)
+    "bun -e 'const a=[];a.push(1);console.log(`${a}`)'\nrg -n x src",
     "python3 -c 'print(\"$HOME\")' 2>&1\ngit log --oneline -1",
     # `$\\` in a double-quoted rg pattern is a literal dollar
     "rg -n \"toLocale|\\bR\\$|R\\\\$\\{\" src --glob '*.ts'; git status --short",
