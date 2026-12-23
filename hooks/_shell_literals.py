@@ -110,9 +110,9 @@ def _walk(command: str) -> tuple[str, bool]:
     # T1072: something the walk may misread, so the command as written is judged too:
     # an unquoted comment or backtick (found below), any blank but space, tab and
     # newline (the walk's regexes split on CR, FF, NBSP …; the shell does not), or a
-    # `$name` running on into non-ASCII (zsh: the name aé) or followed by a backslash-newline (the line joins)
+    # `$name` running on into non-ASCII (zsh: the name aé), or any backslash-newline (a joined line can make a name)
     hidden = any(c.isspace() and c not in " \t\n" for c in command) or bool(
-        re.search(r"\$[A-Za-z_][A-Za-z0-9_]*(?:[^\x00-\x7f]|\\\n)", command))
+        re.search(r"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7f]", command)) or "\\\n" in command
     while i < n:
         ch = command[i]
         if quote == "'":

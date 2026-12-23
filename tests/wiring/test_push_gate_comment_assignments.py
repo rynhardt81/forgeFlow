@@ -166,3 +166,9 @@ def test_a_real_assignment_beside_a_comment_only_decoy_still_counts(repo, cmd):
 def test_repeated_line_joins_after_a_name_are_judged_as_written_too(repo, cmd):
     assert cmd in lit.readings(cmd)
     assert gate(cmd, repo) == "ask" and dc_verdict(cmd) != "allow"
+
+
+def test_a_line_join_inside_an_assignment_name_is_judged_as_written_too(repo):
+    cmd = "ab=x\na\\\nb=pu\ngit ${ab}sh origin main"
+    assert cmd in lit.readings(cmd)
+    assert gate(cmd, repo) == "ask"
