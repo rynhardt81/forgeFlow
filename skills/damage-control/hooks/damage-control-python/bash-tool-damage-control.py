@@ -43,10 +43,10 @@ for _lib in (Path(__file__).resolve().parent.parent, Path(__file__).resolve().pa
         sys.path.append(str(_lib))  # after the standard library: a planted json.py there shadows nothing
         break
 try:
-    from _shell_literals import literal_vars
+    from _shell_literals import readings
 except Exception:  # noqa: BLE001 — without it every `$` counts, as before
-    def literal_vars(command: str) -> str:
-        return command
+    def readings(command: str) -> List[str]:
+        return [command]
 
 
 # ============================================================================
@@ -3280,14 +3280,18 @@ def _worst(verdicts: List[Tuple[bool, bool, str]]) -> Tuple[bool, bool, str]:
         or (False, False, "")
 
 
-def check_command(command: str, config: Dict[str, Any], cwd: str = "", _depth: int = 0) -> Tuple[bool, bool, str]:
+def check_command(command: str, config: Dict[str, Any], cwd: str = "", _depth: int = 0,
+                  _read: bool = False) -> Tuple[bool, bool, str]:
     """T1055 front: literal `S=/path` variables are written in; a `for` loop
     over plain words is judged once per value; each `$(…)` the scan can read
     is judged on its own, and the command with an unresolvable word in its
     place (so a reader of its output still asks: `cat $(…)` may name a
     secret). The worst verdict wins."""
-    if _depth == 0:
-        command = literal_vars(command)
+    if _depth == 0 and not _read:
+        forms = readings(command)  # T1072: with a comment or backtick, the command as written too
+        if len(forms) > 1:
+            return _worst([check_command(f, config, cwd, 0, _read=True) for f in forms])
+        command = forms[0]
     # Whatever blocked before still blocks: the readings below only turn asks into finer verdicts.
     plain = _check_one(command, config, cwd)
     if plain[0] or not plain[1]:
