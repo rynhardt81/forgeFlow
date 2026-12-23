@@ -400,9 +400,17 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     # chain that stashes is judged by every check below; any other "push" asks.
     has_git = bool(re.search(r"\bgit\b", text))
     # T1055: `.push(` is a method call in inline JavaScript (`a.push(x)`), never a git subcommand.
-    has_push = "push" in re.sub(r"['\"\\]", "", _STASH_PUSH.sub(" ", _METHOD_PUSH.sub(" ", command))).lower()
+    # T1073: unless the command names git or a way to start a program: a git library's push is a `.push(` too.
+    named = bool(_STARTS_PROGRAM.search(text))  # the ticket's rule, whatever runs the code (ruby, pypy …)
+    starts = named and bool(_INLINE_RUN.search(text))
+    unpushed = command if named else _METHOD_PUSH.sub(" ", command)
+    has_push = "push" in re.sub(r"['\"\\]", "", _STASH_PUSH.sub(" ", unpushed)).lower()
     if has_push and (has_git or re.search(r"\bgh\b", text)):  # gh repo create --push
         return _ask("a push the gate does not allow: chained, another remote or branch, or a refspec")
+    # After the chained-push reason above, which _replaced turns into a deny. Here:
+    # nodegit, pygit2, dulwich (no word `git`); `.push (`, `["push"](`, `import push`.
+    if starts and has_push:
+        return _ask("the word push beside a git library or a way to start a program")
     # Any expansion beside push or git asks: it can spell a hidden push (`${G}t push`,
     # `git $(printf ...)`, `X=pu; Y=sh; git $X$Y`). The exceptions are
     # `$(git config KEY)`, which create-pr reads, and (T1022) a `$` that cannot
@@ -964,6 +972,13 @@ _FD_REDIRECT = re.compile(r"\d?>&\d|\d?>>?/dev/null")
 # with `2>&1`. A `$` there is JavaScript or Python text the shell never
 # expands; code that runs a push needs no `$` (the push-word search still reads it).
 _METHOD_PUSH = re.compile(r"\.push\(", re.IGNORECASE)
+# T1073: a command that runs an interpreter (any form: inline flags, stdin, a
+# heredoc) and holds one of these stems anywhere: a git library or a program
+# starter, not after a letter: `posix_spawn`, `create_subprocess_exec`,
+# `Deno.Command`, `isomorphic-git` count, `digits` and `filesystem` do not.
+_INLINE_RUN = re.compile(r"\b(?:nodejs|node|bun|deno|python[\d.]*|pypy[\d.]*|ipython[\d.]*|tsx|ts-node|ruby|irb|perl|php)\b")
+_STARTS_PROGRAM = re.compile(r"(?<![a-z])(?:git|dulwich|child_process|exec|spawn|fork|subprocess|popen|system|command)"
+                             r"|nodegit|pygit|\$`")
 _INLINE_CODE = re.compile(r"[ \t]*(?:bun|node)[ \t]+(?:-e|--eval|-p|--print)[ \t]+'[^']*'(?:[ \t]+2>&1)?[ \t]*"
                           r"|[ \t]*python3?[ \t]+-c[ \t]+'[^']*'(?:[ \t]+2>&1)?[ \t]*")
 
