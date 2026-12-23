@@ -1567,12 +1567,18 @@ def analyze_command(command: str, allowed: set, cwd: str = "", trusted: frozense
             reason = _safe_sub_reason(name, args)
             if reason:
                 asks.append((reason, cat))
-        if name in ("sed", "sort", "printf") and _expands(seg):
+        if name in ("sed", "sort", "printf", "uniq") and _expands(seg):
             asks.append((f"a variable in {name}: its value can be a script or an option the hook cannot see", "unseen"))
         # Any glob: its matches can be named like options (`-v`, `-o`), and a
         # hook-side expansion would differ from zsh's (`[^…]`, an earlier cd).
-        if name in ("sed", "sort", "printf") and _globbed_words(seg):
+        if name in ("sed", "sort", "printf", "uniq") and _globbed_words(seg):
             asks.append((f"a glob in {name} can expand to a file named like an option (`-v`, `-o`)", "unseen"))
+        # T1074: a redirect touching a word (`'1'>x`, `\\1>x`, `10>x`) may or may not
+        # take a uniq operand with it; only a lone 2 (`2>&1`) is read as a descriptor.
+        # (on the quote-masked text, so an escaped blank before `2>` is a word: `x\\ 2>y`)
+        if name == "uniq" and (re.search(r"(?<![ \t\n]2)(?<=[^ \t\n<>&])[<>]|(?<=[^ \t\n])&>", _mask_quotes(seg))
+                               or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", seg)):  # and `1&>x`; a CR is part of a word
+            asks.append(("a redirect touching a word in uniq: the hook cannot tell which file it writes", "unseen"))
         if name == "sort" and not _sort_ok(args):
             asks.append(("a sort option not on the safe list (-o writes a file, --files0-from reads a list of them)",
                          "unseen"))
@@ -2020,7 +2026,38 @@ def _tokens(segment: str) -> Tuple[List[str], List[Tuple[str, str]]]:
         words.pop(0)
     while words and words[0] in KEYWORDS_DROP:
         words.pop(0)
-    return _unwrap(words), redirects
+    words = _unwrap(words)
+    # T1074: `uniq in out` writes out, as `> out` would. Its operands come from
+    # _argv, which keeps `uniq 5 >x out`'s 5 and reads `! X=1 uniq` as uniq.
+    argv = _argv(segment)[0]
+    if argv and os.path.basename(argv[0]) == "uniq":
+        # an output named like an option is a path: `./` keeps the path rules from reading `--a=x` as an option
+        # (macOS uniq writes a file named `-` or `--` too)
+        redirects += [(">", "./" + t if t.startswith("-") else t) for t in _uniq_outputs(argv[1:])]
+    return words, redirects
+
+
+def _uniq_outputs(args: List[str]) -> List[str]:
+    """uniq's file operands after the first ([INPUT [OUTPUT]]): what it writes.
+    Only a number after -f, -s or -w is a value; any other word counts, so a
+    misread fails toward a write."""
+    files, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if files:  # BSD uniq stops reading options at the first file: `uniq in -x` writes `-x`, `uniq in --` `--`
+            files += args[i:]
+            break
+        if a == "--":
+            files += args[i + 1:]
+            break
+        if (re.fullmatch(r"-[cdDiuz]*[fsw]", a) or a in ("--skip-fields", "--skip-chars", "--check-chars")) \
+                and args[i + 1:i + 2] and args[i + 1].isdigit():
+            i += 2
+            continue
+        if not (a.startswith("-") and a != "-"):
+            files.append(a)
+        i += 1
+    return files[1:]
 
 
 def _resolve(word: str, cwd: str, root: str = "") -> List[str]:
@@ -2523,7 +2560,9 @@ def _path_verdict(command: str, config: Dict[str, Any], trusted: frozenset = fro
         writes = [t for op, t in redirects if _is_write_redirect(op)]
         if _unquoted_brace(seg):
             # T1055: a reader's plain `{a,b}` list, each word written out and checked as an operand
-            spelled = _brace_words(seg) if cat == "read" else None
+            # (not uniq's: a second word is the file it writes, T1074)
+            spelled = _brace_words(seg) if cat == "read" and os.path.basename((_argv(seg)[0] or [""])[0]) != "uniq" \
+                else None
             if spelled is not None:
                 hit = _hit(spelled, zero, cwd, root, expand=True)
                 if hit:
