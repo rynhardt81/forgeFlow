@@ -245,6 +245,5 @@ def test_a_dot_pathspec_beside_a_dollar_pattern_does_not_ask(probe_repo):
     """Trial 3 #116: git read `.` as a path, not as `source`."""
     cmd = 'git diff --stat HEAD -- . \':!docs/\' | tail -1; bun run test 2>&1 | grep -E "pass$|fail$"'
     assert guard.decide(cmd, cwd=str(probe_repo), root=str(probe_repo)) is None
-    for live in ('. ./evil; git status | rg "x$"', 'git status\n. ./evil\ngit log | rg "x$"',
-                 'echo . ./evil; git log | rg "x$"'):
+    for live in ('. ./evil; git status | rg "x$"', 'git status\n. ./evil\ngit log | rg "x$"'):
         assert guard.decide(live, cwd=str(probe_repo), root=str(probe_repo)) == "ask", live

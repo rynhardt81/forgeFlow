@@ -2,9 +2,10 @@
 
 The push gate judged a whole line at once, so `git status; tail -5 push.log`
 asked for the word push in a file name, and `git log -1; echo $i` for a `$`
-git never sees. A plain reader (cat, tail, echo ...) at the top level, whose
-output reaches only readers, is now left out of those two checks. Anything
-that could carry its text or its `$` to git still asks.
+git never sees. A plain reader (cat, tail, echo ...) is now left out of those
+two checks, but only on a line where the gate knows every command: two reviews
+of the first version, which kept what it did not know, got real pushes past it
+(the last block of STILL_STOPS).
 """
 
 from __future__ import annotations
@@ -27,6 +28,16 @@ QUIET = [
     "sed -n '1,40p' tests/test_push_gate.py; git diff --stat",
     "git log -1 && rg -n foo push.log 2>/dev/null | head -5",
     "git status; ls $D/*.md 2>&1 | wc -l",
+    'git status; rg "a$" push.log', "if true; then cat push; fi; git status", "if true; then :; else cat push; fi; git status",
+    "git status; cat push |& head", "git status || cat push", "git status; rg -n 'T\\d{3}' push.log",
+    "sed -n '/^# T1/,$p' docs/push*/t.md; git status", "set -e\ngit status\nS=x\ncat push.log",
+    "git status; fd -t f push docs | sort -u | uniq -c", "git status; echo $?; echo pushed", "cd /tmp && git status; echo $x",
+    "gh pr view 5 --json body -q .body; git fetch -q; echo $x", r"git status; sed -n '/R15\./,/^#/p' docs/push.md",
+    "git status; rg push ~/notes",
+    # pinned as asking until T1083 (tests/wiring/test_unattended_round_3.py)
+    "git status; echo $HOME", "git status; echo ${HOME}", "git status; echo 'a$x'", "git status; rg 'x$' f | sort",
+    "git status; rg 'x$' src/*.ts", "git status; 'rg' 'x$'",
+    'echo . ./evil; git log | rg "x$"',  # and in test_unattended_round_4.py
 ]
 
 STILL_STOPS = [
@@ -50,7 +61,7 @@ STILL_STOPS = [
     "functions[cat]=git; git status; cat push", "PATH=/tmp/x:$PATH; git status; cat $Y",
     '. ";"; git status; cat push', "hash -p /tmp/x cat; git status; cat push",
     "git status; rg --pre=sh x push.sh", "git status; rg '--pre' sh x push.sh", 'git status; rg --p""re sh x push.sh',
-    "git status; fd . -x sh push.sh", "git status; sed -n '1e git push' f", "git status; sed -n '1w push' f",
+    "git status; fd a -x sh push.sh", "git status; sed -n '1e git push' f", "git status; sed -n '1w push' f",
     "git status; sed 's/a/git push/e' f", "git status; sort --compress-program=push f",
     "GIT_EXTERNAL_DIFF=/tmp/push; git diff; cat $X", "export GIT_SSH=/tmp/x; git fetch; echo push",
     "git status; rg \\\n--pre=sh x push.sh", "git status; sed -n 1p \\\n-i push", "echo push >&2x; git status",
@@ -60,6 +71,32 @@ STILL_STOPS = [
     "git status; echo ${X:-$(id)}", "git status; echo $((a[1]))", "git status; echo ${a[x]}",
     "git status; echo $a[1]", "git status; echo $'push'", "git status # it's\necho $X",
     "git status; cat $(rg --pre=sh x f)", "git status; cat $(fd x -x sh)", "git status; echo git $X",
+    # found by review: an expansion, glob or brace that turns into an option
+    "git status; fd main $(echo -x gi)t push origin {/}", "set -- -x git; fd main $1 $2 push origin {/}",
+    "git status; X='-x git'; fd main $X push origin", "git status; for o in -x; do fd README $o ./run push; done",
+    "git status; fd README {-x,/usr/bin/gi?,push,origin,main}", "git status; cat $(fd README {-x,/usr/bin/gi?,push})",
+    "git status; echo --pre=git; rg $_ main push", "git status; for o in -i; do sed -n 1p $o push; done",
+    "git status; echo push | sort {-o,run.sh}", "git status; sort push $(echo -o out)", "git status; rg * push",
+    "git status; fd a -?un push", 'git status; grep "$(echo --filter=md:gi)t push origin main" x R.md',
+    "git status; grep --filter=md:sh push R.md", "git status; rg --hostname-bin=./x push", "git status; rg a$X push",
+    "git status; fd a -X ./run push", "git status; fd a -Hx ./run push", "git status; fd a -0x ./run push",
+    "git status; fd a --exec ./run push", "git status; sed -i 1p push", "git status; sed -n '1p;w push' f",
+    "git status; sed -n 1p -i push", "git status; uniq push out", "git status; sed; cat push; sh x",
+    # ... a command the gate does not know, or one that can use the reader's text
+    "echo push; $(echo gi)t $_ origin main; git status", "echo --push; gh repo create x --source=. $_",
+    "git status; echo push; git log $_", "git status; echo push; git log ${_}",
+    "git status; { :; echo a } always { $(echo gi)t push origin main }", "git status; printf -v 'commands[cat]' g; cat push",
+    "git status; zmodload zsh/parameter; set -A commands cat x; cat push", "git status; path=.; cat push",
+    "git status; for path in .; do cat push; done", "git status; read PATH; cat push", "git status; PATH=.; cat push",
+    "trap x EXIT; git status; cat push", "coproc x; git status; cat push", "functions[cat]+=x; git status; cat push",
+    "git status; export RIPGREP_CONFIG_PATH=x; rg push", "git status; RIPGREP_CONFIG_PATH=x; rg push .",
+    "gh repo create x; echo gh push", "git status; echo --web; gh pr view $x; cat push", "git status; gh pr merge 5; cat $x", "git status; ls GIT push", "git status; python3 x.py; cat push",
+    "cat() { python3 .claude/scripts/forge/forge.py \"$@\"; }; git status; cat push",
+    # ... characters Python and the shells split at differently, and what the scan does not model
+    "git status; echo push >&2\u3000x", "git status; rg \x0b--pre=sh push", "git status; cat push\x00",
+    "git status; cat push\xa0x", "git status; echo push x>/dev/null", "git status; echo \\' push > f \\'",
+    'git status; echo $"push"', "git status; echo push (x", "git status; echo push )", "git status; cat < push",
+    "git status; cat push # x", "git status; echo $1[x]", "git status; cat 'push",
 ]
 
 
@@ -78,8 +115,12 @@ def test_what_could_reach_git_still_stops(work, command):
     assert guard.decide(command, str(work), str(work)) in ("ask", "deny")
 
 
-def test_a_huge_line_stays_fast(work):
-    line = "git status; " + "echo push $X $(cat f) 'a' | head; " * 6000
+@pytest.mark.parametrize("line", [
+    "git push --force origin main; git commit -m '" + "a b " * 150_000 + "'",
+    "git push origin main; " + "echo push $X $(cat f) 'a' | head; " * 6000,
+    "git status; " + "echo push $X $(cat f) 'a' | head; " * 550,
+])
+def test_a_huge_line_stays_fast(line):
     started = time.monotonic()
     guard._without_readers(line)
-    assert time.monotonic() - started < 2
+    assert time.monotonic() - started < 1

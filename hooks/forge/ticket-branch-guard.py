@@ -48,8 +48,8 @@ $S/wt …` is judged as the folder it names; a `$` in an interpreter's
 single-quoted inline code, `$\\` in a double-quoted rg/grep pattern and a
 JavaScript `.push(` call do not count.
 T1083: a plain reading command beside git (`git status; tail push.log; echo $i`)
-is left out of the push-word and `$` checks when nothing on the line can carry
-its text to git or a file (_without_readers).
+is left out of the push-word and `$` checks when the gate knows every command
+on the line and none can use the reader's text (_without_readers).
 Asks (fail closed) for the forms it recognises: a command that names `git`
 or `gh` and `push` after quotes and backslashes are dropped (the default
 branch, HEAD, refspecs, force, delete, mirror, `--mirr`, other remotes,
@@ -1005,47 +1005,76 @@ def _inert_segment(segment: str, programs: set[str]) -> bool:
         r"(?:^|\s)['\"]?(?:--pre|--replace|-r)\b", segment)
 
 
-# T1083: commands that only read and print. Each may still be told to run or
-# write something, so _reads_only refuses those options.
-_READERS = {"basename", "cat", "cut", "date", "dirname", "echo", "fd", "grep", "head", "ls", "pwd", "rg", "sed",
-            "sleep", "sort", "tail", "tr", "uniq", "wc"}
-_SED_ADDRESS = r"(?:[0-9]+|\$|/[^/\\]*/)"
+# T1083: programs that print what they are given and have no option that runs a
+# program or writes a file, so any argument is fine.
+_PRINTERS = {"basename", "cat", "cut", "date", "dirname", "echo", "head", "ls", "pwd", "sleep", "tail", "tr", "wc"}
+# Readers that can run or write: only these options, spelled out. (Claude Code's
+# grep is ugrep, whose --filter runs a program; rg has --pre, fd -x, sort -o.)
+_READER_OPTIONS = {
+    "rg": r"-[A-Za-z0-9]+|--(?:files|hidden|heading|no-heading|no-filename|no-ignore|json|count|multiline)",
+    "grep": r"-[ABCEFHLcehilmnoqsvwx0-9]+",
+    "fd": r"-[0-9EHILadegipstu]+|--(?:hidden|no-ignore|max-depth|type)",
+    "sort": r"-[bdfghiMnRrsuVz]+",
+    "uniq": r"-[cdiu]+",
+}
+_SED_ADDRESS = r"(?:[0-9]+|\$|/(?:[^/\\]|\\.)*/)"
 _SED_PRINT = re.compile(rf"{_SED_ADDRESS}(?:,{_SED_ADDRESS})?p")
-# An expansion that only fills in text: a plain name, `$?`, `$1`, or `$(…)`
-# holding plain words, whose commands _plain_expansion checks are readers too.
+# The scan writes an expansion as _FILLED and an unquoted glob character as
+# _GLOB, so a word shows where text the gate cannot see may stand.
+_FILLED, _GLOB = "\x01", "\x02"
+# An expansion that only fills in text: a plain name (not `$_`, the last word of
+# the command before), `$?`, `$1`, or `$(...)` holding literal readers.
 _PLAIN_EXPANSION = re.compile(
-    r"\$(?:[A-Za-z_]\w*(?![\w\[])|\{[A-Za-z_]\w*\}|[0-9?#](?!\[)|\((?P<inner>[^()$`'\"\\<>;&#\n]*)\))")
-
-
+    r"\$(?:(?!_\b)[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_\[])|\{(?!_\})[A-Za-z_][A-Za-z0-9_]*\}|[0-9?](?!\[)"
+    r"|\((?P<inner>[^()$`'\"\\<>;&#\n{}]*)\))")
 # `2>&1`, `>/dev/null` as whole words: `>&2x` writes a file named 2x
-_PLAIN_REDIRECT = re.compile(r"(?<![^\s])[12]?(?:>&[12]|>>?[ \t]*/dev/null)(?![^\s;|])")
+_PLAIN_REDIRECT = re.compile(r"(?<![^ \t\n])[12]?(?:>&[12]|>>?[ \t]*/dev/null)(?![^ \t\n;|])")
+_LOOP = re.compile(r"for (?!path |fpath |cdpath )[a-z][a-z0-9_]* in( .*)?", re.DOTALL)
+_ASSIGNED = re.compile(r"(?!path=|fpath=|cdpath=)(?:[a-z][a-z0-9_]*|[A-Z])=.*", re.DOTALL)
+_KEYWORD = re.compile(r"[ \t]*(?:(?:do|then|else|if|elif)[ \t]+)?")
 
 
 def _reads_only(words: list[str]) -> bool:
-    """The simple command prints and does nothing else: a reader by its bare
-    name, no word naming git or gh, no option that runs a program or writes a file."""
+    """The simple command prints and does nothing else, whatever its
+    expansions and globs turn into."""
     name, args = (words[0], words[1:]) if words else ("", [])
-    if name not in _READERS or any(re.search(r"\b(?:git|gh)\b", w, re.IGNORECASE) for w in args):
+    if any(re.search(r"\b(?:git|gh)\b", w, re.IGNORECASE) for w in args):
         return False
-    if name == "rg":
-        return not any(w.startswith(("--pre", "--hostname-bin")) for w in args)
-    if name == "fd":
-        return not any(re.match(r"-[A-Za-z]*[xX]|--exec", w) for w in args)
-    if name == "sort":
-        return all(re.fullmatch(r"-[bdfghiMnRrsuVz]+|-[kt]\S*|[^-].*", w) for w in args)
-    if name == "uniq":  # its second operand is a file it writes
-        return all(re.fullmatch(r"-[cdiu]+", w) for w in args)
-    if name == "sed":  # `-n '<address>p'` only: `e`, `w` and `s///e` run or write
+    if name in _PRINTERS:
+        return True
+    # an expansion can become an option (`$X`, or `f$X` where bash splits it),
+    # and so can a glob that starts a word
+    if name not in _READER_OPTIONS and name != "sed" or any(
+            _FILLED in w or w.startswith(_GLOB) or (w.startswith("-") and _GLOB in w) for w in args):
+        return False
+    if name == "sed":  # `-n '<address>p' <files>` only: `e`, `w` and `s///e` run or write
         return len(args) > 1 and args[0] == "-n" and bool(_SED_PRINT.fullmatch(args[1])) \
             and not any(w.startswith("-") for w in args[2:])
-    return True
+    if name == "uniq" and any(not w.startswith("-") for w in args):  # `uniq in out` writes a file
+        return False
+    return all(re.fullmatch(_READER_OPTIONS[name], w) for w in args if w.startswith("-"))
+
+
+def _known(words: list[str]) -> bool:
+    """A command beside a reader that cannot use its text or change what a
+    later name runs: git and the forge CLI (still judged by every check), a
+    literal read of a PR, cd, a loop's own words, `set -e`, a plain assignment."""
+    line = " ".join(words)
+    return not words or words[0] in ("git", "cd") or words in (["do"], ["done"], ["then"], ["else"], ["fi"], ["true"],
+                                                               [":"], ["set", "-e"]) \
+        or words[:2] == ["python3", ".claude/scripts/forge/forge.py"] \
+        or (words[:2] == ["gh", "pr"] and words[2:3] in (["view"], ["checks"], ["list"], ["diff"]) and _FILLED not in line) \
+        or bool(_LOOP.fullmatch(line)) or (len(words) == 1 and bool(_ASSIGNED.fullmatch(words[0])))
 
 
 def _plain_expansion(text: str, i: int) -> int | None:
     """Where the expansion at `text[i]` ends, when it only fills in text."""
     m = _PLAIN_EXPANSION.match(text, i)
-    if not m or (m.group("inner") is not None
-                 and not all(_reads_only(part.split()) for part in m.group("inner").split("|"))):
+    if not m:
+        return None
+    inner = m.group("inner")
+    if inner is not None and not all(
+            _reads_only(re.sub(r"[*?\[]", _GLOB, part).split()) for part in inner.split("|")):
         return None
     return m.end()
 
@@ -1055,20 +1084,18 @@ def _without_readers(command: str) -> str:
     checks that look for the word push or a `$` beside git. `git status; tail
     push.log` then holds no push, and `git log -1; echo $i` no `$`.
 
-    Left out only where git cannot be reached: the line is returned as it is
-    unless every pipe ends in a reader, no file is written or fed in (only
-    `2>&1` and `/dev/null`), and it holds no subshell, process substitution,
-    heredoc, comment, function, rebound name, changed PATH or GIT_ variable.
-    So a reader's text goes to the terminal and git's own words are untouched:
-    the line does what its commands would do as separate calls."""
-    text = _FORGE_FN.sub(lambda m: m.group(0) if m.group(1) in _SHADOWED | _READERS else "", command)
-    # a continuation can hide a leading `-`, and Python splits words at characters the shell keeps
-    if re.search(r"\\\n|[\r\v\f\x00-\x08\x1c-\x1f\x85\xa0]", text):
+    Only when every command on the line is a reader (_reads_only) or one that
+    cannot use a reader's text (_known), and every pipe ends in a reader; else
+    the line comes back as it is and is judged as before. So does a line with
+    anything the scan does not model: a redirect but `2>&1` and `/dev/null`, a
+    parenthesis or brace outside a plain expansion, a comment, a backtick, a
+    continuation, a blank other than space, tab and newline."""
+    if len(command) > 20_000 or re.search(r"\\\n|[\x00-\x08]", command) \
+            or any(ch.isspace() and ch not in " \t\n" for ch in command):
         return command
-    text = _PLAIN_REDIRECT.sub(lambda m: " " * len(m.group(0)), text)
-    parts, ops = [""], []  # each simple command, expansions written as `x`; the operator after it
-    spans, start = [], 0
-    quote, i = "", 0
+    text = _PLAIN_REDIRECT.sub(lambda m: " " * len(m.group(0)), command)
+    parts, spans, ops = [""], [], []  # each simple command as the scan writes it, where it stands, what follows it
+    quote, i, start = "", 0, 0
     while i < len(text):
         ch = text[i]
         if quote == "'":
@@ -1083,15 +1110,17 @@ def _without_readers(command: str) -> str:
             end = _plain_expansion(text, i)
             if end is None:
                 return command
-            parts[-1] += "x"
+            parts[-1] += _FILLED
             i = end
             continue
         elif quote == '"':
             quote = "" if ch == '"' else quote
         elif ch in "'\"":
             quote = ch
-        elif ch in "()<>#":
+        elif ch in "()<>{}#":
             return command
+        elif ch in "*?[":
+            ch = _GLOB
         elif ch in ";&|\n":
             op = text[i:i + 2] if text[i:i + 2] in ("&&", "||", "|&") else ch
             spans.append((start, i))
@@ -1102,24 +1131,21 @@ def _without_readers(command: str) -> str:
             continue
         parts[-1] += ch
         i += 1
-    if quote or _rebinds(text):
+    if quote:
         return command
     spans.append((start, len(text)))
-    readers, kept = [], ""
-    for part, (a, b) in zip(parts, spans):
-        lead = re.match(r"\s*(?:(?:do|then|else)\s+)?", part).end()  # the same length in `text`: no expansion in it
+    kept, piped = "", False
+    for part, (a, b), op in zip(parts, spans, [*ops, ""]):
+        lead = _KEYWORD.match(part).end()  # as long in `text`: a keyword holds no expansion
         try:
             words = shlex.split(part[lead:])
-        except ValueError:
+        except ValueError:  # a trailing backslash
             return command
-        # `. file`, `read PATH`, `for path in`, `functions[cat]=git`, `GIT_SSH=x`
-        if words[:1] == ["."] or any(
-                w in ("PATH", "path", "trap", "coproc") or re.match(r"\w+\[.*\]\+?=|GIT_", w) for w in words):
+        reads = _reads_only(words)
+        if not reads and (piped or not _known(words)):
             return command
-        readers.append(_reads_only(words))
-        kept += (text[a:a + lead] + ":" if readers[-1] else text[a:b]) + (ops[len(readers) - 1] if len(ops) >= len(readers) else "")
-    if any(op in ("|", "|&") and not reads for op, reads in zip(ops, readers[1:])):
-        return command
+        kept += (text[a:a + lead] + ":" if reads else text[a:b]) + op
+        piped = op in ("|", "|&")
     return kept
 
 
