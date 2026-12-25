@@ -36,7 +36,8 @@ _SHELL_NAMES = {
     "funcfiletrace", "functrace", "funcsourcetrace", "zsh_eval_context", "dis_aliases", "dis_galiases",
     "dis_saliases", "dis_builtins", "dis_functions", "dis_patchars", "dis_reswords", "precmd_functions",
     "preexec_functions", "chpwd_functions", "periodic_functions", "zshaddhistory_functions",
-    "zshexit_functions", "line", "word",
+    "zshexit_functions", "line", "word", "fignore", "functions_source", "dis_functions_source",
+    "zle_bracketed_paste", "zsh_scheduled_events",
 }
 # Words that open or close a compound command at command position: an
 # assignment inside one may not run, or may run more than once.

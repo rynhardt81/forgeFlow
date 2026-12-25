@@ -10,6 +10,9 @@ of the first version, which kept what it did not know, got real pushes past it
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 import time
 
 import pytest
@@ -97,7 +100,16 @@ STILL_STOPS = [
     "git status; cat push\xa0x", "git status; echo push x>/dev/null", "git status; echo \\' push > f \\'",
     'git status; echo $"push"', "git status; echo push (x", "git status; echo push )", "git status; cat < push",
     "git status; cat push # x", "git status; echo $1[x]", "git status; cat 'push",
+    # second review: a pipe into a compound command, and one line per guard nothing else pinned
+    "echo push origin main | if echo; then git -c 'alias.x=!xargs git' x; fi", "echo push |& if cat; then git apply; fi",
+    "git status; echo $X | if pwd; then git -c alias.x='!sh' x; fi", "cat push | git status", "cat push |& git status",
+    "git status; echo gh push", "gh pr view $x; cat push; git status", "git status; gh pr checkout 5; cat push",
+    "git status; gh api x; cat push", "git status; x=1 sh run; cat push", "git status; cat $(rg * push)",
+    "echo push; python3 .claude/scripts/forge/forge.py $_; git status",
+    "echo push; python3 .claude/scripts/forge/forge.py ${_}; git status", "git status; echo {a,push}",
 ]
+STILL_STOPS += [line.format(name) for name in ("path", "fpath", "cdpath", "module_path", "histchars", "commands") for line in (
+    "git status; {}=x; cat push", "git status; for {} in x; do cat push; done")]
 
 
 @pytest.fixture(scope="module")
@@ -113,6 +125,13 @@ def test_a_reader_beside_git_gets_no_decision(work, command):
 @pytest.mark.parametrize("command", STILL_STOPS)
 def test_what_could_reach_git_still_stops(work, command):
     assert guard.decide(command, str(work), str(work)) in ("ask", "deny")
+
+
+@pytest.mark.skipif(not shutil.which("zsh"), reason="zsh not installed")
+def test_every_lowercase_name_zsh_owns_is_refused():
+    listed = subprocess.run(["zsh", "-fc", 'zmodload zsh/parameter; typeset +m "[a-z]*"'], capture_output=True, text=True)
+    names = {line.split()[-1] for line in listed.stdout.splitlines()} - {k for k in os.environ}
+    assert "path" in names and names <= guard._SHELL_NAMES, names - guard._SHELL_NAMES
 
 
 @pytest.mark.parametrize("line", [

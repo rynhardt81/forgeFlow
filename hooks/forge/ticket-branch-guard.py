@@ -105,8 +105,10 @@ except Exception as _import_error:  # noqa: BLE001
     def read_stdin_to_eof(timeout: float = 3.0, _e=_import_error):  # type: ignore[misc]
         raise RuntimeError(f"hook library unavailable: {_e}")
 try:  # T1055: literal `S=/path` variables written in; without the module every `$` counts, as before
-    from _shell_literals import readings
+    from _shell_literals import _SHELL_NAMES, readings
 except Exception:  # noqa: BLE001
+    _SHELL_NAMES = None  # then no assignment or loop is a known command (_plain_name)
+
     def readings(command: str) -> list[str]:  # type: ignore[misc]
         return [command]
 
@@ -1029,8 +1031,8 @@ _PLAIN_EXPANSION = re.compile(
     r"|\((?P<inner>[^()$`'\"\\<>;&#\n{}]*)\))")
 # `2>&1`, `>/dev/null` as whole words: `>&2x` writes a file named 2x
 _PLAIN_REDIRECT = re.compile(r"(?<![^ \t\n])[12]?(?:>&[12]|>>?[ \t]*/dev/null)(?![^ \t\n;|])")
-_LOOP = re.compile(r"for (?!path |fpath |cdpath )[a-z][a-z0-9_]* in( .*)?", re.DOTALL)
-_ASSIGNED = re.compile(r"(?!path=|fpath=|cdpath=)(?:[a-z][a-z0-9_]*|[A-Z])=.*", re.DOTALL)
+_LOOP = re.compile(r"for ([a-z][a-z0-9_]*) in(?: .*)?", re.DOTALL)
+_ASSIGNED = re.compile(r"([a-z][a-z0-9_]*|[A-Z])=.*", re.DOTALL)
 _KEYWORD = re.compile(r"[ \t]*(?:(?:do|then|else|if|elif)[ \t]+)?")
 
 
@@ -1055,6 +1057,11 @@ def _reads_only(words: list[str]) -> bool:
     return all(re.fullmatch(_READER_OPTIONS[name], w) for w in args if w.startswith("-"))
 
 
+def _plain_name(m: re.Match | None) -> bool:
+    """The name a loop or assignment sets means nothing to zsh (`path`, `module_path`, `histchars` do)."""
+    return bool(m) and _SHELL_NAMES is not None and m.group(1) not in _SHELL_NAMES
+
+
 def _known(words: list[str]) -> bool:
     """A command beside a reader that cannot use its text or change what a
     later name runs: git and the forge CLI (still judged by every check), a
@@ -1064,7 +1071,7 @@ def _known(words: list[str]) -> bool:
                                                                [":"], ["set", "-e"]) \
         or words[:2] == ["python3", ".claude/scripts/forge/forge.py"] \
         or (words[:2] == ["gh", "pr"] and words[2:3] in (["view"], ["checks"], ["list"], ["diff"]) and _FILLED not in line) \
-        or bool(_LOOP.fullmatch(line)) or (len(words) == 1 and bool(_ASSIGNED.fullmatch(words[0])))
+        or _plain_name(_LOOP.fullmatch(line)) or (len(words) == 1 and _plain_name(_ASSIGNED.fullmatch(words[0])))
 
 
 def _plain_expansion(text: str, i: int) -> int | None:
@@ -1137,6 +1144,8 @@ def _without_readers(command: str) -> str:
     kept, piped = "", False
     for part, (a, b), op in zip(parts, spans, [*ops, ""]):
         lead = _KEYWORD.match(part).end()  # as long in `text`: a keyword holds no expansion
+        if piped and part[:lead].strip():  # `| if cat; then git ...`: every command to the `fi` reads the pipe
+            return command
         try:
             words = shlex.split(part[lead:])
         except ValueError:  # a trailing backslash
