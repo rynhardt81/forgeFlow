@@ -5,7 +5,7 @@ Thanks for considering a contribution. Forge Flow is a deterministic spine for A
 ## Getting started
 
 1. Read [README.md](README.md) for what the framework is and how it's structured.
-2. Run the test suite: `python3 -m pytest tests/` (suites: `forge/`, `wiring/`, `preflight/`).
+2. Run the test suite: `python3 -m pytest tests/ -n auto` (suites: `forge/`, `wiring/`, `preflight/`), one worker per CPU core; it needs `pip install pytest pytest-asyncio pytest-mock pyyaml pytest-xdist==3.9.0`. Leave out `-n auto` to run the tests one at a time for debugging.
 3. Make a scoped change, add/update tests, and open a PR.
 
 > **A note on paths.** This is the framework *source* repo, so the framework lives at the repo root: `reference/`, `agents/`, `skills/`, `rules/`, etc. When the framework is *installed* into a consumer project it lives under `.claude/` — so docs that reference `.claude/reference/…` or `.claude/agents/…` describe the **installed** layout. In this source checkout, drop the `.claude/` prefix.

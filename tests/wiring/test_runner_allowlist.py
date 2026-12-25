@@ -164,7 +164,8 @@ def test_every_bash_allow_rule_is_in_the_permitted_set():
     assert shipped <= PERMITTED, f"unreviewed allow rules: {sorted(shipped - PERMITTED)}"
 
 
-@pytest.mark.parametrize("cmd", ROUTINE)
+# a fixed id: the random temp folder in a name stops pytest-xdist, whose workers must collect the same tests
+@pytest.mark.parametrize("cmd", ROUTINE, ids=lambda cmd: cmd.replace(str(BODY), "<temp>/body.md"))
 def test_routine_loop_steps_never_prompt(cmd):
     assert decide(cmd) == "allow", cmd
 
