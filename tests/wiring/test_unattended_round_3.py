@@ -85,7 +85,6 @@ def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
 
 
 @pytest.mark.parametrize("cmd", [
-    "git status; echo $HOME",
     "git $(printf push)",
     "${G}t push origin main",
     "git `printf push` origin main",
@@ -94,7 +93,6 @@ def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     'git status "$(id)"',
     'git log "a$\'\\x70\'"',           # $' inside double quotes: literal here, ANSI-C in a shell it reaches
     'git status "$[1+1]"',
-    "git status; echo ${HOME}",
     'git status; rg "pass$|$X"',
     "bash -c 'git $(printf pu)sh origin main'",    # single quotes, but bash -c expands them
     "git status; eval 'echo $X'",
@@ -127,16 +125,12 @@ def test_a_dollar_that_cannot_expand_does_not_ask(repo, cmd):
     # output reaches nothing that could run it.
     "git add -A && cat > /tmp/notes.md <<'EOF'\ncost $5\nEOF\ngit status",   # a heredoc body: not modelled
     "git status; printf '%s' '$x' | xargs echo",
-    "git status; echo 'a$x'",
     "git status; rg 'x$' f | sh",                                      # output into a shell
-    "git status; rg 'x$' f | sort",
     "git status; rg 'x$' f > x.sh",                                    # into a file
     "git status; rg 'x$' &> out",
     "git status; rg -r 'git $(x)' . | head",                           # --replace prints it back
     "git status; rg --pre sh 'x$'",
     "git status; sh <(rg 'x$' f)",
-    "git status; rg 'x$' src/*.ts",                                    # an unquoted glob
-    "git status; 'rg' 'x$'",
     "git status; X=1 rg 'x$'",
     # T1022 review: programs that run a single-quoted string as shell code
     "X=pu git -c 'alias.x=!git ${X}sh origin main' x",
@@ -397,7 +391,7 @@ def test_the_hook_names_the_cause_of_each_ask(repo):
     wt = repo.parent / "wt"
     assert hook(f"cd {wt} && git push origin {CHORE} 2>&1 | tail -1", repo)["permissionDecision"] == "allow"
     assert hook('git diff --stat; bun test | rg "pass$|fail$"', repo) == {}
-    asked = hook("git status; echo $HOME", repo)
+    asked = hook("git status; echo $(id)", repo)
     assert asked["permissionDecision"] == "ask"
     assert "a $ or backtick that can expand" in asked["permissionDecisionReason"]
     assert "outside forge." in hook("git config core.hooksPath x", repo)["permissionDecisionReason"]

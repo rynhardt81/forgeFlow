@@ -47,6 +47,9 @@ own line) is written into later words (hooks/_shell_literals.py), so `git -C
 $S/wt …` is judged as the folder it names; a `$` in an interpreter's
 single-quoted inline code, `$\\` in a double-quoted rg/grep pattern and a
 JavaScript `.push(` call do not count.
+T1083: a plain reading command beside git (`git status; tail push.log; echo $i`)
+is left out of the push-word and `$` checks when the gate knows every command
+on the line and none can use the reader's text (_without_readers).
 Asks (fail closed) for the forms it recognises: a command that names `git`
 or `gh` and `push` after quotes and backslashes are dropped (the default
 branch, HEAD, refspecs, force, delete, mirror, `--mirr`, other remotes,
@@ -102,8 +105,10 @@ except Exception as _import_error:  # noqa: BLE001
     def read_stdin_to_eof(timeout: float = 3.0, _e=_import_error):  # type: ignore[misc]
         raise RuntimeError(f"hook library unavailable: {_e}")
 try:  # T1055: literal `S=/path` variables written in; without the module every `$` counts, as before
-    from _shell_literals import readings
+    from _shell_literals import _SHELL_NAMES, readings
 except Exception:  # noqa: BLE001
+    _SHELL_NAMES = None  # then no assignment or loop is a known command (_plain_name)
+
     def readings(command: str) -> list[str]:  # type: ignore[misc]
         return [command]
 
@@ -404,7 +409,9 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     named = bool(_STARTS_PROGRAM.search(text))  # the ticket's rule, whatever runs the code (ruby, pypy …)
     starts = named and bool(_INLINE_RUN.search(text))
     unpushed = command if named else _METHOD_PUSH.sub(" ", command)
-    has_push = "push" in re.sub(r"['\"\\]", "", _STASH_PUSH.sub(" ", unpushed)).lower()
+    # T1083: a reader beside git (`git status; tail push.log; echo $i`) is left out of this check and the `$` ones
+    beside = _without_readers(unpushed)
+    has_push = "push" in re.sub(r"['\"\\]", "", _STASH_PUSH.sub(" ", beside)).lower()
     if has_push and (has_git or re.search(r"\bgh\b", text)):  # gh repo create --push
         return _ask("a push the gate does not allow: chained, another remote or branch, or a refspec")
     # After the chained-push reason above, which _replaced turns into a deny. Here:
@@ -415,9 +422,9 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     # `git $(printf ...)`, `X=pu; Y=sh; git $X$Y`). The exceptions are
     # `$(git config KEY)`, which create-pr reads, and (T1022) a `$` that cannot
     # expand in an rg or grep pattern (_live_expansion).
-    if has_push and re.search(r"[$`]", command):
+    if has_push and re.search(r"[$`]", beside):
         return _ask("a $ or backtick beside the word push")
-    if has_git and _live_expansion(_SAFE_EXPANSION.sub(r'\1""', command)):
+    if has_git and _live_expansion(_SAFE_EXPANSION.sub(r'\1""', beside)):
         return _ask("a $ or backtick that can expand, in a command that runs git")
     # Repointing origin redirects an allowed push: a `git config` or `git remote`
     # write, an inline URL/include key (`git -c url.X.insteadOf=...`), or a
@@ -998,6 +1005,157 @@ def _inert_segment(segment: str, programs: set[str]) -> bool:
     outside = _FD_REDIRECT.sub("", _QUOTED.sub("", segment))
     return not re.search(r"[*?\[\]{}~<>]", outside) and not re.search(
         r"(?:^|\s)['\"]?(?:--pre|--replace|-r)\b", segment)
+
+
+# T1083: programs that print what they are given and have no option that runs a
+# program or writes a file, so any argument is fine.
+_PRINTERS = {"basename", "cat", "cut", "date", "dirname", "echo", "head", "ls", "pwd", "sleep", "tail", "tr", "wc"}
+# Readers that can run or write: only these options, spelled out. (Claude Code's
+# grep is ugrep, whose --filter runs a program; rg has --pre, fd -x, sort -o.)
+_READER_OPTIONS = {
+    "rg": r"-[A-Za-z0-9]+|--(?:files|hidden|heading|no-heading|no-filename|no-ignore|json|count|multiline)",
+    "grep": r"-[ABCEFHLcehilmnoqsvwx0-9]+",
+    "fd": r"-[0-9EHILadegipstu]+|--(?:hidden|no-ignore|max-depth|type)",
+    "sort": r"-[bdfghiMnRrsuVz]+",
+    "uniq": r"-[cdiu]+",
+}
+_SED_ADDRESS = r"(?:[0-9]+|\$|/(?:[^/\\]|\\.)*/)"
+_SED_PRINT = re.compile(rf"{_SED_ADDRESS}(?:,{_SED_ADDRESS})?p")
+# The scan writes an expansion as _FILLED and an unquoted glob character as
+# _GLOB, so a word shows where text the gate cannot see may stand.
+_FILLED, _GLOB = "\x01", "\x02"
+# An expansion that only fills in text: a plain name (not `$_`, the last word of
+# the command before), `$?`, `$1`, or `$(...)` holding literal readers.
+_PLAIN_EXPANSION = re.compile(
+    r"\$(?:(?!_\b)[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_\[])|\{(?!_\})[A-Za-z_][A-Za-z0-9_]*\}|[0-9?](?!\[)"
+    r"|\((?P<inner>[^()$`'\"\\<>;&#\n{}]*)\))")
+# `2>&1`, `>/dev/null` as whole words: `>&2x` writes a file named 2x
+_PLAIN_REDIRECT = re.compile(r"(?<![^ \t\n])[12]?(?:>&[12]|>>?[ \t]*/dev/null)(?![^ \t\n;|])")
+_LOOP = re.compile(r"for ([a-z][a-z0-9_]*) in(?: .*)?", re.DOTALL)
+_ASSIGNED = re.compile(r"([a-z][a-z0-9_]*|[A-Z])=.*", re.DOTALL)
+_KEYWORD = re.compile(r"[ \t]*(?:(?:do|then|else|if|elif)[ \t]+)?")
+
+
+def _reads_only(words: list[str]) -> bool:
+    """The simple command prints and does nothing else, whatever its
+    expansions and globs turn into."""
+    name, args = (words[0], words[1:]) if words else ("", [])
+    if any(re.search(r"\b(?:git|gh)\b", w, re.IGNORECASE) for w in args):
+        return False
+    if name in _PRINTERS:
+        return True
+    # an expansion can become an option (`$X`, or `f$X` where bash splits it),
+    # and so can a glob that starts a word
+    if name not in _READER_OPTIONS and name != "sed" or any(
+            _FILLED in w or w.startswith(_GLOB) or (w.startswith("-") and _GLOB in w) for w in args):
+        return False
+    if name == "sed":  # `-n '<address>p' <files>` only: `e`, `w` and `s///e` run or write
+        return len(args) > 1 and args[0] == "-n" and bool(_SED_PRINT.fullmatch(args[1])) \
+            and not any(w.startswith("-") for w in args[2:])
+    if name == "uniq" and any(not w.startswith("-") for w in args):  # `uniq in out` writes a file
+        return False
+    return all(re.fullmatch(_READER_OPTIONS[name], w) for w in args if w.startswith("-"))
+
+
+def _plain_name(m: re.Match | None) -> bool:
+    """The name a loop or assignment sets means nothing to zsh (`path`, `module_path`, `histchars` do)."""
+    return bool(m) and _SHELL_NAMES is not None and m.group(1) not in _SHELL_NAMES
+
+
+def _known(words: list[str]) -> bool:
+    """A command beside a reader that cannot use its text or change what a
+    later name runs: git and the forge CLI (still judged by every check), a
+    literal read of a PR, cd, a loop's own words, `set -e`, a plain assignment."""
+    line = " ".join(words)
+    return not words or words[0] in ("git", "cd") or words in (["do"], ["done"], ["then"], ["else"], ["fi"], ["true"],
+                                                               [":"], ["set", "-e"]) \
+        or words[:2] == ["python3", ".claude/scripts/forge/forge.py"] \
+        or (words[:2] == ["gh", "pr"] and words[2:3] in (["view"], ["checks"], ["list"], ["diff"]) and _FILLED not in line) \
+        or _plain_name(_LOOP.fullmatch(line)) or (len(words) == 1 and _plain_name(_ASSIGNED.fullmatch(words[0])))
+
+
+def _plain_expansion(text: str, i: int) -> int | None:
+    """Where the expansion at `text[i]` ends, when it only fills in text."""
+    m = _PLAIN_EXPANSION.match(text, i)
+    if not m:
+        return None
+    inner = m.group("inner")
+    if inner is not None and not all(
+            _reads_only(re.sub(r"[*?\[]", _GLOB, part).split()) for part in inner.split("|")):
+        return None
+    return m.end()
+
+
+def _without_readers(command: str) -> str:
+    """T1083: the line with each reading command replaced by `:`, for the
+    checks that look for the word push or a `$` beside git. `git status; tail
+    push.log` then holds no push, and `git log -1; echo $i` no `$`.
+
+    Only when every command on the line is a reader (_reads_only) or one that
+    cannot use a reader's text (_known), and every pipe ends in a reader; else
+    the line comes back as it is and is judged as before. So does a line with
+    anything the scan does not model: a redirect but `2>&1` and `/dev/null`, a
+    parenthesis or brace outside a plain expansion, a comment, a backtick, a
+    continuation, a blank other than space, tab and newline."""
+    if len(command) > 20_000 or re.search(r"\\\n|[\x00-\x08]", command) \
+            or any(ch.isspace() and ch not in " \t\n" for ch in command):
+        return command
+    text = _PLAIN_REDIRECT.sub(lambda m: " " * len(m.group(0)), command)
+    parts, spans, ops = [""], [], []  # each simple command as the scan writes it, where it stands, what follows it
+    quote, i, start = "", 0, 0
+    while i < len(text):
+        ch = text[i]
+        if quote == "'":
+            quote = "" if ch == "'" else quote
+        elif ch == "\\":
+            parts[-1] += text[i:i + 2]
+            i += 2
+            continue
+        elif ch == "`":
+            return command
+        elif ch == "$" and not (quote == '"' and text[i + 1:i + 2] in ('"', "|")):
+            end = _plain_expansion(text, i)
+            if end is None:
+                return command
+            parts[-1] += _FILLED
+            i = end
+            continue
+        elif quote == '"':
+            quote = "" if ch == '"' else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "()<>{}#":
+            return command
+        elif ch in "*?[":
+            ch = _GLOB
+        elif ch in ";&|\n":
+            op = text[i:i + 2] if text[i:i + 2] in ("&&", "||", "|&") else ch
+            spans.append((start, i))
+            ops.append(op)
+            parts.append("")
+            i += len(op)
+            start = i
+            continue
+        parts[-1] += ch
+        i += 1
+    if quote:
+        return command
+    spans.append((start, len(text)))
+    kept, piped = "", False
+    for part, (a, b), op in zip(parts, spans, [*ops, ""]):
+        lead = _KEYWORD.match(part).end()  # as long in `text`: a keyword holds no expansion
+        if piped and part[:lead].strip():  # `| if cat; then git ...`: every command to the `fi` reads the pipe
+            return command
+        try:
+            words = shlex.split(part[lead:])
+        except ValueError:  # a trailing backslash
+            return command
+        reads = _reads_only(words)
+        if not reads and (piped or not _known(words)):
+            return command
+        kept += (text[a:a + lead] + ":" if reads else text[a:b]) + op
+        piped = op in ("|", "|&")
+    return kept
 
 
 def _live_expansion(command: str) -> bool:
