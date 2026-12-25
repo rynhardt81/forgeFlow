@@ -103,10 +103,10 @@ STILL_STOPS = [
     # second review: a pipe into a compound command, and one line per guard nothing else pinned
     "echo push origin main | if echo; then git -c 'alias.x=!xargs git' x; fi", "echo push |& if cat; then git apply; fi",
     "git status; echo $X | if pwd; then git -c alias.x='!sh' x; fi", "cat push | git status", "cat push |& git status",
-    "git status; echo gh push", "gh pr view $x; cat push; git status", "git status; gh pr checkout 5; cat push",
+    "git status; echo gh push", "gh pr view $x; cat push", "git status; gh pr checkout 5; cat push",
     "git status; gh api x; cat push", "git status; x=1 sh run; cat push", "git status; cat $(rg * push)",
-    "echo push; python3 .claude/scripts/forge/forge.py $_; git status",
-    "echo push; python3 .claude/scripts/forge/forge.py ${_}; git status", "git status; echo {a,push}",
+    "echo push; python3 .claude/scripts/forge/forge.py $_",
+    "echo push; python3 .claude/scripts/forge/forge.py ${_}", "git status; echo {a,push}",
 ]
 STILL_STOPS += [line.format(name) for name in ("path", "fpath", "cdpath", "module_path", "histchars", "commands") for line in (
     "git status; {}=x; cat push", "git status; for {} in x; do cat push; done")]
