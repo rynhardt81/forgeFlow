@@ -37,7 +37,7 @@ Before running it on someone else's branch, read the workflow diff. `git diff or
 
 ## Generated script shape
 
-For each gating job, write `.forge/preflight/<job>.sh` containing:
+For each gating job, write `.forge/preflight/<job>.sh` (when two jobs share a name, in any workflow file: `<job>-<workflow file>.<hash>.sh`, reported as `<job> (<workflow file>)`) containing:
 
 ```bash
 #!/usr/bin/env bash

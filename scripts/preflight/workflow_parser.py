@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,14 @@ class Job:
     # filter, or one that could not be read, so the job always runs).
     paths: list[str] | None = None
     paths_ignore: list[str] | None = None
+    # T1085: another job, in any workflow file, has this name (case ignored).
+    shares_name: bool = False
+
+    @property
+    def label(self) -> str:
+        """What the report and the script file call this job: its name, plus the
+        workflow file when the name alone could mean another job."""
+        return f"{self.name} ({Path(self.file).name})" if self.shares_name else str(self.name)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -230,8 +239,13 @@ def derive_gating_jobs(
       4. If protection_required is provided (not None), narrow to jobs whose
          name appears in that list. If None, return the full set (default
          behavior — works without any branch-protection config).
+
+    A job whose name another job also has gets `shares_name`. Every workflow
+    file counts, gating or not: scripts stay on disk between runs, so a job's
+    file name must not depend on which branch or checks this run is for.
     """
     out: list[Job] = []
+    names: Counter[str] = Counter()
     if not workflows_dir.exists():
         return out
 
@@ -245,6 +259,10 @@ def derive_gating_jobs(
             continue
         if not isinstance(raw, dict):
             continue
+        jobs_raw = raw.get("jobs")
+        if isinstance(jobs_raw, dict):
+            # Case ignored: `Test.sh` and `test.sh` are one file on macOS.
+            names.update(str(name).lower() for name in jobs_raw)
         trigger = raw.get("on") or raw.get(True)  # YAML 'on' can deserialize to True
         if not _trigger_targets_branch(trigger, default_branch):
             continue
@@ -252,6 +270,8 @@ def derive_gating_jobs(
         for job in parse_workflow_file(f):
             job.paths, job.paths_ignore = paths, paths_ignore
             out.append(job)
+    for job in out:
+        job.shares_name = names[str(job.name).lower()] > 1
 
     if protection_required is not None:
         wanted = set(protection_required)

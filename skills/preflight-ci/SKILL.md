@@ -55,7 +55,7 @@ Output (under the hood, not surfaced to user by default): `.forge/preflight/gati
 
 ## Step 2: Generate or refresh local scripts
 
-For each gating job, write `.forge/preflight/<job>.sh` (banner, env exports, one block per `run:` step; shape in GENERATION.md). `uses:` steps are emitted as `# Skipped step:` comments — scripted parity does not emulate composite actions. A `drift.lock` with the SHA-256 of each workflow file is written alongside. These files **are committed** for diff-reviewability.
+For each gating job, write `.forge/preflight/<job>.sh` (a longer name when two jobs share one, see GENERATION.md; banner, env exports, one block per `run:` step; shape in GENERATION.md). `uses:` steps are emitted as `# Skipped step:` comments — scripted parity does not emulate composite actions. A `drift.lock` with the SHA-256 of each workflow file is written alongside. These files **are committed** for diff-reviewability.
 
 - **Refused steps (gate):** a step whose `run:` body holds a workstation-destructive command (volume prune, compose `down` with volumes, recursive delete of `/`) is not written at all, and the **whole job is skipped** — its script emits `FORGE_SKIP: job not mirrored locally — …` and exits 0, so it reports SKIPPED, never a pass. Steps CI never runs (`if: false`, untranslatable conditions) are excluded from this scan.
 - **Project shims:** every script sources `_local_shims.sh` (ships empty; idempotent project-local portability helpers). It survives `install.sh --mode refresh` and `--regenerate`: the generator seeds it only when absent and never overwrites a copy that differs. Commit it.
@@ -77,7 +77,7 @@ Exit code 2. Refuses to execute stale scripts unless `--regenerate` was passed. 
 
 ## Step 4: Execute
 
-For each gating job (or just `--only <name>`), run `bash .forge/preflight/<job>.sh` from project root. Capture stdout/stderr per job. Stop at first failure unless `--keep-going` is set.
+For each gating job (or just `--only <name>`), run its script from project root: `preflight.py --only <name>` picks the right file. Two jobs with one name are reported as `<job> (<workflow file>)`; `--only` takes either form, and an unknown name exits 4. Capture stdout/stderr per job. Stop at first failure unless `--keep-going` is set.
 
 ## Step 5: Route failures
 
