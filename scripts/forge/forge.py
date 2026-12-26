@@ -589,10 +589,33 @@ def _tier_of(project_root: Path, base: str, head: str, task_id: "str | None",
     paths = _changed_paths(project_root, base, head, extra_paths)
     category = name = ""
     if task_id:
-        task = ops.find_task(ops.load_registry(_registry_path(project_root)), task_id)
-        category, name = str(task.get("category") or ""), str(task.get("name") or "")
+        category, name = _ticket_words(project_root, (base, head), task_id)
     tier, reason = merge_tier(paths, category=category, name=name, stage=_stage_at(project_root, base))
     return tier, reason, len(paths)
+
+
+def _ticket_words(project_root: Path, commits: "tuple[str, ...]", task_id: str) -> "tuple[str, str]":
+    """(categories, names) of the ticket in the working tree and in each commit
+    that holds a registry, joined. Its words can only raise the tier, so a local
+    or branch rename cannot lower it (T1070). Raises ValueError when a committed
+    registry cannot be read; a project that does not commit one has only its own."""
+    path = _registry_path(project_root)
+    tasks = [ops.find_task(ops.load_registry(path), task_id)]
+    for commit in commits:
+        spec = f"./{path.relative_to(project_root).as_posix()}"
+        entry = subprocess.run(["git", "ls-tree", "-z", commit, "--", spec],
+                               cwd=project_root, capture_output=True, text=True)
+        if not entry.returncode and not entry.stdout:
+            continue  # not committed there
+        blob = subprocess.run(["git", "cat-file", "blob", f"{commit}:{spec}"],
+                              cwd=project_root, capture_output=True, text=True)
+        try:
+            if entry.returncode or blob.returncode:
+                raise ValueError(entry.stderr.strip() or blob.stderr.strip())
+            tasks += [t for t in json.loads(blob.stdout)["tasks"] if t.get("id") == task_id]
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise ValueError(f"the task registry committed at {commit} could not be read ({exc})") from exc
+    return tuple(" ".join(str(t.get(k) or "") for t in tasks) for k in ("category", "name"))
 
 
 def _stage_at(project_root: Path, commit: str) -> str:

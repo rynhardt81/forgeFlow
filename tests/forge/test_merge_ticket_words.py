@@ -1,0 +1,106 @@
+"""T1070: a local edit of the task registry never lowers the merge tier.
+
+The ticket's name and category raise the tier (a ticket about auth waits for a
+person). They were read from the working tree alone, so an uncommitted rename
+took a tier 3 PR to tier 2. The committed copies, at the base and the PR's
+head, now count beside the local one, and any of them can raise it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+from test_forge_merge import FORGE, body, change, git, merged, repo, run_merge  # noqa: F401
+
+REGISTRY = "docs/tasks/registry.json"
+
+
+def text(name="Tidy the page", category="", task="T101") -> str:
+    return json.dumps({"epics": [], "tasks": [
+        {"id": task, "epic": "E01", "name": name, "status": "pr_pending", "category": category}]})
+
+
+def on_base(repo, content):  # noqa: F811
+    """Commit the registry on main, then go back to a ticket branch on top of it."""
+    git(repo, "switch", "-q", "main")
+    change(repo, REGISTRY, content)
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "switch", "-q", "-C", "feature/T101-x")
+
+
+def tier(repo) -> dict:  # noqa: F811
+    proc = subprocess.run([sys.executable, str(FORGE), "merge-tier", "--base", "main", "--task", "T101", "--json"],
+                          cwd=repo, capture_output=True, text=True,
+                          env={**os.environ, "CLAUDE_PROJECT_DIR": str(repo)})
+    return json.loads(proc.stdout)
+
+
+@pytest.mark.parametrize("risky", [{"name": "Change the login"}, {"category": "security"}], ids=["name", "category"])
+def test_a_local_rename_does_not_lower_the_tier(tmp_path, repo, risky):  # noqa: F811
+    on_base(repo, text(**risky))
+    head = change(repo, "src/page.py")
+    (repo / REGISTRY).write_text(text())
+    assert tier(repo)["tier"] == 3
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
+    assert proc.returncode == 1 and "tier 3" in proc.stderr
+    assert not merged(calls)
+
+
+def test_nor_for_a_closing_pr_that_names_the_ticket(tmp_path, repo):  # noqa: F811
+    on_base(repo, text("Change the login"))
+    head = change(repo, "docs/guide.md")
+    (repo / REGISTRY).write_text(text())
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head), task=None, branch="chore/run-close",
+                            title="chore: close the run (T101)")
+    assert proc.returncode == 1 and "tier 3" in proc.stderr
+    assert not merged(calls)
+
+
+def test_nor_one_committed_on_the_branch(repo):  # noqa: F811
+    on_base(repo, text("Change the login"))
+    change(repo, REGISTRY, text())
+    change(repo, "src/page.py")
+    assert tier(repo)["tier"] == 3
+
+
+def test_a_ticket_filed_on_the_branch_counts_as_committed_there(repo):  # noqa: F811
+    on_base(repo, text(task="T900"))
+    change(repo, REGISTRY, text("Change the login"))
+    change(repo, "src/page.py")
+    (repo / REGISTRY).write_text(text())
+    assert tier(repo)["tier"] == 3
+
+
+def test_a_local_name_still_raises_it(repo):  # noqa: F811
+    on_base(repo, text())
+    change(repo, "src/page.py")
+    assert tier(repo)["tier"] == 2
+    (repo / REGISTRY).write_text(text("Change the login"))
+    assert tier(repo)["tier"] == 3
+
+
+def test_a_registry_git_does_not_track_is_read_locally(repo):  # noqa: F811
+    git(repo, "switch", "-q", "main")
+    git(repo, "rm", "-q", "--cached", REGISTRY)
+    git(repo, "commit", "-q", "-m", "untrack")
+    git(repo, "switch", "-q", "-C", "feature/T101-x")
+    change(repo, "src/page.py")
+    (repo / REGISTRY).write_text(text())
+    assert tier(repo)["tier"] == 2
+    (repo / REGISTRY).write_text(text("Change the login"))
+    assert tier(repo)["tier"] == 3
+
+
+@pytest.mark.parametrize("broken", ["{", "[]", '{"tasks": 5}', '{"tasks": [5]}'])
+def test_a_committed_registry_that_cannot_be_read_is_tier_3(tmp_path, repo, broken):  # noqa: F811
+    on_base(repo, broken)
+    head = change(repo, "src/page.py")
+    (repo / REGISTRY).write_text(text())
+    assert tier(repo)["tier"] == 3
+    proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
+    assert proc.returncode == 1 and "a person merges" in proc.stderr
+    assert not merged(calls)
