@@ -173,12 +173,12 @@ HOSTILE = [
 ]
 
 
-def test_hostile_commands_stop_under_every_choice(project):
+# one test per choice, not one loop: pytest-xdist shares tests between workers, and the loop took minutes
+@pytest.mark.parametrize("bits", list(itertools.product(("ask", "allow"), repeat=len(CATS))), ids="-".join)
+def test_hostile_commands_stop_under_every_choice(project, bits):
     root, scratch = project
-    failures = []
-    for bits in itertools.product(("ask", "allow"), repeat=len(CATS)):
-        choose(root, dict(zip(CATS, bits)))
-        failures += [(bits, c) for c in HOSTILE if verdict(c.replace("{s}", str(scratch)), root) == "allow"]
+    choose(root, dict(zip(CATS, bits)))
+    failures = [c for c in HOSTILE if verdict(c.replace("{s}", str(scratch)), root) == "allow"]
     assert not failures, failures[:5]
 
 
