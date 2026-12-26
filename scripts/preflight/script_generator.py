@@ -1210,10 +1210,16 @@ def rebuild_scripts(
     The lockfile vouches for every workflow, but only this run's jobs are
     written. So a script left from an earlier run would count as current and
     could stand in for another job; the runner writes a missing one on demand.
-    Only files carrying our banner go: the shims and a project's own stay.
+    Only files carrying our banner go; the shims always stay.
     """
     for old in out_dir.glob("*.sh"):
-        head = old.read_text(encoding="utf-8", errors="replace").splitlines()[:5]
+        # The shims are the project's, even when started from a generated script.
+        if old.name.lower() == "_local_shims.sh" or not old.is_file():
+            continue
+        try:
+            head = old.read_text(encoding="utf-8", errors="replace").splitlines()[:5]
+        except OSError:
+            continue
         if any(line.startswith(SENTINEL_HEADER) for line in head):
             old.unlink()
     written = generate_scripts(jobs, out_dir, project_root=project_root)
