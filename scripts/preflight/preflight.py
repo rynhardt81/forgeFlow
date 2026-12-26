@@ -154,7 +154,7 @@ def _dropped_steps_for(script: Path) -> list[str]:
         return []
 
 
-def run_one_script(script: Path, cwd: Path) -> JobResult:
+def run_one_script(script: Path, cwd: Path, name: str | None = None) -> JobResult:
     start = time.monotonic()
     proc = subprocess.run(
         ["bash", str(script)],
@@ -170,7 +170,7 @@ def run_one_script(script: Path, cwd: Path) -> JobResult:
         env={**os.environ, "FORGE_PREFLIGHT": "1"},
     )
     return JobResult(
-        name=script.stem,
+        name=name or script.stem,
         exit_code=proc.returncode,
         duration_seconds=round(time.monotonic() - start, 2),
         stdout_tail=_tail(proc.stdout),
@@ -249,12 +249,12 @@ def run_preflight(
     changed = _changed_files(project_root, default_branch)
     for job in selected:
         if changed is not None and _filtered_out(job, changed):
-            report.jobs_filtered.append(job.name)
+            report.jobs_filtered.append(job.label)
             continue
-        script = out / script_file_name(job.name)
+        script = out / script_file_name(job.label)
         if not script.exists():
             generate_scripts([job], out, project_root=project_root)
-        result = run_one_script(script, cwd=project_root)
+        result = run_one_script(script, cwd=project_root, name=job.label)
         report.jobs_run.append(result)
         if fail_fast and not result.passed:
             break

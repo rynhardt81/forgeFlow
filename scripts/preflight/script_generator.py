@@ -119,7 +119,9 @@ JOB_SKIP_MARKER = "FORGE_SKIP: "
 # 9: text from the workflow file (names, conditions, `uses:`, env, the database
 #    host) is written as data. Stale scripts can still hold a command that a
 #    line break or `$(…)` in one of them made live.
-GENERATOR_CONTRACT = 9
+# 10: jobs that share a name each get their own script. A stale folder holds one
+#    script for all of them, so a failing job could read as green.
+GENERATOR_CONTRACT = 10
 
 # --- step `if:` conditions ---------------------------------------------------
 # GitHub runs a step only when its `if:` holds, with an implicit `success()`
@@ -1016,21 +1018,22 @@ def _env_layer_is_load_bearing(jobs: Iterable[Job]) -> bool:
     return False
 
 
-def script_file_name(job_name: object) -> str:
+def script_file_name(label: object) -> str:
     """The file a job's script goes in, always directly in the output folder.
 
     A name GitHub accepts (letters, digits, `-`, `_`) is used as it is. Any
     other (`../x`, `a/b`, empty) is reduced to those characters plus a hash of
-    the original, so two of those never share a file (T1052). The same name in
-    two workflows, or in another case on macOS, still does (T1085). So is one that would
+    the original, so two of those never share a file (T1052). So is one that would
     overwrite the shim every script sources, in any case (macOS ignores case).
+    Takes `Job.label`, which adds the workflow file to a name used twice (T1085).
+    The `.` before the hash keeps it apart from every plain name.
     """
-    name = str(job_name)
+    name = str(label)
     if re.fullmatch(r"[A-Za-z0-9_-]{1,100}", name) and name.lower() != "_local_shims":
         return f"{name}.sh"
     digest = hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:8]
     stem = re.sub(r"[^A-Za-z0-9_-]+", "-", name)[:100].strip("-") or "job"
-    return f"{stem}-{digest}.sh"
+    return f"{stem}.{digest}.sh"
 
 
 def generate_scripts(
@@ -1187,7 +1190,7 @@ def generate_scripts(
 
     written: list[Path] = []
     for job in jobs:
-        script_path = out_dir / script_file_name(job.name)
+        script_path = out_dir / script_file_name(job.label)
         script_path.write_text(
             render_script(
                 job, _display_path(job.file, project_root),
