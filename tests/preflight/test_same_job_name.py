@@ -96,3 +96,43 @@ def test_a_malformed_workflow_that_does_not_gate_is_still_ignored(tmp_path):
     (root / ".github/workflows/z.yml").write_text("on: push\njobs: [test]\n")
     (root / ".github/workflows/y.yml").write_text("a: [\n")
     assert [j.name for j in run_preflight(root).jobs_run] == ["test"]
+
+
+def test_only_takes_the_name_the_report_prints(tmp_path):
+    root = project(tmp_path, FAILS_FIRST)
+    report = run_preflight(root, only=["test (a.yml)"])
+    assert [j.name for j in report.jobs_run] == ["test (a.yml)"]
+    assert exit_code_for(report) == 3
+
+
+@pytest.mark.parametrize("only", [["tets"], ["lint", "tets"]], ids=["no match", "one of two"])
+def test_only_with_an_unknown_name_is_not_green(tmp_path, only):
+    report = run_preflight(project(tmp_path, {"a.yml": {"lint": "true"}}), only=only)
+    assert exit_code_for(report) == 4
+    assert not report.jobs_run and "tets" in format_human(report)
+
+
+def test_a_rebuild_removes_unused_generated_scripts_and_nothing_else(tmp_path):
+    root = project(tmp_path, {"b.yml": {"test": "true"}})
+    out = root / ".forge/preflight"
+    run_preflight(root)
+    (out / "mine.sh").write_text("#!/bin/sh\n")
+    (out / "_local_shims.sh").write_text("# my shims\n")
+    project(root, {"a.yml": {"test": "false"}})
+    run_preflight(root, regenerate=True)
+    assert not (out / "test.sh").exists()
+    assert (out / "mine.sh").exists()
+    assert (out / "_local_shims.sh").read_text() == "# my shims\n"
+
+
+def test_a_leftover_script_never_stands_in_for_a_job_of_another_branch(tmp_path):
+    """b.yml's job gates dev only, so a rebuild for main does not rewrite it."""
+    def write(run):
+        project(tmp_path, {"a.yml": {"lint": "true"}, "b.yml": {"deploy": run}},
+                {"a.yml": {"pull_request": {"branches": ["main"]}},
+                 "b.yml": {"pull_request": {"branches": ["dev"]}}})
+    write("true")
+    assert exit_code_for(run_preflight(tmp_path, default_branch="dev")) == 0
+    write("false")
+    run_preflight(tmp_path, regenerate=True)
+    assert exit_code_for(run_preflight(tmp_path, default_branch="dev")) == 3

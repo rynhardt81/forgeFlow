@@ -37,8 +37,8 @@ from script_generator import (  # noqa: E402
     compute_drift,
     dropped_gating_steps,
     generate_scripts,
+    rebuild_scripts,
     script_file_name,
-    write_lockfile,
 )
 from workflow_parser import derive_gating_jobs, load_protection_required  # noqa: E402
 
@@ -242,10 +242,14 @@ def run_preflight(
     # contract bump. The last one matters most: scripts built against an older
     # contract still *run*, so without this the runner silently misreads them.
     if regenerate or first_run or drift.contract_stale:
-        generate_scripts(jobs, out, project_root=project_root)
-        write_lockfile(wf_dir, out / "drift.lock")
+        rebuild_scripts(jobs, out, wf_dir, project_root)
 
-    selected = jobs if not only else [j for j in jobs if j.name in set(only)]
+    # A name picks every job that has it; the label the report prints picks one.
+    unknown = set(only or ()) - {n for j in jobs for n in (str(j.name), j.label)}
+    if unknown:
+        report.skipped_reason = f"no gating job named {', '.join(sorted(unknown))}"
+        return report
+    selected = jobs if not only else [j for j in jobs if {str(j.name), j.label} & set(only)]
     changed = _changed_files(project_root, default_branch)
     for job in selected:
         if changed is not None and _filtered_out(job, changed):
@@ -425,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
 
-    only = [s.strip() for s in args.only.split(",")] if args.only else None
+    only = [s.strip() for s in args.only.split(",") if s.strip()] if args.only else None
 
     # The installed pre-push hook is a COPY of the template, so nothing else
     # updates it when the template's contract changes. Heal it here — this is the

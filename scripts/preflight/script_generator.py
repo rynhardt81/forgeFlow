@@ -1202,6 +1202,25 @@ def generate_scripts(
     return written
 
 
+def rebuild_scripts(
+    jobs: Iterable[Job], out_dir: Path, workflows_dir: Path, project_root: Path,
+) -> list[Path]:
+    """Replace every generated script, then record the workflows they match.
+
+    The lockfile vouches for every workflow, but only this run's jobs are
+    written. So a script left from an earlier run would count as current and
+    could stand in for another job; the runner writes a missing one on demand.
+    Only files carrying our banner go: the shims and a project's own stay.
+    """
+    for old in out_dir.glob("*.sh"):
+        head = old.read_text(encoding="utf-8", errors="replace").splitlines()[:5]
+        if any(line.startswith(SENTINEL_HEADER) for line in head):
+            old.unlink()
+    written = generate_scripts(jobs, out_dir, project_root=project_root)
+    write_lockfile(workflows_dir, out_dir / "drift.lock")
+    return written
+
+
 # --- Drift detection ---------------------------------------------------------
 
 @dataclass
@@ -1342,8 +1361,7 @@ def main(argv: list[str] | None = None) -> int:
     # `docker-compose.yml` and rewrite container-port literals from the
     # workflow into the dev's actual host-port mappings.
     project_root = args.project_root or args.out.resolve().parent.parent
-    written = generate_scripts(jobs, args.out, project_root=project_root)
-    write_lockfile(args.workflows_dir, lockfile)
+    written = rebuild_scripts(jobs, args.out, args.workflows_dir, project_root)
 
     if args.json:
         print(json.dumps([str(p) for p in written], indent=2))
