@@ -601,23 +601,26 @@ def _ticket_words(project_root: Path, commits: "tuple[str, ...]", task_id: str) 
     registry cannot be read; a project that does not commit one has only its own."""
     tasks = [ops.find_task(ops.load_registry(_registry_path(project_root)), task_id)]
     for commit in commits:
-        def git(*a: str) -> str:
-            return subprocess.run(["git", *a], cwd=project_root, capture_output=True, text=True, check=True).stdout
+        def git(*a: str) -> bytes:  # bytes: a file name need not be text in this locale
+            proc = subprocess.run(["git", *a], cwd=project_root, capture_output=True)
+            if proc.returncode:
+                raise ValueError(proc.stderr.decode(errors="replace").strip())
+            return proc.stdout
 
         try:
             # The folders are listed to see a link or submodule in the way; git also
             # lists what is inside them, which is not ours to read.
             path = ("docs", "docs/tasks", "docs/tasks/registry.json")
-            for entry in filter(None, git("ls-tree", "-z", commit, "--", *(f"./{p}" for p in path)).split("\0")):
-                info, name = entry.split("\t", 1)
-                if name not in path:
+            for entry in filter(None, git("ls-tree", "-z", commit, "--", *(f"./{p}" for p in path)).split(b"\0")):
+                info, name = entry.split(b"\t", 1)
+                if name not in [p.encode() for p in path]:
                     continue
-                mode, kind, oid = info.split(" ")
+                mode, kind, oid = info.decode().split(" ")
                 if mode in ("120000", "160000"):
                     raise ValueError("it is behind a symlink or submodule")
                 if kind == "blob":
                     tasks += [t for t in json.loads(git("cat-file", "blob", oid))["tasks"] if t.get("id") == task_id]
-        except (subprocess.CalledProcessError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
             raise ValueError(f"the task registry committed at {commit} could not be read ({exc})") from exc
     return tuple(" ".join(str(t.get(k) or "") for t in tasks) for k in ("category", "name"))
 

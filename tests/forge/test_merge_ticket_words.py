@@ -146,3 +146,27 @@ def test_a_commit_git_cannot_list_is_never_read_as_not_committed(repo):  # noqa:
     import forge
     with pytest.raises(ValueError, match="could not be read"):
         forge._ticket_words(repo, ("0" * 40,), "T101")
+
+
+def test_a_file_name_that_is_not_utf_8_does_not_matter(repo):  # noqa: F811
+    blob = git(repo, "rev-parse", "HEAD:README.md")
+    subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=repo, check=True,
+                   input=f"100644 {blob}\t".encode() + b"docs/caf\xe9.md\0")  # macOS cannot hold it on disk
+    git(repo, "commit", "-q", "-m", "latin-1 name")
+    git(repo, "branch", "-f", "main", "HEAD")
+    (repo / "src").mkdir()
+    (repo / "src" / "page.py").write_text("x\n")
+    git(repo, "add", "src")
+    git(repo, "commit", "-q", "-m", "page")
+    assert tier(repo)["tier"] == 2
+
+
+@pytest.mark.parametrize("folder", ["docs", "docs/tasks"])
+def test_a_registry_in_a_submodule_is_tier_3(repo, folder):  # noqa: F811
+    git(repo, "rm", "-q", "-r", "--cached", folder)
+    git(repo, "update-index", "--add", "--cacheinfo", f"160000,{git(repo, 'rev-parse', 'HEAD')},{folder}")
+    git(repo, "commit", "-q", "-m", "submodule")
+    git(repo, "branch", "-f", "main", "HEAD")
+    change(repo, "src/page.py")
+    out = tier(repo)
+    assert out["tier"] == 3 and "submodule" in out["reason"]
