@@ -119,7 +119,9 @@ JOB_SKIP_MARKER = "FORGE_SKIP: "
 # 9: text from the workflow file (names, conditions, `uses:`, env, the database
 #    host) is written as data. Stale scripts can still hold a command that a
 #    line break or `$(…)` in one of them made live.
-GENERATOR_CONTRACT = 9
+# 10: jobs that share a name each get their own script. A stale folder holds one
+#    script for all of them, so a failing job could read as green.
+GENERATOR_CONTRACT = 10
 
 # --- step `if:` conditions ---------------------------------------------------
 # GitHub runs a step only when its `if:` holds, with an implicit `success()`
@@ -1016,21 +1018,22 @@ def _env_layer_is_load_bearing(jobs: Iterable[Job]) -> bool:
     return False
 
 
-def script_file_name(job_name: object) -> str:
+def script_file_name(label: object) -> str:
     """The file a job's script goes in, always directly in the output folder.
 
     A name GitHub accepts (letters, digits, `-`, `_`) is used as it is. Any
     other (`../x`, `a/b`, empty) is reduced to those characters plus a hash of
-    the original, so two of those never share a file (T1052). The same name in
-    two workflows, or in another case on macOS, still does (T1085). So is one that would
+    the original, so two of those never share a file (T1052). So is one that would
     overwrite the shim every script sources, in any case (macOS ignores case).
+    Takes `Job.label`, which adds the workflow file to a name used twice (T1085).
+    The `.` before the hash keeps it apart from every plain name.
     """
-    name = str(job_name)
+    name = str(label)
     if re.fullmatch(r"[A-Za-z0-9_-]{1,100}", name) and name.lower() != "_local_shims":
         return f"{name}.sh"
     digest = hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:8]
     stem = re.sub(r"[^A-Za-z0-9_-]+", "-", name)[:100].strip("-") or "job"
-    return f"{stem}-{digest}.sh"
+    return f"{stem}.{digest}.sh"
 
 
 def generate_scripts(
@@ -1187,7 +1190,7 @@ def generate_scripts(
 
     written: list[Path] = []
     for job in jobs:
-        script_path = out_dir / script_file_name(job.name)
+        script_path = out_dir / script_file_name(job.label)
         script_path.write_text(
             render_script(
                 job, _display_path(job.file, project_root),
@@ -1196,6 +1199,31 @@ def generate_scripts(
         )
         script_path.chmod(0o755)
         written.append(script_path)
+    return written
+
+
+def rebuild_scripts(
+    jobs: Iterable[Job], out_dir: Path, workflows_dir: Path, project_root: Path,
+) -> list[Path]:
+    """Replace every generated script, then record the workflows they match.
+
+    The lockfile vouches for every workflow, but only this run's jobs are
+    written. So a script left from an earlier run would count as current and
+    could stand in for another job; the runner writes a missing one on demand.
+    Only files carrying our banner go; the shims always stay.
+    """
+    for old in out_dir.glob("*.sh"):
+        # The shims are the project's, even when started from a generated script.
+        if old.name.lower() == "_local_shims.sh" or not old.is_file():
+            continue
+        try:
+            head = old.read_text(encoding="utf-8", errors="replace").splitlines()[:5]
+        except OSError:
+            continue
+        if any(line.startswith(SENTINEL_HEADER) for line in head):
+            old.unlink()
+    written = generate_scripts(jobs, out_dir, project_root=project_root)
+    write_lockfile(workflows_dir, out_dir / "drift.lock")
     return written
 
 
@@ -1339,8 +1367,7 @@ def main(argv: list[str] | None = None) -> int:
     # `docker-compose.yml` and rewrite container-port literals from the
     # workflow into the dev's actual host-port mappings.
     project_root = args.project_root or args.out.resolve().parent.parent
-    written = generate_scripts(jobs, args.out, project_root=project_root)
-    write_lockfile(args.workflows_dir, lockfile)
+    written = rebuild_scripts(jobs, args.out, args.workflows_dir, project_root)
 
     if args.json:
         print(json.dumps([str(p) for p in written], indent=2))
