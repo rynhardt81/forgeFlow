@@ -37,6 +37,7 @@ from script_generator import (  # noqa: E402
     compute_drift,
     dropped_gating_steps,
     generate_scripts,
+    script_file_name,
     write_lockfile,
 )
 from workflow_parser import derive_gating_jobs, load_protection_required  # noqa: E402
@@ -250,7 +251,7 @@ def run_preflight(
         if changed is not None and _filtered_out(job, changed):
             report.jobs_filtered.append(job.name)
             continue
-        script = out / f"{job.name}.sh"
+        script = out / script_file_name(job.name)
         if not script.exists():
             generate_scripts([job], out, project_root=project_root)
         result = run_one_script(script, cwd=project_root)
