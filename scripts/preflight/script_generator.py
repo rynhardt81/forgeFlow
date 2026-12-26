@@ -116,7 +116,10 @@ JOB_SKIP_MARKER = "FORGE_SKIP: "
 #        Hence `denylist_fingerprint()`, recorded alongside this integer in the
 #        lockfile. A pattern change now forces regeneration on its own. Bump
 #        this integer for everything else; do not rely on remembering to.
-GENERATOR_CONTRACT = 8
+# 9: text from the workflow file (names, conditions, `uses:`, env, the database
+#    host) is written as data. Stale scripts can still hold a command that a
+#    line break or `$(…)` in one of them made live.
+GENERATOR_CONTRACT = 9
 
 # --- step `if:` conditions ---------------------------------------------------
 # GitHub runs a step only when its `if:` holds, with an implicit `success()`
@@ -389,6 +392,12 @@ def destructive_commands(body: str) -> list[str]:
     return [name for pattern, name in _DESTRUCTIVE_PATTERNS if pattern.search(unquoted)]
 
 
+def _one_line(text: object) -> str:
+    """Workflow text for a generated `#` comment: a line break in it would end
+    the comment and make the rest a command (T1051)."""
+    return "".join(c for c in " ".join(str(text).split()) if c.isprintable())
+
+
 def _sanitize_label(label: str) -> str:
     """Collapse an untrusted workflow label to one bounded, printable line.
 
@@ -396,8 +405,7 @@ def _sanitize_label(label: str) -> str:
     but a label carrying newlines would still emit extra stderr lines around the
     skip marker the runner parses. One line, bounded length, no control chars.
     """
-    flattened = " ".join(str(label).split())
-    printable = "".join(c for c in flattened if c.isprintable())
+    printable = _one_line(label)
     return (printable[:80] + "…") if len(printable) > 80 else (printable or "(unnamed step)")
 
 
@@ -494,21 +502,26 @@ def _shell_escape_double_quoted(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
 
 
+_ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
 def _render_env_export(key: str, value: str, indent: str) -> str:
     """Render a single `export KEY="VALUE"` line, rewriting templates.
 
-    Per-value branch — when the value contains a rewritable GHA template,
-    rewrite it and skip `$`-escaping so the resulting `${KEY:-}` actually
-    expands at runtime. Pure literal values keep full `$`-escaping so
-    benign values like "p$word" don't suddenly resolve as bash variables.
+    Only a rewritten GHA template (`${KEY:-}`) expands at runtime. The text
+    around it is escaped in full, as GitHub passes it literally: "p$word" is no
+    bash variable and `$(cmd)` no command, beside a template or not (T1051). A
+    name the shell cannot export is left out: GitHub allows `a-b`, bash does
+    not, and `A=1; cmd; B` would run.
     """
-    if _TEMPLATE_RE.search(value):
-        rewritten = _rewrite_actions_templates(value)
-        escaped = (
-            rewritten.replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`")
-        )
-    else:
-        escaped = _shell_escape_double_quoted(value)
+    if not _ENV_NAME_RE.fullmatch(str(key)):
+        return f"{indent}# Skipped env: {_one_line(key)} (not a shell variable name)"
+    escaped, end = "", 0
+    for m in _TEMPLATE_RE.finditer(value):
+        escaped += _shell_escape_double_quoted(value[end:m.start()])
+        escaped += _rewrite_actions_templates(m.group(0)).replace('"', '\\"')  # its default is escaped but for `"`
+        end = m.end()
+    escaped += _shell_escape_double_quoted(value[end:])
     return f'{indent}export {key}="{escaped}"'
 
 
@@ -530,8 +543,10 @@ def _job_needs_postgres(job: Job) -> bool:
     return False
 
 
-# postgresql://user:pw@HOST:PORT/db — capture HOST and optional :PORT.
-_DB_HOST_PORT_RE = re.compile(r"@(?P<host>[^@/:\s]+)(?::(?P<port>\d+))?/")
+# postgresql://user:pw@HOST:PORT/db — capture HOST and optional :PORT. HOST goes
+# into a double-quoted string, so only a plain name or `${NAME}` counts (T1051).
+_DB_HOST_PORT_RE = re.compile(
+    r"@(?P<host>[A-Za-z0-9._-]+|\$\{[A-Za-z_][A-Za-z0-9_]*\})(?::(?P<port>[0-9]+))?/")
 
 
 def _job_db_host_port(job: Job) -> tuple[str, str] | None:
@@ -622,8 +637,8 @@ def render_script(
     lines: list[str] = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
-        f"{SENTINEL_HEADER} from {workflow_file}",
-        f"# Job: {job.name}",
+        f"{SENTINEL_HEADER} from {_one_line(workflow_file)}",
+        f"# Job: {_one_line(job.name)}",
         "# DO NOT EDIT — regenerate with `/preflight-ci --regenerate`",
         "",
     ]
@@ -818,7 +833,9 @@ def render_script(
         return "\n".join(lines) + "\n"
 
     for i, step in enumerate(job.steps):
-        label = step.name or step.uses or f"step-{i}"
+        # all three are only ever written into `#` comments below
+        label = _one_line(step.name or step.uses or f"step-{i}")
+        condition = _one_line(step.if_condition)
 
         # Classified BEFORE the run:/uses: split. A `uses:` step disabled with
         # `if: false` is still disabled — routing it to the `# Skipped step:`
@@ -832,11 +849,11 @@ def render_script(
             # this step either, so omitting it locally is faithful, not a gap;
             # flagging it would be a false alarm, which is how a real INCOMPLETE
             # stops being read.
-            lines.append(f"# Disabled step: {label} (if: {step.if_condition})")
+            lines.append(f"# Disabled step: {label} (if: {condition})")
             continue
 
         if step.run is None:
-            lines.append(f"# Skipped step: {label} (uses: {step.uses}, no local mirror)")
+            lines.append(f"# Skipped step: {label} (uses: {_one_line(step.uses)}, no local mirror)")
             continue
 
         if mode is STEP_UNTRANSLATABLE:
@@ -846,7 +863,7 @@ def render_script(
             # the runner reports the job INCOMPLETE off this line.
             lines.append(
                 f"# Skipped step: {label} "
-                f"(if: {step.if_condition}, condition not evaluable locally)"
+                f"(if: {condition}, condition not evaluable locally)"
             )
             continue
 
@@ -862,14 +879,14 @@ def render_script(
             unresolved = sorted(set(re.findall(r"\$\{\{\s*([^}]+?)\s*\}\}", body)))
             lines.append(
                 f"# Skipped step: {label} "
-                f"(if: unresolved {', '.join(unresolved)}, "
+                f"(if: unresolved {_one_line(', '.join(unresolved))}, "
                 f"condition not evaluable locally)"
             )
             continue
 
         header = f"# Step: {label}"
         if step.if_condition:
-            header += f"  [if: {step.if_condition}]"
+            header += f"  [if: {condition}]"
         lines.append(header)
         if mode == STEP_OVER_RUN:
             # Running unconditionally is deliberate: this gates on whether
@@ -987,6 +1004,22 @@ def _env_layer_is_load_bearing(jobs: Iterable[Job]) -> bool:
             if "${{ env." in text or _ENV_REF_RE.search(text):
                 return True
     return False
+
+
+def script_file_name(job_name: object) -> str:
+    """The file a job's script goes in, always directly in the output folder.
+
+    A name GitHub accepts (letters, digits, `-`, `_`) is used as it is. Any
+    other (`../x`, `a/b`, empty) is reduced to those characters plus a hash of
+    the original, so two names never share a file (T1052). So is one that would
+    overwrite the shim every script sources, in any case (macOS ignores case).
+    """
+    name = str(job_name)
+    if re.fullmatch(r"[A-Za-z0-9_-]{1,100}", name) and name.lower() != "_local_shims":
+        return f"{name}.sh"
+    digest = hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "-", name)[:100].strip("-") or "job"
+    return f"{stem}-{digest}.sh"
 
 
 def generate_scripts(
@@ -1143,7 +1176,7 @@ def generate_scripts(
 
     written: list[Path] = []
     for job in jobs:
-        script_path = out_dir / f"{job.name}.sh"
+        script_path = out_dir / script_file_name(job.name)
         script_path.write_text(
             render_script(
                 job, _display_path(job.file, project_root),
