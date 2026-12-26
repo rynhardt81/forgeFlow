@@ -112,12 +112,18 @@ def test_preflight_runs_a_job_whose_name_was_reduced(tmp_path):
     assert (tmp_path / "proj" / "RAN").exists()
 
 
-@pytest.mark.parametrize("default", ["it's fine", 'say "hi"', "a}b", "{}", "c:\\d", "p$w `x`", "a;b & c", "two\nlines"])
+@pytest.mark.parametrize("default", ["it's fine", 'say "hi"', "a}b", "{}", "c:\\d", "c:\\", "p$w `x`", "a;b & c", "two\nlines"])
 def test_a_default_reaches_the_step_as_written(tmp_path, default):
     quote = '"' if "'" in default else "'"
     env = {"A": f"<${{{{ env.NOT_SET_X || {quote}{default}{quote} }}}}>"}
     (script,), _ = generate(tmp_path, {"build": job({"run": 'printf %s "$A"', "env": env}, env=env)})
     assert run(script, tmp_path).stdout == f"<{default}>"
+
+
+def test_two_defaults_in_one_value_keep_their_own_text(tmp_path):
+    env = {"A": "${{ env.NOT_SET_X || '{1}' }}-${{ env.NOT_SET_Y || '{2}' }}"}
+    (script,), _ = generate(tmp_path, {"build": job({"run": 'printf %s "$A"'}, env=env)})
+    assert run(script, tmp_path).stdout == "{1}-{2}"
 
 
 @pytest.mark.parametrize("host", ["$PG_X", "${PG_X}"])
