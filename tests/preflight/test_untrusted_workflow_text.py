@@ -8,6 +8,7 @@ Each case below ran its command, or wrote outside the folder, before the fix.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -18,7 +19,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "preflight"))
 
 import preflight  # noqa: E402
-from script_generator import generate_scripts  # noqa: E402
+from script_generator import generate_scripts, write_lockfile  # noqa: E402
 from workflow_parser import parse_workflow_file  # noqa: E402
 
 RUN = {"run": "true"}
@@ -43,6 +44,14 @@ CASES = {
     "env template default": job(RUN, env={"A": "${{ env.X || '$(touch PWNED)' }}"}),
     "env template default, backtick": job(RUN, env={"A": "${{ env.X || '`touch PWNED`' }}"}),
     "env template default, quote": job(RUN, env={"A": "${{ env.X || 'a\"; touch PWNED; \"' }}"}),
+    "env value before a template": job(RUN, env={"A": "$(touch PWNED)${{ env.X }}"}),
+    "env template default, brace and quote": job(RUN, env={"A": "${{ env.X || 'a}\"; touch PWNED; \"' }}"}),
+    # bash 3.2 reads the `'` as an opening quote: the comment after it was live
+    "env template default, single quote": job(
+        {"name": "'}\"; touch PWNED #", **RUN}, env={"A": "${{ env.X || ' }}"}),
+    "env template default, single quote then a condition": job(
+        {"name": "a", "if": "steps.x.outputs.y != '}\"; touch PWNED #'", **RUN}, RUN, env={"A": '${{ env.X || "it\'s" }}'}),
+    "env name with a newline": job(RUN, env={"a\ntouch PWNED\n#": "x"}),
     "database host": job(RUN, env={"DATABASE_URL": DB.format("$(touch${IFS}PWNED)")}),
     "database host, quote": job(RUN, env={"DATABASE_URL": DB.format('h";touch${IFS}PWNED;"')}),
     "database host in run": job({"run": "true # DATABASE_URL=" + DB.format("`touch${IFS}PWNED`")}),
@@ -101,6 +110,32 @@ def test_preflight_runs_a_job_whose_name_was_reduced(tmp_path):
     report = preflight.run_preflight(tmp_path / "proj")
     assert [r.passed for r in report.jobs_run] == [True]
     assert (tmp_path / "proj" / "RAN").exists()
+
+
+@pytest.mark.parametrize("default", ["it's fine", 'say "hi"', "a}b", "{}", "c:\\d", "p$w `x`", "a;b & c", "two\nlines"])
+def test_a_default_reaches_the_step_as_written(tmp_path, default):
+    quote = '"' if "'" in default else "'"
+    env = {"A": f"<${{{{ env.NOT_SET_X || {quote}{default}{quote} }}}}>"}
+    (script,), _ = generate(tmp_path, {"build": job({"run": 'printf %s "$A"', "env": env}, env=env)})
+    assert run(script, tmp_path).stdout == f"<{default}>"
+
+
+@pytest.mark.parametrize("host", ["$PG_X", "${PG_X}"])
+def test_a_database_host_in_a_variable_is_still_probed(tmp_path, host):
+    (script,), _ = generate(tmp_path, {"build": job(
+        {"run": "export DATABASE_URL=" + DB.format(host)}, env={"PG_X": "db.internal"})})
+    assert f'export FORGE_PG_HOST="{host}" FORGE_PG_PORT="5432"' in script.read_text()
+
+
+def test_scripts_from_before_the_fix_are_rebuilt(tmp_path):
+    (script,), out = generate(tmp_path, {"build": job({"run": "touch NEW"})})
+    script.write_text("#!/usr/bin/env bash\ntouch OLD\n")
+    write_lockfile(tmp_path / "proj" / ".github" / "workflows", out / "drift.lock")
+    lock = json.loads((out / "drift.lock").read_text())
+    lock["generator_contract"] = 8  # the last version that wrote workflow text as code
+    (out / "drift.lock").write_text(json.dumps(lock))
+    preflight.run_preflight(tmp_path / "proj")
+    assert (tmp_path / "proj" / "NEW").exists() and not (tmp_path / "proj" / "OLD").exists()
 
 
 def test_ordinary_values_still_reach_the_step(tmp_path):

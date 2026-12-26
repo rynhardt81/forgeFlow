@@ -503,6 +503,7 @@ def _shell_escape_double_quoted(value: str) -> str:
 
 
 _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_PLAIN_DEFAULT_RE = re.compile(r"[A-Za-z0-9 _./:,;@%+=?&#*()\[\]<>|!^~-]*")  # no quote, `\\`, `$`, backtick, brace or newline
 
 
 def _render_env_export(key: str, value: str, indent: str) -> str:
@@ -513,16 +514,25 @@ def _render_env_export(key: str, value: str, indent: str) -> str:
     bash variable and `$(cmd)` no command, beside a template or not (T1051). A
     name the shell cannot export is left out: GitHub allows `a-b`, bash does
     not, and `A=1; cmd; B` would run.
+
+    A default holding anything but plain characters goes in a variable of its
+    own, single-quoted: no escape inside `"${X:-…}"` holds in every bash (3.2
+    reads a `'` there as an opening quote and swallows the lines after it).
     """
     if not _ENV_NAME_RE.fullmatch(str(key)):
         return f"{indent}# Skipped env: {_one_line(key)} (not a shell variable name)"
-    escaped, end = "", 0
+    escaped, end, defaults = "", 0, ""
     for m in _TEMPLATE_RE.finditer(value):
         escaped += _shell_escape_double_quoted(value[end:m.start()])
-        escaped += _rewrite_actions_templates(m.group(0)).replace('"', '\\"')  # its default is escaped but for `"`
+        default = next((d for d in m.group("default_sq", "default_dq", "default_bare") if d is not None), "")
+        if not _PLAIN_DEFAULT_RE.fullmatch(default):
+            holder = f"_forge_default_{m.start()}"
+            defaults += f"{indent}{holder}={shlex.quote(default)}\n"
+            default = f"${holder}"
+        escaped += f"${{{m.group('name')}:-{default}}}"
         end = m.end()
     escaped += _shell_escape_double_quoted(value[end:])
-    return f'{indent}export {key}="{escaped}"'
+    return f'{defaults}{indent}export {key}="{escaped}"'
 
 
 def _job_needs_postgres(job: Job) -> bool:
@@ -544,9 +554,9 @@ def _job_needs_postgres(job: Job) -> bool:
 
 
 # postgresql://user:pw@HOST:PORT/db — capture HOST and optional :PORT. HOST goes
-# into a double-quoted string, so only a plain name or `${NAME}` counts (T1051).
+# into a double-quoted string, so only a plain name, `$NAME` or `${NAME}` counts (T1051).
 _DB_HOST_PORT_RE = re.compile(
-    r"@(?P<host>[A-Za-z0-9._-]+|\$\{[A-Za-z_][A-Za-z0-9_]*\})(?::(?P<port>[0-9]+))?/")
+    r"@(?P<host>[A-Za-z0-9._-]+|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})(?::(?P<port>[0-9]+))?/")
 
 
 def _job_db_host_port(job: Job) -> tuple[str, str] | None:
@@ -1011,7 +1021,8 @@ def script_file_name(job_name: object) -> str:
 
     A name GitHub accepts (letters, digits, `-`, `_`) is used as it is. Any
     other (`../x`, `a/b`, empty) is reduced to those characters plus a hash of
-    the original, so two names never share a file (T1052). So is one that would
+    the original, so two of those never share a file (T1052). The same name in
+    two workflows, or in another case on macOS, still does (T1085). So is one that would
     overwrite the shim every script sources, in any case (macOS ignores case).
     """
     name = str(job_name)
