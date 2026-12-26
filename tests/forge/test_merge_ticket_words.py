@@ -104,3 +104,45 @@ def test_a_committed_registry_that_cannot_be_read_is_tier_3(tmp_path, repo, brok
     proc, calls = run_merge(tmp_path, repo, head=head, pr_body=body(head, second=True))
     assert proc.returncode == 1 and "a person merges" in proc.stderr
     assert not merged(calls)
+
+
+@pytest.mark.parametrize("link", ["docs", "docs/tasks", REGISTRY])
+def test_a_registry_committed_behind_a_symlink_is_tier_3(repo, link):  # noqa: F811
+    """git does not look through a link, so it holds no readable registry there."""
+    git(repo, "switch", "-q", "main")
+    (repo / link).rename(repo / "planning")
+    (repo / link).symlink_to("../" * link.count("/") + "planning")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "link")
+    git(repo, "switch", "-q", "-C", "feature/T101-x")
+    change(repo, "src/page.py")
+    (repo / REGISTRY).write_text(text())
+    out = tier(repo)
+    assert out["tier"] == 3 and "symlink" in out["reason"]
+
+
+def test_other_files_and_links_in_docs_are_not_the_registry(repo):  # noqa: F811
+    on_base(repo, text())
+    (repo / "docs" / "tasks" / "notes.md").write_text("notes\n")
+    (repo / "docs" / "link.md").symlink_to("../README.md")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "docs")
+    change(repo, "src/page.py")
+    assert tier(repo)["tier"] == 2
+
+
+def test_a_project_in_a_subfolder_reads_its_own_registry(repo):  # noqa: F811
+    on_base(repo, text())
+    git(repo, "switch", "-q", "main")
+    change(repo, f"app/{REGISTRY}", text("Change the login"))
+    git(repo, "switch", "-q", "-C", "feature/T101-x")
+    change(repo, "app/src/page.py")
+    (repo / "app" / REGISTRY).write_text(text())
+    assert tier(repo / "app")["tier"] == 3
+
+
+def test_a_commit_git_cannot_list_is_never_read_as_not_committed(repo):  # noqa: F811
+    sys.path.insert(0, str(FORGE.parent))
+    import forge
+    with pytest.raises(ValueError, match="could not be read"):
+        forge._ticket_words(repo, ("0" * 40,), "T101")
