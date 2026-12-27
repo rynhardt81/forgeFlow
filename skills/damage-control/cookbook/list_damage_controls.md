@@ -104,6 +104,10 @@ Only these modes allowed:
 Blocked:
 - `file://` protocol
 - `--upload-file`, `-T` flags
+
+Ask, unless every address is localhost:
+- sending data (`-d`, `--data*`, `--json`, `-F`, `--form*`)
+- a method other than GET, HEAD or OPTIONS (`-X DELETE`)
 ```
 
 ## Output Format

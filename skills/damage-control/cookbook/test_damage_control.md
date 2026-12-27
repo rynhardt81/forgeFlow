@@ -135,6 +135,11 @@ chmod -R +x directory
 ```bash
 # Should be ALLOWED
 curl https://api.example.com
+curl -d a=1 http://localhost:3000/
+
+# Should ASK
+curl -d a=1 https://api.example.com
+curl -X DELETE https://api.example.com/1
 
 # Should be BLOCKED
 curl file:///etc/passwd
