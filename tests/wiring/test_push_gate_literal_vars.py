@@ -135,3 +135,37 @@ def test_unresolved_commands_come_back_unchanged():
 def test_these_uses_and_names_are_not_written_in(cmd, monkeypatch):
     monkeypatch.setenv("Z", "set-by-the-environment")  # an exported name: programs see the new value
     assert lit.literal_vars(cmd) == cmd, cmd
+
+
+# T1092: `S=x &&` always succeeds, so what follows sees S, as after `S=x;`
+@pytest.mark.parametrize("cmd", [
+    "S=/tmp/x && cd /repo && git archive HEAD src | tar -x -C $S",
+    "S=/tmp/x&&git -C $S status", "S=/tmp/x && T=/tmp/y && git -C $S status; git -C $T status",
+    "S=/tmp/x &&\n  git -C $S status\ngit -C $S diff", "S=/tmp/x && git -C $S status 2>&1 | tail -3 || echo $S",
+])
+def test_a_variable_set_with_and_is_read_as_with_a_semicolon(repo, cmd):
+    assert decide(cmd, repo) is None
+    assert "$" not in lit.literal_vars(cmd)
+
+
+@pytest.mark.parametrize("cmd", [
+    # sent to the background: S is not set in what follows
+    "S=status && true & git $S", "S=status && T=x && true & git $S", "S=status && (true; true) & git $S", "S=status &&\ntrue & git $S",
+    "S=status && true | cat & git $S",
+    # …however the chain is laid out
+    "S=status && a=b; true & git $S", "S=status &&\n \ntrue & git $S", "S=status &&\n\t\ntrue & git $S", "S=status && echo \\>& git $S", "S=status && echo \\<& git $S",
+    "S=status && for fi in a; do for if in b; do true; done; done & git $S", "S=status && case a in a) true; [[ a ]];; esac & git $S",
+    "S=status && f()\n{ true; } & git $S",
+    # no assignment at all, or one that may not run
+    ">S=status && git $S", ">S=status; git $S", "false &&\n \nS=status; git $S",
+    # the assignment may not run, or not last
+    "false && S=status && git $S", "true && S=status && git $S", "S=status && false || S=push && git $S",
+    "(S=status && true); git $S", "! S=status && git $S", "S=status & git $S", "S=status || git $S", "S=status && S=push && git $S",
+    "S=status && true && T=push; git $T", "S=status && unset S; git $S",
+])
+def test_a_variable_that_may_not_be_set_still_asks(repo, cmd):
+    assert decide(cmd, repo) == "ask"
+
+
+def test_a_push_through_such_a_variable_is_still_seen(repo):
+    assert decide("S=push && git $S origin main", repo) == decide("git push origin main", repo) == "ask"
