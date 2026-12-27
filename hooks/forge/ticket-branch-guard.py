@@ -79,7 +79,7 @@ named git command; `git config edit`, an init or clone template, a glob that
 can match .git/config or .git/hooks.
 It is not a complete denylist: anything it does not recognise gets no
 decision and goes to the permission rules (in auto mode, the classifier).
-Not recognised: other disguises (a script file, `curl … | sh`, `eval`, a shell
+Not recognised: other disguises (a script file, a brace holding a slash, `curl … | sh`, `eval`, a shell
 string or `<(…)` built from decoded text), an address or a GraphQL query that
 comes from a variable, a file or stdin, other GitHub calls that move a branch
 (update-branch, a rename), curl to GitHub's API, writes to
@@ -921,12 +921,13 @@ _GRAPHQL_PUSH = re.compile(r"\b(?:createRef|updateRefs?|deleteRef|createCommitOn
                            r"|enablePullRequestAutoMerge)\b")
 _GIT_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source", "--super-prefix"}
 _DECODERS = {"base64", "base32", "rev", "xxd", "openssl", "uudecode"}
-# The same on a line the gate cannot split (`${X}` outside quotes, an open quote): all of a row, anywhere in the text.
+_BRACED = re.compile(r"\$\{[^{}'\"`\\$]*\}")  # `${R}`, `${R:-x}`: judged as `$R`, which the gate can split
+# The same on a line the gate still cannot split (a backtick, an open quote): all of a row, anywhere in the text.
 _QUIET_TEXT = [
-    [re.compile(r"\bgh\b"), re.compile(r"\bapi\b"), _API_PUSH,
-     re.compile(r"\s-i*(?:X[ =]*(?!GET|HEAD)|[fF])|--(?:field|raw-field|input)\b|--method[ =]+(?!GET|HEAD)", re.IGNORECASE)],
-    [re.compile(r"\bgh\b"), re.compile(r"\bapi\b"), _GRAPHQL_PUSH],
-    [re.compile(r"\bgh\s+repo\s+sync\s+[^\s;&|]")],
+    [re.compile(r"\bgh\b", re.I), re.compile(r"\bapi\b"), _API_PUSH,
+     re.compile(r"\s-i*X(?![ =]*(?:GET|HEAD))|\s-[fF][ =]*[\w\[\]]+=|--(?:field|raw-field|input)\b|--method(?![ =]*(?:GET|HEAD))")],
+    [re.compile(r"\bgh\b", re.I), re.compile(r"\bapi\b"), _GRAPHQL_PUSH],
+    [re.compile(r"\bgh\s+repo\s+sync\b[^;&|\n]{0,200}\s[^-\s;&|][^\s;&|]*[/$`]", re.I)],
     [re.compile(rf"\b(?:{'|'.join(sorted(_DECODERS))})\b"), re.compile(r"\|&?\s*(?:[^\s|;&]*/)?(?:ba|z|da|k)?sh\b")]]
 
 
@@ -1002,22 +1003,24 @@ def _decoded_to_shell(command: str, depth: int = 0) -> bool:
                     at = _shell_string(args)
                     if at is not None and depth < 3 and _decoded_to_shell(args[at], depth + 1):
                         return True
-                decoded = decoded or name in _DECODERS
+                decoded = decoded or (name in _DECODERS and (name != "openssl" or bool({"base64", "enc"} & set(words))))
                 if not (name in _LEAD_INS or word.startswith("-") or _SKIPPED.fullmatch(word)
                         or words[i - 1 if i else 0].startswith("-")):
                     break
-            piped = op in ("|", "|&") or (piped and not words and op == "(")  # `| (sh)`
+            piped = op in ("|", "|&") or (piped and not words and op in ("(", "\n"))  # `| (sh)`, `|⏎sh`
             words = []
     return False
 
 
 def _quiet_push(command: str) -> str | None:
+    command = _BRACED.sub("$X", command)
     for words in _segments(command) or []:
         names = [posixpath.basename(w).lower() for w in words]
         xargs = "xargs" in names
-        options = words[names.index("xargs"):names.index("git") if "git" in names else None] if xargs else []
+        start = names.index("xargs") if xargs else len(words)
+        end = names.index("git", start) if "git" in names[start:] else len(words)
         # what xargs writes its input over: `-I x`, `-0Ix`, `-J x`, `--replace=x`
-        filled = [m[1] or after for w, after in zip(options, [*options[1:], ""])
+        filled = [m[1] or after for w, after in zip(words[start:end], [*words[start + 1:], ""])
                   if (m := re.fullmatch(r"(?:-\w*?[IJ]|-i|--replace=)(.*)", w))]
         for w in _commands(words):
             if w[0] == "gh" and (why := _gh_push(w)):
@@ -1033,24 +1036,27 @@ def _quiet_push(command: str) -> str | None:
     if _decoded_to_shell(command):
         return "decoded text run by a shell: the gate cannot read it"
     for text in _unread(command):
-        flat = re.sub(r"['\"\\]", "", text)
-        if _segments(text) is None and any(all(r.search(flat) for r in row) for row in _QUIET_TEXT):
+        if _segments(text) is not None and _commented(text):
+            continue  # read above; what is left does not parse, or sits in shells nested too deep
+        flat = re.sub(r"['\"\\]", "", text.replace("\\\n", ""))
+        if any(all(r.search(flat) for r in row) for row in _QUIET_TEXT):
             return "a line the gate cannot parse names a write to GitHub, or decoded text for a shell"
     return None
 
 
 def _globs_git(word: str) -> bool:
     """`.gi?/hooks/x`, `.git/conf*`, `.gi{t,x}/config`: a pattern whose match is .git/config or .git/hooks (not `.git/**`)."""
-    word = re.sub(r"\[[^][/]*\[:[^]/]*:\][^]/]*\]", "?", word.lower()).replace("[^", "[!")  # `[[:alpha:]]`
-
     def matches(pattern: str, *names: str) -> bool:
+        if len(pattern) > 200 or pattern.count("{") > 4:  # `.{,}{,}…` doubles the work with each brace
+            return True
+        pattern = re.sub(r"\[[^][]*\[:[^]]*:\][^]]*\]", "?", pattern).replace("[^", "[!")  # `[[:alpha:]]`
         try:  # translate() escapes braces: `{a,b}` becomes an alternation
             regex = re.compile(re.sub(r"\\\{(.*?)\\\}", lambda m: f"(?:{m[1].replace(',', '|')})", translate(pattern)))
         except re.error:  # `[z-a]` on Python 3.9: unread, so it asks
             return True
         return any(regex.match(n) for n in names)
 
-    parts = posixpath.normpath(word).split("/")
+    parts = posixpath.normpath(word.lower()).split("/")
     return any(a[:1] == "." and b.strip("*") and re.search(r"[*?[{]", a + b) and matches(a, ".git")
                and matches(b, "config", "hooks") for a, b in zip(parts, parts[1:]))
 
