@@ -1513,7 +1513,8 @@ def _curl_status_only(args: List[str]) -> bool:
 
 
 # T1066: curl's long options that send a body, and the everyday others: with a value, and without.
-_CURL_SENDS = {"--data", "--data-ascii", "--data-binary", "--data-raw", "--data-urlencode", "--json", "--form", "--form-string"}
+_CURL_SENDS = {"--data", "--data-ascii", "--data-binary", "--data-raw", "--data-urlencode", "--json", "--form", "--form-string",
+               "--quote"}  # and -Q: a command to an FTP server
 _CURL_LONG_VALUE = _CURL_SENDS | {
     "--request", "--header", "--user", "--user-agent", "--referer", "--cookie", "--cookie-jar", "--output", "--write-out",
     "--max-time", "--connect-timeout", "--retry", "--retry-delay", "--retry-max-time", "--url-query", "--range", "--cacert", "--dump-header"}
@@ -1546,7 +1547,7 @@ def _curl_sends_away(args: List[str]) -> bool:
             if not letter:
                 continue
             value = word[letter.end() + 1:] or next(words, "")
-            sends = sends or letter[0] in "dF" or (letter[0] == "X" and value.upper() not in ("GET", "HEAD", "OPTIONS"))
+            sends = sends or letter[0] in "dFQ" or (letter[0] == "X" and value.upper() not in ("GET", "HEAD", "OPTIONS"))
             away = away or letter[0] in "xKQT"
         else:
             urls.append(word)
@@ -1682,7 +1683,7 @@ def analyze_command(command: str, allowed: set, cwd: str = "", trusted: frozense
                 name == "curl" and not any(a.startswith("--expand-") for a in args) and _curl_status_only(opts)):
             asks.append((f"this {name} option runs a program", "unseen"))
         if name == "curl" and _curl_sends_away(args):  # T1066
-            asks.append(("curl sends data to, or changes something on, another computer (only localhost is free)", "destructive"))
+            asks.append(("curl sends data to, or changes something on, another computer, or beside an option the hook does not know (a plain localhost request is free)", "destructive"))
         if name == "git" and not _forge_config_read(args):
             reason = _git_reason(args)
             if reason:

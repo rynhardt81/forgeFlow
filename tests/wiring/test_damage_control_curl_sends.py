@@ -29,6 +29,7 @@ def test_a_request_that_sends_or_changes_asks_unless_it_is_local(repo, opts):  #
 
 @pytest.mark.parametrize("cmd", [
     # any address that is not this computer, however it is written
+    "curl -Q 'DELE f' ftp://example.com/", "curl --quote 'DELE f' sftp://example.com/",
     "curl -d a example.com", "curl -d a localhost.example.com", "curl -d a http://localhost:80@example.com/", "curl -d a http://localhost@example.com/",
     f"curl -d a {HERE} {FAR}", "curl -d a http://localhost:3000/ example.com", f"curl -d a --url {FAR}", f"curl -d a --url={FAR} {HERE}",
     f"curl -d a {HERE} --next -d b {FAR}", "curl -d a", "curl -d a ftp://localhost/x", "curl -d a 'http://{localhost,example.com}/'",
