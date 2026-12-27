@@ -84,3 +84,8 @@ def test_a_construct_left_open_after_the_marker_is_read_first(repo, cmd):  # noq
 @pytest.mark.parametrize("before", ["a=( x $(git status | head -1) ); cat ", "N=$((N + (1+2))); cat ", "f() { cat ", "echo x\n(cat ", "true && ( cat ", "a=(b\nc); cat "])
 def test_a_closed_construct_is_not_an_open_one(before):
     assert not dc._shift_not_heredoc(before)
+
+
+@pytest.mark.parametrize("before", ["a=( $(case x in y) echo;; esac) [1 ", "a=( $(case x in(x) echo;; z) echo\nesac) [1 "])
+def test_a_case_patterns_bracket_closes_nothing(before):
+    assert dc._shift_not_heredoc(before)

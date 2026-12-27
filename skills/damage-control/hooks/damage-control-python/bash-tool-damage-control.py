@@ -299,7 +299,7 @@ def _shift_not_heredoc(text: str, after: bool = False) -> bool:
         return True
     text = re.sub(r'"([^"]*)"', lambda m: "${" if re.search(
         r"\$[({]|`", _drop_closed(re.sub("`[^`]*`", "", m[1]))) else "\0", text)
-    if not re.search(r"\bcase\s.*\sin\s", text, re.S):  # its `a)` closes nothing
+    if not re.search(r"\bcase\s.*\sin[\s(]", text, re.S):  # its `a)` closes nothing
         text = _drop_closed(text)
     return "<<<" in text or bool(re.search(r"\$\{|\(\(|[^\s;&|$<>(][ \t]*\(", text)) \
         or (after and (bool(re.search(r"[$<>]\(", text)) or text.count("`") % 2 == 1))
