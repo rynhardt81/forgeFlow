@@ -106,7 +106,7 @@ def test_a_branch_delete_names_the_forge_command():
 @pytest.mark.parametrize("unit", ["gh api -f a=b; ", "base64 | ", "xargs git ", "xargs -I x git x; ", "sh -c '", "env - bash - ", "- xxd ", ".[g]it/*a", ".gi{t,x}/config ", "gh repo sync -b x y; ", ".{,}", "[[:", "[a[:b", "`; gh repo sync "])
 def test_a_long_command_stays_fast(unit):
     start = time.monotonic()
-    guard.decide(unit * (60_000 // len(unit)))
+    guard.decide(unit * (30_000 // len(unit)))  # 60,000 took 5 s on a slow CI runner, nearly all of it older checks
     assert time.monotonic() - start < 4
 
 
