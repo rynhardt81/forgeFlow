@@ -1512,6 +1512,48 @@ def _curl_status_only(args: List[str]) -> bool:
     return True
 
 
+# T1066: curl's long options that send a body, and the everyday others: with a value, and without.
+_CURL_SENDS = {"--data", "--data-ascii", "--data-binary", "--data-raw", "--data-urlencode", "--json", "--form", "--form-string",
+               "--quote"}  # and -Q: a command to an FTP server
+_CURL_LONG_VALUE = _CURL_SENDS | {
+    "--request", "--header", "--user", "--user-agent", "--referer", "--cookie", "--cookie-jar", "--output", "--write-out",
+    "--max-time", "--connect-timeout", "--retry", "--retry-delay", "--retry-max-time", "--url-query", "--range", "--cacert", "--dump-header"}
+_CURL_LONG_FLAG = {
+    "--silent", "--show-error", "--fail", "--fail-with-body", "--location", "--insecure", "--include", "--head", "--verbose", "--get",
+    "--compressed", "--no-buffer", "--no-progress-meter", "--progress-bar", "--globoff", "--http1.1", "--http2", "--ipv4", "--ipv6",
+    "--retry-connrefused", "--retry-all-errors", "--next", "--url"}  # --url: the next word is the address
+
+
+def _curl_sends_away(args: List[str]) -> bool:
+    """This curl sends a body, or uses a method other than GET, HEAD or OPTIONS, and not
+    provably to this computer alone: every address must be local, with no proxy and no
+    option this does not know (its value could be read as the address, or move it)."""
+    sends, away, urls = False, False, []
+    words = iter(args)
+    for word in words:
+        if word.startswith("--"):
+            name, eq, value = word.partition("=")
+            if name in _CURL_LONG_VALUE:
+                value = value if eq else next(words, "")
+            elif name == "--url" and eq:
+                urls.append(value)
+            elif name not in _CURL_LONG_FLAG:
+                away = True
+                full = re.sub(r"^--expand-", "--", name)  # older curl takes a prefix: `--dat`, `--reque`
+                sends = sends or (len(full) > 2 and any(x.startswith(full) for x in _CURL_SENDS | {"--request"}))
+            sends = sends or name in _CURL_SENDS or (name == "--request" and value.upper() not in ("GET", "HEAD", "OPTIONS"))
+        elif word.startswith("-") and len(word) > 1:
+            letter = re.search(rf"[{_CURL_VALUE_LETTERS}]", word[1:])
+            if not letter:
+                continue
+            value = word[letter.end() + 1:] or next(words, "")
+            sends = sends or letter[0] in "dFQ" or (letter[0] == "X" and value.upper() not in ("GET", "HEAD", "OPTIONS"))
+            away = away or letter[0] in "xKQT"
+        else:
+            urls.append(word)
+    return sends and (away or not urls or not all(_LOCAL_URL.fullmatch(u) for u in urls))
+
+
 def analyze_command(command: str, allowed: set, cwd: str = "", trusted: frozenset = frozenset()
                     ) -> Tuple[List[str], str, str]:
     """Returns (names, verdict, reason); verdict is "allow", "ask" or "block".
@@ -1640,6 +1682,8 @@ def analyze_command(command: str, allowed: set, cwd: str = "", trusted: frozense
         if name in TOOL_RUNS and _runs(opts, *TOOL_RUNS[name]) and not (
                 name == "curl" and not any(a.startswith("--expand-") for a in args) and _curl_status_only(opts)):
             asks.append((f"this {name} option runs a program", "unseen"))
+        if name == "curl" and _curl_sends_away(args):  # T1066
+            asks.append(("curl sends data to, or changes something on, another computer, or beside an option the hook does not know (a plain localhost request is free)", "destructive"))
         if name == "git" and not _forge_config_read(args):
             reason = _git_reason(args)
             if reason:
@@ -3049,6 +3093,8 @@ def _danger(command: str, cwd: str, root: str) -> str:
             return "a git option before the subcommand can run a program or work elsewhere"
         if name == "gh" and words[1:2] == ["api"]:
             return "a gh api call's method and path decide what it does, which the shape cannot show"
+        if name == "curl" and _curl_sends_away(words[1:]):
+            return "a curl that sends data: the shape cannot show where to"
         # A sed script is <str> in the shape: `/[.]/p` and `s/x/y/e` look alike.
         # A script that asks and holds any of e, w, r, W, R (sed's run, write
         # and read commands and flags) is never approvable, nor an option the
