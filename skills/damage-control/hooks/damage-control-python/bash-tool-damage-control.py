@@ -1648,7 +1648,7 @@ def validate_pkill_command(command_string: str, config: Dict[str, Any]) -> Tuple
 
     target = args[-1]
     if " " in target:
-        target = target.split()[0]
+        target = (target.split() or [""])[0]
 
     if target in allowed_processes:
         return True, ""
@@ -2063,7 +2063,8 @@ def _uniq_outputs(args: List[str]) -> List[str]:
 def _resolve(word: str, cwd: str, root: str = "") -> List[str]:
     """Absolute paths a word may name: itself, an `--opt=value` value, and the
     value attached to a short option (`-o.git/x`). Set variables are expanded
-    and a glob adds what it matches now, as the shell would."""
+    and a glob adds what it matches now, as the shell would. Empty when the word
+    names nothing (`""`, `--opt=`): a caller must ask, not take [0] (T1068)."""
     cands = [word]
     if word.startswith("--") and "=" in word:
         cands = [word.split("=", 1)[1]]
@@ -2286,6 +2287,8 @@ def _files_under(name: str, args: List[str], folder: str, unsure: bool = False) 
 def _folder_read(name: str, args: List[str], operands: List[str], cwd: str, root: str,
                  zero: List[str]) -> str:
     """Why a recursive search reads a zero-access path, or "" (T985/T991)."""
+    if name in ("grep", "rg") and not all(_resolve(o, cwd) for o in operands):
+        return f"{name}: an empty name or option value, so the hook cannot tell what it reads"  # T1068
     if name == "grep":
         folders = [o for o in operands if os.path.isdir(_resolve(o, cwd)[0])]
         if not operands and (_short_has(args, "rR") or _long_is(args, "--recursive")):
@@ -2410,7 +2413,7 @@ def _unresolved(word: str, cwd: str, root: str, assigned: set) -> str:
     if re.match(r"~[^/]", word):
         return "~user or ~+/~- expansion"
     if _is_glob(word):
-        path = _resolve(word, cwd)[0]
+        path = (_resolve(word, cwd) or ["/"])[0]
         if _outside(path, root):
             return "a glob outside the project"
         if sum(1 for _ in itertools.islice(glob.iglob(path, recursive=True), GLOB_CAP + 1)) > GLOB_CAP:
@@ -2610,7 +2613,7 @@ def _path_verdict(command: str, config: Dict[str, Any], trusted: frozenset = fro
             continue
         name, args = os.path.basename(words[0]), words[1:]
         if name in ("sed", "sort", "printf") and any(
-                t != "/dev/null" and _outside(os.path.realpath(_resolve(t, cwd)[0]), root) for t in writes):
+                t != "/dev/null" and _outside(os.path.realpath((_resolve(t, cwd) or ["/"])[0]), root) for t in writes):
             note(f"{name} writes a file outside the project", "destructive")
         # echo reads no file; git's arguments are mostly messages and refs
         # (`-m 'use $HOME'`), so only its path-taking ones are checked.
@@ -2625,10 +2628,10 @@ def _path_verdict(command: str, config: Dict[str, Any], trusted: frozenset = fro
             # A folder outside git's work tree (not CLAUDE_PROJECT_DIR: `-C` can
             # leave it) is diffed file by file (~, ..), and so is any folder
             # under --no-index or outside every repo (`.` holds .env).
-            folders = [a for a in diffed if os.path.isdir(_resolve(a, cwd)[0])]
-            top = _work_tree(_resolve(chdir or ".", cwd)[0]) if folders else ""
+            folders = [a for a in diffed if os.path.isdir((_resolve(a, cwd) or ["/"])[0])]
+            top = _work_tree((_resolve(chdir or ".", cwd) or ["/"])[0]) if folders else ""
             for a in folders:
-                path = os.path.realpath(_resolve(a, cwd)[0])
+                path = os.path.realpath((_resolve(a, cwd) or ["/"])[0])
                 if "--no-index" in args or not top or _outside(path, top):
                     note(f"git diff {a}: diffing a folder prints every file in it")
         else:
@@ -2714,6 +2717,9 @@ def _path_verdict(command: str, config: Dict[str, Any], trusted: frozenset = fro
             moved_to = any(x in ("-t", "--target-directory") or x.startswith(("--target-directory=", "-t"))
                            and x != "-" for x in sub_args if x.startswith("-"))
             for a in (given_ops[:-1] if sub == "mv" and not moved_to else given_ops):
+                if not _resolve(a, cwd):
+                    note(f"{sub} {a or 'nothing'}: an empty name the hook cannot resolve", "destructive")
+                    break
                 given = _resolve(a, cwd)[0]  # rm removes a link, not what it names
                 path = os.path.join(os.path.realpath(os.path.dirname(given)), os.path.basename(given))
                 scratch = (path + "/").startswith(temps) and not (root + "/").startswith(temps)
@@ -3442,14 +3448,7 @@ def _check_one(command: str, config: Dict[str, Any], cwd: str = "") -> Tuple[boo
 def main() -> None:
     config = load_config()
 
-    try:
-        input_data = json.load(sys.stdin)
-    except json.JSONDecodeError as e:
-        print(f"Error: Invalid JSON input: {e}", file=sys.stderr)
-        sys.exit(1)
-    except Exception as e:
-        print(f"Error reading input: {e}", file=sys.stderr)
-        sys.exit(1)
+    input_data = json.load(sys.stdin)  # unreadable: the handler below blocks
 
     tool_name = input_data.get("tool_name", "")
     tool_input = input_data.get("tool_input", {})
@@ -3493,4 +3492,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:  # T1068: only exit 2 blocks, and a crash has judged nothing
+        print(f"SECURITY: the damage-control hook crashed ({type(e).__name__}: {e}), so the command is blocked",
+              file=sys.stderr)
+        sys.exit(2)

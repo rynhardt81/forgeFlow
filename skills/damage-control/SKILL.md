@@ -112,8 +112,8 @@ python3 .claude/scripts/forge/forge.py damage-control approve <#> [<#> …]
 | ---- | ------------------------------------ |
 | 0    | Allow operation                      |
 | 0    | Ask (JSON output triggers dialog)    |
-| 2    | Block operation                      |
-| other / crash / timeout | Blocked — the settings set `"onFailure": "block"` (Claude Code ≥ 2.1.295); without it Claude Code lets the operation through |
+| 2    | Block operation (the bash hook also exits 2 if it crashes) |
+| other / timeout | Blocked — the settings set `"onFailure": "block"` (Claude Code ≥ 2.1.295); without it Claude Code lets the operation through |
 
 Only exit 2 blocks. Exit 1, 3 or any other code is a *non-blocking* error to Claude Code — never use one to mean "deny".
 
