@@ -1635,9 +1635,10 @@ def analyze_command(command: str, allowed: set, cwd: str = "", trusted: frozense
         if name == "find" and FIND_RUNS.intersection(args):
             asks.append(("find -exec/-delete runs or deletes beyond the allowlist", "destructive"))
         # T1076: in curl a `--` can be another option's value (`-H -- -Kcfg`), and
-        # `--expand-config` is --config with variables
+        # `--expand-config` is --config with variables, whose values this cannot see
         opts = [re.sub(r"^--expand-", "--", a) for a in args if a != "--"] if name == "curl" else args
-        if name in TOOL_RUNS and _runs(opts, *TOOL_RUNS[name]) and not (name == "curl" and _curl_status_only(opts)):
+        if name in TOOL_RUNS and _runs(opts, *TOOL_RUNS[name]) and not (
+                name == "curl" and not any(a.startswith("--expand-") for a in args) and _curl_status_only(opts)):
             asks.append((f"this {name} option runs a program", "unseen"))
         if name == "git" and not _forge_config_read(args):
             reason = _git_reason(args)

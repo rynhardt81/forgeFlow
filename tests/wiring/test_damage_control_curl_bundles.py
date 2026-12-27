@@ -21,6 +21,8 @@ URL = " http://localhost:3000/"
     "curl -H -- -Kcfg", "curl -A -- -D hdr", "curl --header -- --config cfg", "curl -H -- -o out.txt", "curl -w -- -Kcfg",
     "curl --expand-config cfg", "curl -o /dev/null --expand-config cfg", "curl --expand-output out.txt",
     "curl --expand-write-out '%output{f}x'",
+    "curl --variable 'a=%output{f}x' --expand-write-out '{{a}}'", "curl --variable a=out.txt --expand-output '{{a}}'",
+    "curl -o /dev/null --variable 'a=%output{f}x' --expand-write-out '{{a}}'",
 ])
 def test_a_curl_that_reads_a_config_or_writes_a_file_asks(repo, cmd):  # noqa: F811
     assert verdict(cmd + URL) == "ask"
