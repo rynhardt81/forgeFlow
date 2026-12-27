@@ -24,7 +24,7 @@ FRONTS = [
     "git status&!{}", "{{fd}}>/dev/null {}", "noglob {}", "- {}", "nocorrect {}", "repeat 1 {}", "{{{};}}",
     "A=1 {}", "A=1 B='x y' {}", "a[1]+=2 {}", "nohup {}", "env {}", "env -u X {}", "env A=1 {}", "timeout 5 {}", "timeout -s KILL 5s {}",
     "command {}", "sudo -u root {}", "nice -n 5 {}", "time {}", "if true; then A=1 nohup {}; fi",
-    "env -u git {}", "env -u rm -u gh {}", "timeout $T {}", 'timeout "$T" {}', "function f {{ {}; }}; f", "coproc {}", "A='x\ny' {}",
+    "env -u git {}", "env -u rm -u gh {}", "env -u echo {}", "sudo -u grep {}", "bash " + "-e " * 60 + "-c '{}'", "timeout $T {}", 'timeout "$T" {}', "function f {{ {}; }}; f", "coproc {}", "A='x\ny' {}",
     "stdbuf -oL {}", "setsid {}", "caffeinate -i {}", "gtimeout 5 {}", "{{ {} }}",
     "bash -Eec '{}'", "bash -c -- '{}'", "bash -o pipefail -c '{}'", "bash --rcfile x -c '{}'", "bash -c 'sh -c \"{}\"'",
     "bash -c '{}'", "env bash -lc '{}'", "if true; then sh -c 'nohup {}'; fi",
@@ -43,8 +43,11 @@ def test_rm_by_path_or_case_is_rm(cmd):
     assert guard.decide(cmd) == "deny"
 
 
-@pytest.mark.parametrize("cmd", ["echo `gh pr merge 1`", 'echo "`rm AGENTS.md`"', "bash -c 'echo `rm AGENTS.md`'"])
-def test_a_step_in_backticks_asks(cmd):
+@pytest.mark.parametrize("cmd", ["echo `gh pr merge 1`", 'echo "`rm AGENTS.md`"', "bash -c 'echo `rm AGENTS.md`'",
+                                 # owner, 21 Dec 2026: these ask inside a double-quoted $(…)
+                                 'echo "$(gh pr create --title x)"', "bash -c 'echo \"$(gh pr create --title x)\"'",
+                                 "nohup bash -c 'echo \"$(git rebase --onto main a b)\"'"])
+def test_a_step_in_backticks_or_a_quoted_substitution_asks(cmd):
     assert guard.decide(cmd) == "ask"
 
 
@@ -54,7 +57,7 @@ def test_a_step_in_backticks_asks(cmd):
     # a script's own -c, a dry run, a lookup
     "bash scripts/run.sh -c 'rm AGENTS.md'", "zsh -f script.zsh -c 'rm AGENTS.md'", "bash check.sh -c 'git rebase --onto main a b'",
     "xargs -0 echo rm AGENTS.md", "ls | xargs -n1 echo git rebase --onto main a", "env -i echo rm AGENTS.md",
-    "xargs -0 grep -l rm AGENTS.md", "command -v rm AGENTS.md",
+    "xargs -0 grep -l rm AGENTS.md", "command -v rm AGENTS.md", "$DRY rm AGENTS.md",
 ])
 def test_a_mention_or_another_command_gets_no_decision(cmd):
     assert guard.decide(cmd) is None

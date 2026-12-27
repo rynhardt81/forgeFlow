@@ -854,7 +854,7 @@ def _merges(words: list[str], depth: int = 0) -> bool:
 # T1044: words a shell reads before a command, zsh's precommand modifiers included.
 _LEAD_INS = _PREFIXES | {"!", "{", "if", "then", "elif", "else", "do", "while", "until", "coproc", "function",
                          "noglob", "nocorrect", "repeat", "gtimeout", "stdbuf", "setsid", "caffeinate", "doas", "arch"}
-_SKIPPED = re.compile(r"[\d.]+[smhd]?|\{\w+\}|\w+(\[.*\])?\+?=.*|\$.*", re.DOTALL)  # `5s`, `{fd}`, `A=1`, `$T`
+_SKIPPED = re.compile(r"[\d.]+[smhd]?|\{\w+\}|\w+(\[.*\])?\+?=.*", re.DOTALL)  # `5s`, `{fd}`, `A=1`
 _TEXT_ONLY = {"echo", "printf", "rg", "grep"}
 
 
@@ -862,7 +862,7 @@ def _shell_string(words: list[str]) -> int | None:
     """Where the -c string is in a shell's own arguments; None for a script file (a `-c`
     after it is the script's) or stdin."""
     flag, value = False, False
-    for i, word in enumerate(words[:40]):
+    for i, word in enumerate(words):
         if value:
             value = False
         elif word[:1] in ("-", "+") and len(word) > 1:
@@ -873,10 +873,10 @@ def _shell_string(words: list[str]) -> int | None:
     return None
 
 
-def _commands(words: list[str], depth: int = 0) -> list[list[str]]:
+def _commands(words: list[str], inner: bool = True, depth: int = 0) -> list[list[str]]:
     """The segment, and the rm, git and gh commands behind what comes first in it: a lead-in,
     an assignment, options and numbers (T1044, T1048, T1059), or a shell's -c string (three
-    deep). A word after an option may be its value or the command: read as both."""
+    deep). A word after an option may be its value or the command: read as both. `inner` as for _segments."""
     found, starts, read = [words], [], set()
     end = len(words) - 1 if words[-1] == "}" else len(words)  # zsh: `{ rm x }`
     for i, word in enumerate(words):
@@ -885,13 +885,14 @@ def _commands(words: list[str], depth: int = 0) -> list[list[str]]:
         if name in ("rm", "git", "gh"):
             starts.append((name, i))
         elif name in _SHELLS and depth < 3:
-            at = _shell_string(words[i + 1:i + 41])
+            at = _shell_string(words[i + 1:i + 401])  # a bound, so many shells stay fast
             if at is not None and i + at not in read:  # once: two shells can lead to one string
                 read.add(i + at)
-                for inner in _segments(words[i + 1 + at]) or []:
-                    found += _commands(inner, depth + 1)
-        if name in _TEXT_ONLY or (before == "command" and word in ("-v", "-V")) or not (
+                for segment in _segments(words[i + 1 + at], inner) or []:
+                    found += _commands(segment, inner, depth + 1)
+        if (name in _TEXT_ONLY and before != "-u") or (before == "command" and word in ("-v", "-V")) or not (
                 name in _LEAD_INS or word.startswith("-") or _SKIPPED.fullmatch(word)
+                or (i and word.startswith("$"))  # `timeout $T …`; a leading `$DRY` may be echo
                 or before.startswith("-") or before == "function"):
             break
     # the walk ends at the command, so it is among the last; all would be quadratic on `env - rm - rm …`
@@ -949,7 +950,7 @@ def _replaced(command: str, verdict: str | None, cwd: str) -> str | None:
     # owner, 21 Dec 2026: inside a double-quoted `$(…)` only a merge and rm
     # AGENTS.md are denied; a create, force push or rebase there keeps its ask
     plain = _segments(command, inner=False) or []
-    outer = [c for w in plain for c in _commands(w)]
+    outer = [c for w in plain for c in _commands(w, inner=False)]
     if any(_merges(w) for w in segments):
         return f"hand-written gh pr merge: {_MERGE}"
     if any(w[0] == "rm" and {x for x in w[1:] if x not in ("-f", "--")} in ({"AGENTS.md"}, {"./AGENTS.md"})
