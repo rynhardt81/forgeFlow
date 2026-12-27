@@ -270,6 +270,41 @@ def _heredoc_at(text: str, i: int) -> "Tuple[str, bool, bool, int] | None":
     return (m.group(2) or m.group(3) or m.group(4) or m.group(5)), quoted, m.group(1) == "-", m.end()
 
 
+_CLOSED = re.compile(r"\$\{(?:[^\s(){}`\"']*|[^(){}`\"'#]*)\}|([=$<>]?)\(([^(){}`#]*)\)")  # an innermost `${…}` or `(…)`
+
+
+def _drop_closed(text: str) -> str:
+    """`text` without its closed `${…}` and `(…)`, innermost first. A subshell leaves a `;`,
+    and an array holding an operator stays open: bash drops that line and runs the next."""
+    def drop(m: "re.Match[str]") -> str:
+        if m[2] is None or m[1] in ("$", "<", ">"):
+            return "\0"
+        return (("=((" if re.search(r"[;|&<>]", m[2]) else "\0") if m[1] else ";")
+
+    for _ in range(50):  # nested deeper than this counts as open
+        text, dropped = _CLOSED.subn(drop, text)
+        if not dropped:
+            break
+    return text
+
+
+def _shift_not_heredoc(text: str, after: bool = False) -> bool:
+    """T1075: whether `text` (literal text blanked), up to a `<<` or to the newline its body
+    would start after, leaves open a construct the shell reads on through, so the lines after
+    it run: `${`, `((`, `a=(`, a `(` that starts no command (zsh reads a glob). A `$(`, `<(` or `>(` counts only `after` the `<<`
+    (`X=$(cat <<'E'` is a heredoc). One this cannot read as closed counts as open. Any `$[`
+    (a `}` or `)` in it closes nothing) or here-string counts too."""
+    text = text.replace("\\\n", "")
+    if "$[" in text:
+        return True
+    text = re.sub(r'"([^"]*)"', lambda m: "${" if re.search(
+        r"\$[({]|`", _drop_closed(re.sub("`[^`]*`", "", m[1]))) else "\0", text)
+    if not re.search(r"\bcase\s.*\sin[\s(]", text, re.S):  # its `a)` closes nothing
+        text = _drop_closed(text)
+    return "<<<" in text or bool(re.search(r"\$\{|\(\(|[^\s;&|$<>(][ \t]*\(", text)) \
+        or (after and (bool(re.search(r"[$<>]\(", text)) or text.count("`") % 2 == 1))
+
+
 def _body_end(text: str, i: int, delim: str, tabs: bool) -> int:
     """Index just past a heredoc body starting at i and its end line, or -1 when it never ends."""
     while i < len(text):
@@ -327,7 +362,11 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
             buf.append(ch)
             i += 1
             continue
-        if s.startswith("<<", i) and not s.startswith("<<<", i):
+        if s.startswith("<<<", i):  # a here-string: its last two `<` open no heredoc (T1075)
+            buf.append("<<<")
+            i += 3
+            continue
+        if s.startswith("<<", i):
             found = _heredoc_at(s, i)
             if not found:
                 raise ParseError("bad heredoc")
@@ -1036,8 +1075,8 @@ def _newline_reason(command: str) -> str:
         return ""
     # A heredoc whose delimiter is unquoted expands its body: `$(…)` there runs, and a
     # quote there is a plain character, so no mask can show it (T1055 review)
-    if "<<" in command.replace("<<<", "") and _literal_mask(command) is None:
-        return "a heredoc with an unquoted delimiter expands its body, which the hook cannot read"
+    if "<<" in command and _literal_mask(command) is None:
+        return "a heredoc with an unquoted delimiter, or a `<<` inside `((`, `$[`, `${` or `=(`: the hook cannot tell what runs"
     quote, i = None, 0
     while i < len(command):
         ch = command[i]
@@ -3186,10 +3225,12 @@ def _literal_mask(command: str) -> "str | None":
     """T1055: the command, same length, with literal text blanked (`\\0`):
     single-quoted strings and quoted-delimiter heredoc bodies, where `$`,
     backticks and `$(` run nothing. None when a heredoc's delimiter is
-    unquoted (its body expands) or a quote or heredoc never closes."""
+    unquoted (its body expands), the `<<` may be a shift, or a quote or heredoc
+    never closes."""
     out = list(command)
     quote, i, n = "", 0, len(command)
     pending: List[Tuple[str, bool]] = []
+    marker = 0  # where the first pending `<<` is
     while i < n:
         ch = command[i]
         if quote == "'":
@@ -3212,14 +3253,23 @@ def _literal_mask(command: str) -> "str | None":
             quote = "'"
         elif ch == '"':
             quote = '"'
-        elif command.startswith("<<", i) and not command.startswith("<<<", i):
+        elif command.startswith("<<<", i):  # a here-string, as in _scan
+            if pending:
+                return None  # beside a heredoc: asks, as below
+            i += 3
+            continue
+        elif command.startswith("<<", i):
             found = _heredoc_at(command, i)
-            if not found or not found[1]:
+            if not found or not found[1] or _shift_not_heredoc("".join(out[:i])):
                 return None  # an unquoted delimiter: the body expands
+            marker = marker if pending else i
             pending.append((found[0], found[2]))
             i = found[3]
             continue
         elif ch == "\n" and pending:
+            line = "".join(out[:i])
+            if _shift_not_heredoc(line) or _shift_not_heredoc(line[marker:], after=True):
+                return None  # the shell reads on past this newline: no body starts here
             i += 1
             for delim, tabs in pending:
                 end = _body_end(command, i, delim, tabs)
