@@ -921,13 +921,13 @@ _GRAPHQL_PUSH = re.compile(r"\b(?:createRef|updateRefs?|deleteRef|createCommitOn
                            r"|enablePullRequestAutoMerge)\b")
 _GIT_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source", "--super-prefix"}
 _DECODERS = {"base64", "base32", "rev", "xxd", "openssl", "uudecode"}
-_BRACED = re.compile(r"\$\{[^{}'\"`\\$]*\}")  # `${R}`, `${R:-x}`: judged as `$R`, which the gate can split
+_BRACED = re.compile(r"\$\{\w+\}")  # `${R}`: judged as `$R`, which the gate can split
 # The same on a line the gate still cannot split (a backtick, an open quote): all of a row, anywhere in the text.
 _QUIET_TEXT = [
     [re.compile(r"\bgh\b", re.I), re.compile(r"\bapi\b"), _API_PUSH,
-     re.compile(r"\s-i*X(?![ =]*(?:GET|HEAD))|\s-[fF][ =]*[\w\[\]]+=|--(?:field|raw-field|input)\b|--method(?![ =]*(?:GET|HEAD))")],
+     re.compile(r"\s-i*X(?![ =]*(?:GET|HEAD))|\s-i*[fF][ =]*[^\s=;&|]+=|--(?:field|raw-field|input)\b|--method(?![ =]*(?:GET|HEAD))")],
     [re.compile(r"\bgh\b", re.I), re.compile(r"\bapi\b"), _GRAPHQL_PUSH],
-    [re.compile(r"\bgh\s+repo\s+sync\b[^;&|\n]{0,200}\s[^-\s;&|][^\s;&|]*[/$`]", re.I)],
+    [re.compile(r"\bgh\s+repo\s+sync\b[^;&|\n]{0,200}\s(?!-)[^\s;&|]*[/$`]", re.I)],
     [re.compile(rf"\b(?:{'|'.join(sorted(_DECODERS))})\b"), re.compile(r"\|&?\s*(?:[^\s|;&]*/)?(?:ba|z|da|k)?sh\b")]]
 
 
@@ -1003,7 +1003,7 @@ def _decoded_to_shell(command: str, depth: int = 0) -> bool:
                     at = _shell_string(args)
                     if at is not None and depth < 3 and _decoded_to_shell(args[at], depth + 1):
                         return True
-                decoded = decoded or (name in _DECODERS and (name != "openssl" or bool({"base64", "enc"} & set(words))))
+                decoded = decoded or (name in _DECODERS and (name != "openssl" or bool({"base64", "enc", "-d"} & set(words))))
                 if not (name in _LEAD_INS or word.startswith("-") or _SKIPPED.fullmatch(word)
                         or words[i - 1 if i else 0].startswith("-")):
                     break
