@@ -79,8 +79,10 @@ def _walk(command: str) -> tuple[str, bool]:
     whether the walk may have misread it (see readings and `hidden` below).
 
     Resolved: `NAME=value` as a whole simple command at the top level (the
-    command starts at the beginning, after `;` or a newline; not after `&&`,
-    `||`, a pipe or `&`; not inside a subshell, brace group, `if`, loop or
+    command starts at the beginning, after `;` or a newline, or after another
+    such assignment and `&&` (T1092: it always succeeds, so what follows runs);
+    not after any other `&&`, `||`, a pipe or `&`; not in a chain sent to the
+    background (`S=x && a & b`: S is unset in b); not inside a subshell, brace group, `if`, loop or
     `case`), NAME a short lowercase or one-letter name that is not set in
     the environment (an exported name changes what programs see) and not a
     shell's own, assigned nowhere else and no other word anywhere (`read S`,
@@ -107,6 +109,7 @@ def _walk(command: str) -> tuple[str, bool]:
     depth = 0            # compound commands open at command position
     at_command = True    # the next word starts a simple command
     top_start = True     # ...and that command always runs (start, `;` or newline before it, at depth 0)
+    assigned = chained = False  # the last command was a literal assignment; one is in this `&&` chain
     heredocs: list[tuple[str, bool]] = []  # (delimiter, strip tabs) waiting for the next newline
     # T1072: something the walk may misread, so the command as written is judged too:
     # an unquoted comment or backtick (found below), any blank but space, tab and
@@ -168,6 +171,7 @@ def _walk(command: str) -> tuple[str, bool]:
                 i = end
             heredocs.clear()
             at_command, top_start = True, depth == 0 and not _continued(out)
+            assigned, chained = False, chained and not top_start
             continue
         if ch in " \t":
             out.append(ch)
@@ -196,13 +200,16 @@ def _walk(command: str) -> tuple[str, bool]:
                 depth -= 1
                 if depth < 0:
                     return command, False
+            if op == "&" and depth == 0 and chained:
+                return command, False
             at_command = True
-            top_start = op == ";" and depth == 0
+            top_start = depth == 0 and (op == ";" or (op == "&&" and assigned))
+            chained = (chained and not (op == ";" and depth == 0)) or (op == "&&" and assigned)
+            assigned = False
             continue
         if at_command and top_start:
             assign = _ASSIGNMENT.match(command, i)
-            after = command[assign.end():assign.end() + 2] if assign else ""
-            if assign and re.match(r"[ \t]*(?:$|[;\n])", command[assign.end():]) and after not in ("&&", "||"):
+            if assign and re.match(r"[ \t]*(?:$|[;\n]|&&)", command[assign.end():]):
                 name, ref, text = assign.groups()
                 if not _NAME.fullmatch(name) or name in os.environ or name in _SHELL_NAMES or name in values:
                     return command, False
@@ -214,7 +221,7 @@ def _walk(command: str) -> tuple[str, bool]:
                 values[name] = text
                 out.append(assign.group(0))
                 i = assign.end()
-                at_command = False
+                at_command, assigned = False, True
                 continue
         # T1072: an unquoted `#` at a word start opens a comment (unless zsh's
         # interactive_comments is off), and a backtick a command whose own
