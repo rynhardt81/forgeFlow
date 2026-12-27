@@ -142,7 +142,6 @@ def test_these_uses_and_names_are_not_written_in(cmd, monkeypatch):
     "S=/tmp/x && cd /repo && git archive HEAD src | tar -x -C $S",
     "S=/tmp/x&&git -C $S status", "S=/tmp/x && T=/tmp/y && git -C $S status; git -C $T status",
     "S=/tmp/x &&\n  git -C $S status\ngit -C $S diff", "S=/tmp/x && git -C $S status 2>&1 | tail -3 || echo $S",
-    "S=/tmp/x && git -C $S status; sleep 1 &",
 ])
 def test_a_variable_set_with_and_is_read_as_with_a_semicolon(repo, cmd):
     assert decide(cmd, repo) is None
@@ -153,6 +152,12 @@ def test_a_variable_set_with_and_is_read_as_with_a_semicolon(repo, cmd):
     # sent to the background: S is not set in what follows
     "S=status && true & git $S", "S=status && T=x && true & git $S", "S=status && (true; true) & git $S", "S=status &&\ntrue & git $S",
     "S=status && true | cat & git $S",
+    # …however the chain is laid out
+    "S=status && a=b; true & git $S", "S=status &&\n \ntrue & git $S", "S=status &&\n\t\ntrue & git $S", "S=status && echo \\>& git $S", "S=status && echo \\<& git $S",
+    "S=status && for fi in a; do for if in b; do true; done; done & git $S", "S=status && case a in a) true; [[ a ]];; esac & git $S",
+    "S=status && f()\n{ true; } & git $S",
+    # no assignment at all, or one that may not run
+    ">S=status && git $S", ">S=status; git $S", "false &&\n \nS=status; git $S",
     # the assignment may not run, or not last
     "false && S=status && git $S", "true && S=status && git $S", "S=status && false || S=push && git $S",
     "(S=status && true); git $S", "! S=status && git $S", "S=status & git $S", "S=status || git $S", "S=status && S=push && git $S",

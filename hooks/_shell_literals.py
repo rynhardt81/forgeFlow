@@ -81,8 +81,7 @@ def _walk(command: str) -> tuple[str, bool]:
     Resolved: `NAME=value` as a whole simple command at the top level (the
     command starts at the beginning, after `;` or a newline, or after another
     such assignment and `&&` (T1092: it always succeeds, so what follows runs);
-    not after any other `&&`, `||`, a pipe or `&`; not in a chain sent to the
-    background (`S=x && a & b`: S is unset in b); not inside a subshell, brace group, `if`, loop or
+    not after any other `&&`, `||`, a pipe or `&`; not inside a subshell, brace group, `if`, loop or
     `case`), NAME a short lowercase or one-letter name that is not set in
     the environment (an exported name changes what programs see) and not a
     shell's own, assigned nowhere else and no other word anywhere (`read S`,
@@ -93,7 +92,8 @@ def _walk(command: str) -> tuple[str, bool]:
     `${S:-x}` is not a use). Names are matched on the words with quotes and
     backslashes removed. Nothing is substituted when the command holds IFS,
     setopt/unsetopt/emulate/shopt/`set -o`, eval/source/`.` at command
-    position, a zsh `${^…}`/`${=…}`/`${~…}`, an unquoted-delimiter heredoc,
+    position, a `&` after an assignment and `&&` (in bash the background gets the
+    whole chain: `S=x && a & b` leaves S unset in b), a zsh `${^…}`/`${=…}`/`${~…}`, an unquoted-delimiter heredoc,
     or a quote or heredoc the walk cannot close; typeset, export, read and the
     other setters name the variable, which the bare-name check finds."""
     # T1055 re-review: a heredoc (its body hides the operator before it) or a sourced
@@ -109,7 +109,7 @@ def _walk(command: str) -> tuple[str, bool]:
     depth = 0            # compound commands open at command position
     at_command = True    # the next word starts a simple command
     top_start = True     # ...and that command always runs (start, `;` or newline before it, at depth 0)
-    assigned = chained = False  # the last command was a literal assignment; one is in this `&&` chain
+    assigned = chained = False  # the last command was a literal assignment; `&&` followed one, here or earlier
     heredocs: list[tuple[str, bool]] = []  # (delimiter, strip tabs) waiting for the next newline
     # T1072: something the walk may misread, so the command as written is judged too:
     # an unquoted comment or backtick (found below), any blank but space, tab and
@@ -171,7 +171,7 @@ def _walk(command: str) -> tuple[str, bool]:
                 i = end
             heredocs.clear()
             at_command, top_start = True, depth == 0 and not _continued(out)
-            assigned, chained = False, chained and not top_start
+            assigned = False
             continue
         if ch in " \t":
             out.append(ch)
@@ -186,7 +186,7 @@ def _walk(command: str) -> tuple[str, bool]:
             i += m.end()
             at_command = False
             continue
-        if ch == "&" and (command[i - 1:i] in (">", "<") or command[i + 1:i + 2] == ">"):
+        if ch == "&" and (out[-1:] in ([">"], ["<"]) or command[i + 1:i + 2] == ">"):  # not an escaped one
             out.append(ch)  # a redirect (`2>&1`, `&>file`), not a separator
             i += 1
             continue
@@ -200,11 +200,11 @@ def _walk(command: str) -> tuple[str, bool]:
                 depth -= 1
                 if depth < 0:
                     return command, False
-            if op == "&" and depth == 0 and chained:
+            if op == "&" and chained:  # wherever it is: no tracking of where the chain ends
                 return command, False
             at_command = True
             top_start = depth == 0 and (op == ";" or (op == "&&" and assigned))
-            chained = (chained and not (op == ";" and depth == 0)) or (op == "&&" and assigned)
+            chained = chained or (op == "&&" and assigned)
             assigned = False
             continue
         if at_command and top_start:
@@ -231,6 +231,7 @@ def _walk(command: str) -> tuple[str, bool]:
         # a word
         m = re.match(r"[^\s;&|()<>'\"\\$]+", command[i:])
         if not m:  # a redirect operator or a word starting with a quote or `$` mid-word
+            top_start = top_start and ch not in "<>"  # `>S=x` names a file
             out.append(ch)
             i += 1
             continue
@@ -307,7 +308,7 @@ def _use(command: str, i: int, values: dict[str, str], out: list[str]) -> int:
 
 def _continued(out: list[str]) -> bool:
     """The line just ended continues an and-or list or pipeline (`a &&` newline `S=x`)."""
-    text = "".join(out).rstrip("\n").rstrip(" \t")
+    text = "".join(out).rstrip(" \t\n")
     return text.endswith(("&&", "||", "|", "|&"))
 
 
