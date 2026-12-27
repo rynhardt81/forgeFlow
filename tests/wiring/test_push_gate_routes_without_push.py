@@ -1,0 +1,72 @@
+"""T987: a command that writes a branch on GitHub, or plants a push hook, asks even
+though it never says "push". The gate gave these no decision."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+import test_unattended_round_4 as r4
+
+guard = r4.guard
+REFS = "repos/o/r/git/refs"
+
+ASKS = [
+    "git send-pack origin main", "git -C . send-pack origin HEAD:refs/heads/main", "git se''nd-pack origin main",
+    "env git send-pack origin main", "bash -c 'git send-pack origin main'", "git -c alias.x=send-pack x origin main",
+    # the method given, every spelling
+    f"gh api -X PATCH {REFS}/heads/main -f sha=a", f"gh api -XPATCH {REFS}/heads/main", f"gh api -X=patch {REFS}/heads/main",
+    f"gh api -iXPATCH {REFS}/heads/main", f"gh api --method=patch /{REFS}/heads/main", f"gh api --method $M {REFS}/heads/main",
+    f"gh api {REFS}/heads/main -X PATCH", "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/main'",
+    f"gh api -X PATCH https://api.github.com/{REFS}/heads/main", "gh api -X PATCH repos/o/r/git%2Frefs/heads/main",
+    # no method, but a field or input makes it a POST
+    f"gh api {REFS} -f ref=refs/heads/x -f sha=a", f"gh api {REFS} -Fsha=a", f"gh api {REFS} --input x.json", f"gh api {REFS} --raw-field=sha=a",
+    "gh api -X PUT repos/o/r/contents/x -f content=a", "gh api repos/o/r/merges -f base=main -f head=x",
+    "gh api repos/o/r/merge-upstream -f branch=main", f"timeout 5 gh api {REFS} --input x", f"bash -c 'gh api {REFS} --input x'",
+    f'echo "$(gh api {REFS} --input x)"', f"GH api {REFS} --input x", f"gh api {REFS} --input x; echo 'open",
+    "gh api graphql -f query='mutation { updateRef(input: {}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { createCommitOnBranch(input: {}) { commit { oid } } }'",
+    "gh repo sync o/r", "gh repo sync -b main o/r --force",
+    "echo aGk= | base64 -d | sh", "echo aGk= | base64 -d | tee x | sudo bash -s", "(echo x | rev) | zsh", "echo x | xxd -r |& /bin/sh -e",
+    "bash -c 'echo x | base64 -d | sh'",
+    "echo x | rev | xargs git", "echo x | xargs -I{} git {} origin main", "echo x | xargs -I y git y", "echo x | xargs -Iy git y",
+    "echo x | xargs -I{} sh -c 'git {}'", "echo x | xargs git -C .",
+    "git config edit", "GIT_EDITOR=vim git config --local edit", "git init --template=/tmp/t", "git clone --templ /tmp/t url",
+    "git -c init.templateDir=/tmp/t init", "GIT_TEMPLATE_DIR=/tmp/t git init",
+    "cp x .gi?/hooks/pre-commit", "cp x .[g]it/config", "cp x .[^x]it/config", "cp x a/.git/conf*", "cp x .git/hoo*/pre-commit",
+]
+
+QUIET = [
+    f"gh api {REFS}/heads/main", f"gh api {REFS}/heads/main --jq .object.sha", f"gh api -X GET {REFS} -f per_page=5",
+    "gh api repos/o/r/contents/x?ref=main --jq .content | base64 -d | rg y", "gh api --method GET repos/o/r/contents/x -f ref=main",
+    "gh api repos/o/r/issues/1/comments -f body='see /git/refs and /contents'", "gh api -H 'X: /git/refs' repos/o/r/labels -f name=x",
+    "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { name } }'",
+    "gh repo sync", "gh repo sync --branch main", "gh repo view o/r",
+    "echo x | xargs git branch -d", "echo x | xargs git checkout --", "echo x | xargs -I{} git show {}:f", "echo x | xargs -I{} git -C {} status",
+    "echo x | base64 -d", "echo x | base64 -d; ls | sh", "echo x | base64 -d && sh x.sh", "echo x | base64 -d | bash x.sh", "rg 'base64 -d | sh' docs",
+    "git config list", "git init", "git init -b main x", "git clone url", "rg -g '!.git/**' x", "ls .github/*", "rg x .g*/config.md",
+    "git commit -m 'send-pack'",
+]
+
+
+@pytest.mark.parametrize("cmd", ASKS)
+def test_a_push_that_never_says_push_asks(cmd):
+    assert guard.decide(cmd) == "ask"
+
+
+@pytest.mark.parametrize("cmd", QUIET)
+def test_reads_and_everyday_commands_get_no_decision(cmd):
+    assert guard.decide(cmd) is None
+
+
+def test_a_branch_delete_names_the_forge_command():
+    assert guard.decide(f"gh api -X DELETE {REFS}/heads/fix/T1-x") == "ask"
+    assert "restack" in guard._WHY[0]
+
+
+@pytest.mark.parametrize("unit", ["gh api -f a=b; ", "base64 | ", "xargs git ", "xargs -I x git x; ", "sh -c '", ".[g]it/*a", "gh repo sync -b x y; "])
+def test_a_long_command_stays_fast(unit):
+    start = time.monotonic()
+    guard.decide(unit * (60_000 // len(unit)))
+    assert time.monotonic() - start < 4
