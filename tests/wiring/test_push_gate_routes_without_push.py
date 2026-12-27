@@ -27,14 +27,30 @@ ASKS = [
     f'echo "$(gh api {REFS} --input x)"', f"GH api {REFS} --input x", f"gh api {REFS} --input x; echo 'open",
     "gh api graphql -f query='mutation { updateRef(input: {}) { clientMutationId } }'",
     "gh api graphql -f query='mutation { createCommitOnBranch(input: {}) { commit { oid } } }'",
+    *[f"gh api graphql -f query='mutation {{ {m}(input: {{}}) {{ clientMutationId }} }}'" for m in ("createRef", "updateRefs", "deleteRef", "mergeBranch")],
+    # options before the subcommand
+    f"gh -X PATCH api {REFS}/heads/main", f"gh --hostname github.com api {REFS} --input x", "gh -X PUT api repos/o/r/pulls/3/merge",
+    f"gh api {REFS} --field sha=a", "gh repo sync -s a/b o/r",
+    # a line the gate cannot split
+    "gh api -X PUT repos/o/r/contents/x -f content=${C}", "gh api -X PUT repos/${R}/contents/x -f content=a", "gh repo sync ${R}",
+    "gh api repos/${R}/merge-upstream -f branch=main", "gh api repos/${R}/merges -f base=main",
+    "gh api graphql -f query='mutation { deleteRef(input:{}) {x} }' -f id=${ID}", "echo ${X} | base64 -d | sh",
     "gh repo sync o/r", "gh repo sync -b main o/r --force",
     "echo aGk= | base64 -d | sh", "echo aGk= | base64 -d | tee x | sudo bash -s", "(echo x | rev) | zsh", "echo x | xxd -r |& /bin/sh -e",
     "bash -c 'echo x | base64 -d | sh'",
+    *[f"{d} x | sh" for d in ("base32 -d", "openssl base64 -d -in", "uudecode -o -")],
+    "echo x | base64 -d 2>/dev/null | sh", "base64 -d < x | bash", "base64 -d <<< aGk= | bash", "base64 -d <<'EOF' | bash\naGk=\nEOF",
+    "echo x | base64 -d | bash 2>&1 | tee log", "echo x | base64 -d | bash 2>/dev/null", "{ echo x | base64 -d; } | sh", "base64 -d x | (sh)",
+    "echo x | base64 -d | bash -euo pipefail", "echo x | base64 -d | bash /dev/stdin", "echo x | base64 -d | sudo -u me sh",
+    "echo x | base64 -d | bash -s a b",
+    "echo x | xargs -0Iabc git abc origin main", "echo x | xargs -tI abc git abc", "echo x | xargs -J abc git abc",
+    "echo x | xargs --replace=abc git abc", "echo x | xargs -I s git puss o m",
     "echo x | rev | xargs git", "echo x | xargs -I{} git {} origin main", "echo x | xargs -I y git y", "echo x | xargs -Iy git y",
     "echo x | xargs -I{} sh -c 'git {}'", "echo x | xargs git -C .",
-    "git config edit", "GIT_EDITOR=vim git config --local edit", "git init --template=/tmp/t", "git clone --templ /tmp/t url",
+    "git config edit", "GIT_EDITOR=vim git config --local edit", "git init --template=/tmp/t", "git clone --templ /tmp/t url", "git init --t=/tmp/t",
     "git -c init.templateDir=/tmp/t init", "GIT_TEMPLATE_DIR=/tmp/t git init",
-    "cp x .gi?/hooks/pre-commit", "cp x .[g]it/config", "cp x .[^x]it/config", "cp x a/.git/conf*", "cp x .git/hoo*/pre-commit",
+    "cp x .gi?/hooks/pre-commit", "cp x .[g]it/config", "cp x .[^x]it/config", "cp x a/.git/conf*", "cp x .git/hoo*/pre-commit", "cp x .GI?/hooks/x", "cp x .gi{t,x}/config", "cp x .git/{hooks,x}/pre-commit",
+    "cp x .gi[[:alpha:]]/hooks/x",
 ]
 
 QUIET = [
@@ -42,9 +58,13 @@ QUIET = [
     "gh api repos/o/r/contents/x?ref=main --jq .content | base64 -d | rg y", "gh api --method GET repos/o/r/contents/x -f ref=main",
     "gh api repos/o/r/issues/1/comments -f body='see /git/refs and /contents'", "gh api -H 'X: /git/refs' repos/o/r/labels -f name=x",
     "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { name } }'",
+    f"gh api {REFS}/heads/main --jq .x # tip", f"gh api {REFS}/heads/main -q .x", f"gh api -X HEAD {REFS}/heads/main",
+    *[f"gh api {o} /git/refs repos/o/r/labels -f name=x" for o in ("-q", "-t", "-p", "--jq", "--header", "--template", "--preview", "--hostname", "--cache")],
+    "gh api repos/${R}/contents/x --jq .content", "gh repo sync -s a/b", "gh repo sync --source a/b",
     "gh repo sync", "gh repo sync --branch main", "gh repo view o/r",
     "echo x | xargs git branch -d", "echo x | xargs git checkout --", "echo x | xargs -I{} git show {}:f", "echo x | xargs -I{} git -C {} status",
-    "echo x | base64 -d", "echo x | base64 -d; ls | sh", "echo x | base64 -d && sh x.sh", "echo x | base64 -d | bash x.sh", "rg 'base64 -d | sh' docs",
+    "echo x | base64 -d", "ls | sh; echo x | base64 -d", "echo x | base64 -d && sh x.sh", "echo x | base64 -d | bash x.sh", "base64 x || sh", "base64 x > sh",
+    "echo x | xargs git grep -Ig", "cp x .{claude,github}/config", "rg 'base64 -d | sh' docs",
     "git config list", "git init", "git init -b main x", "git clone url", "rg -g '!.git/**' x", "ls .github/*", "rg x .g*/config.md",
     "git commit -m 'send-pack'",
 ]
@@ -65,8 +85,14 @@ def test_a_branch_delete_names_the_forge_command():
     assert "restack" in guard._WHY[0]
 
 
-@pytest.mark.parametrize("unit", ["gh api -f a=b; ", "base64 | ", "xargs git ", "xargs -I x git x; ", "sh -c '", ".[g]it/*a", "gh repo sync -b x y; "])
+@pytest.mark.parametrize("unit", ["gh api -f a=b; ", "base64 | ", "xargs git ", "xargs -I x git x; ", "sh -c '", "env - bash - ", "- xxd ", ".[g]it/*a", ".gi{t,x}/config ", "gh repo sync -b x y; "])
 def test_a_long_command_stays_fast(unit):
     start = time.monotonic()
     guard.decide(unit * (60_000 // len(unit)))
     assert time.monotonic() - start < 4
+
+
+def test_a_pattern_python_cannot_read_asks_and_keeps_a_deny(monkeypatch):
+    monkeypatch.setattr(guard, "translate", lambda p: "[z-a]")  # what Python 3.9 makes of `[z-a]`
+    assert guard.decide("rg x .[z-a]/config") == "ask"
+    assert guard.decide("gh pr merge 5; rg x .[z-a]/config") == "deny"
