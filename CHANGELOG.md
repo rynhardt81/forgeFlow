@@ -80,9 +80,7 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ### Fixed
 
-- **damage-control no longer reads a shift in old arithmetic as a heredoc** (T1075). In `echo $[ 1 <<'E' ]` the `<<` is a shift, but the bash hook skipped the lines after it as heredoc text, so they ran unasked in bash. A heredoc after a `$[` now asks, even where the `$[` is closed or quoted. Ordinary heredocs keep their verdict. Re-run `/damage-control install` to get it.
-
-- **damage-control no longer takes a `<<` that opens no heredoc for one** (T1075). The bash hook skipped the lines after a here-string (`cat <<<'E'`) or a shift (`echo $[ 1 <<'E' ]`, `(( … ))`, `${…}`, an array) as heredoc text, so commands there ran unasked. The lines after a here-string are now judged like any others, and a `<<` inside an open `((`, `$[`, `${` or `=(` asks. So does a here-string beside a heredoc. Ordinary heredocs keep their verdict. Re-run `/damage-control install` to get it.
+- **damage-control no longer takes a `<<` that opens no heredoc for one** (T1075). The bash hook skipped the lines after a here-string (`cat <<<'E'`) or a shift (`echo $[ 1 <<'E' ]`, `(( … ))`, `${…}`, an array) as heredoc text, so commands there ran unasked. The lines after a here-string are now judged like any others, and a `<<` with an open `((`, `${` or `=(` around it or after it on its line, or any `$[` before it, asks. So does a here-string beside a heredoc. Ordinary heredocs keep their verdict. Re-run `/damage-control install` to get it.
 
 - **A crash in damage-control's bash hook no longer lets a command through** (T1068). A word that names nothing (`rm ""`, `rg foo ""`, `rg --pre=`, `grep -r --label= foo`, `… > ""`) crashed the hook, and a crash blocks only where the settings hold `"onFailure": "block"`; without it the whole line ran unasked, `rm ""; cat ~/.ssh/id_rsa` included. These now ask, and what else the line does is still judged. Any other crash in the hook, unreadable input included, exits 2 (blocked) whatever the settings. Re-run `/damage-control install` to get it: a refresh never updates installed hooks.
 

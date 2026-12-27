@@ -270,27 +270,39 @@ def _heredoc_at(text: str, i: int) -> "Tuple[str, bool, bool, int] | None":
     return (m.group(2) or m.group(3) or m.group(4) or m.group(5)), quoted, m.group(1) == "-", m.end()
 
 
-_CLOSED = re.compile(r"\$\{(?:[^\s(){}`\"']*|[^(){}`\"'#]*)\}|\([^(){}`#]*\)")  # an innermost `${…}` or `(…)`
+_CLOSED = re.compile(r"\$\{(?:[^\s(){}`\"']*|[^(){}`\"'#]*)\}|([=$<>]?)\(([^(){}`#]*)\)")  # an innermost `${…}` or `(…)`
 
 
-def _shift_not_heredoc(before: str) -> bool:
-    """T1075: whether the text before a `<<` (literal text blanked) leaves open a
-    construct where `<<` is a shift or a plain word, so the lines after it run:
-    `$[`, `${`, `((`, `a=(`, zsh's `=(`. Only `$(`, `<(`, `>(` and a subshell's
-    `(` may be open. A here-string before it asks too. Closed constructs are dropped, innermost first; one this
-    cannot read as closed counts as open."""
-    def closed(text: str) -> str:
-        for _ in range(50):  # nested deeper than this counts as open
-            text, dropped = _CLOSED.subn("\0", text)
-            if not dropped:
-                break
-        return text
+def _drop_closed(text: str) -> str:
+    """`text` without its closed `${…}` and `(…)`, innermost first. A subshell leaves a `;`,
+    and an array holding an operator stays open: bash drops that line and runs the next."""
+    def drop(m: "re.Match[str]") -> str:
+        if m[2] is None or m[1] in ("$", "<", ">"):
+            return "\0"
+        return (("=((" if re.search(r"[;|&<>]", m[2]) else "\0") if m[1] else ";")
 
-    before = re.sub(r'"([^"]*)"', lambda m: "${" if re.search(r"\$[\[({]|`", closed(m[1])) else "\0",
-                    before.replace("\\\n", ""))
-    has_case = re.search(r"\bcase\b", before)  # its `a)` closes nothing
-    rest = before if has_case else closed(before)
-    return "<<<" in before or bool(re.search(r"\$\[|\$\{|\(\(|[^\s;&|$<>`!(]\(", rest))
+    for _ in range(50):  # nested deeper than this counts as open
+        text, dropped = _CLOSED.subn(drop, text)
+        if not dropped:
+            break
+    return text
+
+
+def _shift_not_heredoc(text: str, after: bool = False) -> bool:
+    """T1075: whether `text` (literal text blanked), up to a `<<` or to the newline its body
+    would start after, leaves open a construct the shell reads on through, so the lines after
+    it run: `${`, `((`, `a=(`, a `(` that starts no command (zsh reads a glob). A `$(`, `<(` or `>(` counts only `after` the `<<`
+    (`X=$(cat <<'E'` is a heredoc). One this cannot read as closed counts as open. Any `$[`
+    (a `}` or `)` in it closes nothing) or here-string counts too."""
+    text = text.replace("\\\n", "")
+    if "$[" in text:
+        return True
+    text = re.sub(r'"([^"]*)"', lambda m: "${" if re.search(
+        r"\$[({]|`", _drop_closed(re.sub("`[^`]*`", "", m[1]))) else "\0", text)
+    if not re.search(r"\bcase\s.*\sin\s", text, re.S):  # its `a)` closes nothing
+        text = _drop_closed(text)
+    return "<<<" in text or bool(re.search(r"\$\{|\(\(|[^\s;&|$<>(][ \t]*\(", text)) \
+        or (after and (bool(re.search(r"[$<>]\(", text)) or text.count("`") % 2 == 1))
 
 
 def _body_end(text: str, i: int, delim: str, tabs: bool) -> int:
@@ -3218,6 +3230,7 @@ def _literal_mask(command: str) -> "str | None":
     out = list(command)
     quote, i, n = "", 0, len(command)
     pending: List[Tuple[str, bool]] = []
+    marker = 0  # where the first pending `<<` is
     while i < n:
         ch = command[i]
         if quote == "'":
@@ -3249,10 +3262,14 @@ def _literal_mask(command: str) -> "str | None":
             found = _heredoc_at(command, i)
             if not found or not found[1] or _shift_not_heredoc("".join(out[:i])):
                 return None  # an unquoted delimiter: the body expands
+            marker = marker if pending else i
             pending.append((found[0], found[2]))
             i = found[3]
             continue
         elif ch == "\n" and pending:
+            line = "".join(out[:i])
+            if _shift_not_heredoc(line) or _shift_not_heredoc(line[marker:], after=True):
+                return None  # the shell reads on past this newline: no body starts here
             i += 1
             for delim, tabs in pending:
                 end = _body_end(command, i, delim, tabs)
