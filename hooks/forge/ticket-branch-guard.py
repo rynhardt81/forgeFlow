@@ -71,11 +71,18 @@ a literal path naming the repo's .git, .git/config or .git/hooks in any case
 (`.GIT/./config`), and a `gh pr create`/`gh pr new` it cannot place as a command. A lone
 `git commit`, `git add` or forge CLI call with no newline, `$`, backtick, `#`
 or operator is exempt, so a message or path that says "push" does not stall.
+T987: also asks on pushes that never say "push": `git send-pack`; a `gh api`
+write to git/refs, contents, merges or merge-upstream (a branch delete names
+`forge restack`), a GraphQL ref, commit or merge mutation, `gh repo sync
+<repo>`; a decoder (base64, rev, xxd …) piped into a shell, `xargs git` with no
+named git command; `git config edit`, an init or clone template, a glob that
+can match .git/config or .git/hooks.
 It is not a complete denylist: anything it does not recognise gets no
 decision and goes to the permission rules (in auto mode, the classifier).
-Not recognised (see the E99 push-gate task): routes with no "push" text
-(git send-pack, gh api ref updates, base64 | sh), globs or variables that
-expand to .git/config, `git init --template`, `git config edit`, writes to
+Not recognised: other disguises (a script file, a brace holding a slash, `curl … | sh`, `eval`, a shell
+string or `<(…)` built from decoded text), an address or a GraphQL query that
+comes from a variable, a file or stdin, other GitHub calls that move a branch
+(update-branch, a rename), curl to GitHub's API, writes to
 ~/.gitconfig other than a redirect of origin (caught at push time), and a
 git alias for push already in the user's gitconfig. An allowed push, commit
 or checkout runs the repo's git hooks (.git/hooks, core.hooksPath such as
@@ -98,6 +105,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from fnmatch import translate
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -268,6 +276,8 @@ def _decide_reading(command: str, cwd: str | None, root: str | None) -> str | No
         return _ask("a line the gate cannot parse names a hand-written step")
     if verdict not in ("ask", "deny") and _inner_step(command):
         return _ask("a gh pr create, git push or rebase --onto inside a double-quoted $(…)")
+    if verdict not in ("ask", "deny") and (quiet := _quiet_push(command)):
+        return _ask(quiet)
     return verdict
 
 
@@ -413,7 +423,8 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
     unpushed = command if named else _METHOD_PUSH.sub(" ", command)
     # T1083: a reader beside git (`git status; tail push.log; echo $i`) is left out of this check and the `$` ones
     beside = _without_readers(unpushed)
-    has_push = "push" in re.sub(r"['\"\\]", "", _STASH_PUSH.sub(" ", beside)).lower()
+    # T987: `git send-pack` is the program a push runs
+    has_push = bool(re.search(r"push|send-pack", re.sub(r"['\"\\]", "", _STASH_PUSH.sub(" ", beside)).lower()))
     if has_push and (has_git or re.search(r"\bgh\b", text)):  # gh repo create --push
         return _ask("a push the gate does not allow: chained, another remote or branch, or a refspec")
     # After the chained-push reason above, which _replaced turns into a deny. Here:
@@ -438,13 +449,15 @@ def _decide(command: str, cwd: str | None = None, root: str | None = None) -> st
         return _ask("a git config write outside forge.<key> <value>")
     if has_git and _remote_writes(text):
         return _ask("a git remote write")
-    if re.search(r"\burl\.\S*insteadof|\bremote\.\S*url\b|\binclude(if)?\.", text):
-        return _ask("a URL rewrite, remote URL or include key")
+    if re.search(r"\burl\.\S*insteadof|\bremote\.\S*url\b|\binclude(if)?\.|\binit\.templatedir\b|\bgit_template_dir=", text):
+        return _ask("a URL rewrite, remote URL, include or template key")
     # The repo's own config or hooks, however the path is spelled (`.git/./config`).
     for word in re.split(r"[\s;&|<>()=]+", unquoted):
         if word and not word.startswith("-") and \
                 re.search(r"(^|/)\.git(/(config|hooks)(/.*)?)?$", posixpath.normpath(word), re.IGNORECASE):
             return _ask("a path naming the repo's .git, config or hooks")
+        if word and _globs_git(word):
+            return _ask("a pattern that can match the repo's .git/config or .git/hooks")
     return None
 
 
@@ -897,6 +910,155 @@ def _commands(words: list[str], inner: bool = True, depth: int = 0) -> list[list
             break
     # the walk ends at the command, so it is among the last; all would be quadratic on `env - rm - rm …`
     return found + [[name, *words[i + 1:end]] for name, i in starts[-50:]]
+
+
+# T987: pushes that never say "push". Owner, 27 Dec 2026: these ask, a branch delete too.
+_API_VALUE = {"-F": "data", "-f": "data", "-X": "method", "-H": "", "-q": "", "-t": "", "-p": "",
+              "--field": "data", "--raw-field": "data", "--input": "data", "--method": "method",
+              "--header": "", "--jq": "", "--template": "", "--preview": "", "--hostname": "", "--cache": ""}
+_API_PUSH = re.compile(r"(?:/|%2f)(?:git(?:/|%2f)refs|contents|merges|merge-upstream|pulls/[^/\s]+/merge)(?![\w-])", re.IGNORECASE)
+_GRAPHQL_PUSH = re.compile(r"\b(?:createRef|updateRefs?|deleteRef|createCommitOnBranch|mergeBranch|mergePullRequest"
+                           r"|enablePullRequestAutoMerge)\b")
+_GIT_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source", "--super-prefix"}
+_DECODERS = {"base64", "base32", "rev", "xxd", "openssl", "uudecode"}
+_BRACED = re.compile(r"\$\{\w+\}")  # `${R}`: judged as `$R`, which the gate can split
+# The same on a line the gate still cannot split (a backtick, an open quote): all of a row, anywhere in the text.
+_QUIET_TEXT = [
+    [re.compile(r"\bgh\b", re.I), re.compile(r"\bapi\b"), _API_PUSH,
+     re.compile(r"\s-i*X(?![ =]*(?:GET|HEAD))|\s-i*[fF][ =]*[^\s=;&|]+=|--(?:field|raw-field|input)\b|--method(?![ =]*(?:GET|HEAD))")],
+    [re.compile(r"\bgh\b", re.I), re.compile(r"\bapi\b"), _GRAPHQL_PUSH],
+    [re.compile(r"\bgh\s+repo\s+sync\b[^;&|\n]{0,200}\s(?!-)[^\s;&|]*[/$`]", re.I)],
+    [re.compile(rf"\b(?:{'|'.join(sorted(_DECODERS))})\b"), re.compile(r"\|&?\s*(?:[^\s|;&]*/)?(?:ba|z|da|k)?sh\b")]]
+
+
+def _gh_push(words: list[str]) -> str | None:
+    """Why a `gh …` command that writes a branch on GitHub asks, or None. gh takes options before
+    the subcommand too, and sends a POST when a field or input is given and no method is."""
+    named = [w for before, w in zip(words, words[1:])
+             if not w.startswith("-") and before not in ("-b", "--branch", "-s", "--source")]
+    if named[:2] == ["repo", "sync"]:  # with no repo named it only updates the local branch
+        return "gh repo sync writes a branch on GitHub" if named[2:] else None
+    method, data, plain, rest = "", False, [], iter(words[1:])
+    for word in rest:
+        short = re.fullmatch(r"-i*([FfXHqtp])=?(.*)", word, re.DOTALL)
+        name, eq, value = ("-" + short[1], short[2], short[2]) if short else word.partition("=")
+        if name in _API_VALUE:
+            value = value if eq else next(rest, "")
+            data = data or _API_VALUE[name] == "data"
+            method = value.upper() if _API_VALUE[name] == "method" else method
+        elif not word.startswith("-"):
+            plain.append(word)
+    if plain[:1] != ["api"]:
+        return None
+    if any(posixpath.basename(p).lower() == "graphql" for p in plain):
+        return "a GraphQL call that writes a branch" if any(_GRAPHQL_PUSH.search(w) for w in words) else None
+    if (method or ("POST" if data else "GET")) in ("GET", "HEAD") or not any(_API_PUSH.search(p) for p in plain):
+        return None
+    if method == "DELETE" and any("refs" in p.lower() for p in plain):
+        return f"gh api deletes a branch on GitHub; after a PR merged, `{_FORGE} restack <merged PR>` deletes its branch"
+    return "a gh api call that writes a branch on GitHub"
+
+
+def _git_sub(words: list[str]) -> str:
+    """The subcommand of `git [options] <sub>`, or ""."""
+    rest = iter(words[1:])
+    for word in rest:
+        if word in _GIT_VALUE:
+            next(rest, None)
+        elif not word.startswith("-"):
+            return word
+    return ""
+
+
+def _reads_stdin(args: list[str]) -> bool:
+    """A shell with these arguments runs what is piped to it: no -c string and no script file."""
+    if _shell_string(args) is not None:
+        return False
+    files = [w for before, w in zip(["", *args], args) if w[:1] not in ("-", "+")
+             and before not in ("--rcfile", "--init-file") and not re.fullmatch(r"[-+][a-zA-Z]*[oO]", before)]
+    return not files or files[0] == "/dev/stdin" or any(re.fullmatch(r"-[a-zA-Z]*s[a-zA-Z]*", w) for w in args)
+
+
+def _decoded_to_shell(command: str, depth: int = 0) -> bool:
+    """`… | base64 -d | sh`: a decoder runs, and later a shell reads its commands from a pipe."""
+    decoded, piped, target, words = False, False, False, []
+    for text, operator, _ in [*(_shell_tokens(command) or []), (";", True, False)]:
+        if not operator:
+            words += [] if target else [text]
+            target = False
+            continue
+        for op in _OPERATOR.findall(text):
+            if ("<" in op or ">" in op) and not op.endswith("("):  # a redirection: its target is no argument
+                target = True
+                if words and words[-1].isdigit():
+                    words.pop()
+                continue
+            target = False
+            for i, word in enumerate(words):
+                name = posixpath.basename(word).lower()
+                if name in _SHELLS:
+                    args = words[i + 1:]
+                    if decoded and piped and _reads_stdin(args):
+                        return True
+                    at = _shell_string(args)
+                    if at is not None and depth < 3 and _decoded_to_shell(args[at], depth + 1):
+                        return True
+                decoded = decoded or (name in _DECODERS and (name != "openssl" or bool({"base64", "enc", "-d"} & set(words))))
+                if not (name in _LEAD_INS or word.startswith("-") or _SKIPPED.fullmatch(word)
+                        or words[i - 1 if i else 0].startswith("-")):
+                    break
+            piped = op in ("|", "|&") or (piped and not words and op in ("(", "\n"))  # `| (sh)`, `|⏎sh`
+            words = []
+    return False
+
+
+def _quiet_push(command: str) -> str | None:
+    command = _BRACED.sub("$X", command)
+    for words in _segments(command) or []:
+        names = [posixpath.basename(w).lower() for w in words]
+        xargs = "xargs" in names
+        start = names.index("xargs") if xargs else len(words)
+        end = names.index("git", start) if "git" in names[start:] else len(words)
+        # what xargs writes its input over: `-I x`, `-0Ix`, `-J x`, `--replace=x`
+        filled = [m[1] or after for w, after in zip(words[start:end], [*words[start + 1:], ""])
+                  if (m := re.fullmatch(r"(?:-\w*?[IJ]|-i|--replace=)(.*)", w))]
+        for w in _commands(words):
+            if w[0] == "gh" and (why := _gh_push(w)):
+                return why
+            if w[0] != "git":
+                continue
+            sub = _git_sub(w)
+            if xargs and (not re.fullmatch(r"[a-z][a-z-]*", sub) or any(f and f in sub for f in filled)):
+                return "xargs git with no named git command: its input can be a push"
+            if sub in ("init", "clone") and any(
+                    len(x) > 2 and "--template".startswith(x) for x in (y.split("=")[0] for y in w)):
+                return "a git template can install a push hook"
+    if _decoded_to_shell(command):
+        return "decoded text run by a shell: the gate cannot read it"
+    for text in _unread(command):
+        if _segments(text) is not None and _commented(text):
+            continue  # read above; what is left does not parse, or sits in shells nested too deep
+        flat = re.sub(r"['\"\\]", "", text.replace("\\\n", ""))
+        if any(all(r.search(flat) for r in row) for row in _QUIET_TEXT):
+            return "a line the gate cannot parse names a write to GitHub, or decoded text for a shell"
+    return None
+
+
+def _globs_git(word: str) -> bool:
+    """`.gi?/hooks/x`, `.git/conf*`, `.gi{t,x}/config`: a pattern whose match is .git/config or .git/hooks (not `.git/**`)."""
+    def matches(pattern: str, *names: str) -> bool:
+        if len(pattern) > 200 or pattern.count("{") > 4:  # `.{,}{,}…` doubles the work with each brace
+            return True
+        pattern = re.sub(r"\[[^][]*\[:[^]]*:\][^]]*\]", "?", pattern).replace("[^", "[!")  # `[[:alpha:]]`
+        try:  # translate() escapes braces: `{a,b}` becomes an alternation
+            regex = re.compile(re.sub(r"\\\{(.*?)\\\}", lambda m: f"(?:{m[1].replace(',', '|')})", translate(pattern)))
+        except re.error:  # `[z-a]` on Python 3.9: unread, so it asks
+            return True
+        return any(regex.match(n) for n in names)
+
+    parts = posixpath.normpath(word.lower()).split("/")
+    return any(a[:1] == "." and b.strip("*") and re.search(r"[*?[{]", a + b) and matches(a, ".git")
+               and matches(b, "config", "hooks") for a, b in zip(parts, parts[1:]))
 
 
 # T1045: the hand-written steps `_replaced` denies, as text: on a line the
@@ -1516,7 +1678,7 @@ def _config_writes(command: str) -> bool:
             else:
                 operands.append(a)
             i += 1
-        if len(operands) >= 2:
+        if len(operands) >= 2 or operands == ["edit"]:
             return True
     return False
 
