@@ -1036,12 +1036,21 @@ def script_file_name(label: object) -> str:
     return f"{stem}.{digest}.sh"
 
 
+def _is_generated(script: Path) -> bool:
+    """The script carries our banner. One without it is the project's own work."""
+    try:
+        head = script.read_text(encoding="utf-8", errors="replace").splitlines()[:5]
+    except OSError:
+        return False
+    return any(line.startswith(SENTINEL_HEADER) for line in head)
+
+
 def generate_scripts(
     jobs: Iterable[Job],
     out_dir: Path,
     project_root: Path | None = None,
 ) -> list[Path]:
-    """Generate one .sh per job.
+    """Generate one .sh per job, but never over a hand-written one (T1091).
 
     When `project_root` is supplied, the generator looks for a Compose file
     under it and rewrites `localhost:CONTAINER` URLs in each job's env to
@@ -1191,6 +1200,13 @@ def generate_scripts(
     written: list[Path] = []
     for job in jobs:
         script_path = out_dir / script_file_name(job.label)
+        if script_path.exists() and not _is_generated(script_path):
+            print(
+                f"note: kept your hand-written {_display_path(script_path, project_root) if project_root else script_path} "
+                f"for job {_one_line(job.label)}. Check it still matches the workflow; delete it to get a generated one.",
+                file=sys.stderr,
+            )
+            continue
         script_path.write_text(
             render_script(
                 job, _display_path(job.file, project_root),
@@ -1210,17 +1226,13 @@ def rebuild_scripts(
     The lockfile vouches for every workflow, but only this run's jobs are
     written. So a script left from an earlier run would count as current and
     could stand in for another job; the runner writes a missing one on demand.
-    Only files carrying our banner go; the shims always stay.
+    Only files carrying our banner go; the shims and hand-written scripts stay.
     """
     for old in out_dir.glob("*.sh"):
         # The shims are the project's, even when started from a generated script.
         if old.name.lower() == "_local_shims.sh" or not old.is_file():
             continue
-        try:
-            head = old.read_text(encoding="utf-8", errors="replace").splitlines()[:5]
-        except OSError:
-            continue
-        if any(line.startswith(SENTINEL_HEADER) for line in head):
+        if _is_generated(old):
             old.unlink()
     written = generate_scripts(jobs, out_dir, project_root=project_root)
     write_lockfile(workflows_dir, out_dir / "drift.lock")
