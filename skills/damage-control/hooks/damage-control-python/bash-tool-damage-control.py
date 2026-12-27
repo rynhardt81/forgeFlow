@@ -270,6 +270,29 @@ def _heredoc_at(text: str, i: int) -> "Tuple[str, bool, bool, int] | None":
     return (m.group(2) or m.group(3) or m.group(4) or m.group(5)), quoted, m.group(1) == "-", m.end()
 
 
+_CLOSED = re.compile(r"\$\{(?:[^\s(){}`\"']*|[^(){}`\"'#]*)\}|\([^(){}`#]*\)")  # an innermost `${…}` or `(…)`
+
+
+def _shift_not_heredoc(before: str) -> bool:
+    """T1075: whether the text before a `<<` (literal text blanked) leaves open a
+    construct where `<<` is a shift or a plain word, so the lines after it run:
+    `$[`, `${`, `((`, `a=(`, zsh's `=(`. Only `$(`, `<(`, `>(` and a subshell's
+    `(` may be open. A here-string before it asks too. Closed constructs are dropped, innermost first; one this
+    cannot read as closed counts as open."""
+    def closed(text: str) -> str:
+        for _ in range(50):  # nested deeper than this counts as open
+            text, dropped = _CLOSED.subn("\0", text)
+            if not dropped:
+                break
+        return text
+
+    before = re.sub(r'"([^"]*)"', lambda m: "${" if re.search(r"\$[\[({]|`", closed(m[1])) else "\0",
+                    before.replace("\\\n", ""))
+    has_case = re.search(r"\bcase\b", before)  # its `a)` closes nothing
+    rest = before if has_case else closed(before)
+    return "<<<" in before or bool(re.search(r"\$\[|\$\{|\(\(|[^\s;&|$<>`!(]\(", rest))
+
+
 def _body_end(text: str, i: int, delim: str, tabs: bool) -> int:
     """Index just past a heredoc body starting at i and its end line, or -1 when it never ends."""
     while i < len(text):
@@ -327,7 +350,11 @@ def _scan(s: str, seps: "List[str] | None" = None) -> List[str]:
             buf.append(ch)
             i += 1
             continue
-        if s.startswith("<<", i) and not s.startswith("<<<", i):
+        if s.startswith("<<<", i):  # a here-string: its last two `<` open no heredoc (T1075)
+            buf.append("<<<")
+            i += 3
+            continue
+        if s.startswith("<<", i):
             found = _heredoc_at(s, i)
             if not found:
                 raise ParseError("bad heredoc")
@@ -1036,8 +1063,8 @@ def _newline_reason(command: str) -> str:
         return ""
     # A heredoc whose delimiter is unquoted expands its body: `$(…)` there runs, and a
     # quote there is a plain character, so no mask can show it (T1055 review)
-    if "<<" in command.replace("<<<", "") and _literal_mask(command) is None:
-        return "a heredoc with an unquoted delimiter expands its body, which the hook cannot read"
+    if "<<" in command and _literal_mask(command) is None:
+        return "a heredoc with an unquoted delimiter, or a `<<` inside `((`, `$[`, `${` or `=(`: the hook cannot tell what runs"
     quote, i = None, 0
     while i < len(command):
         ch = command[i]
@@ -3186,7 +3213,8 @@ def _literal_mask(command: str) -> "str | None":
     """T1055: the command, same length, with literal text blanked (`\\0`):
     single-quoted strings and quoted-delimiter heredoc bodies, where `$`,
     backticks and `$(` run nothing. None when a heredoc's delimiter is
-    unquoted (its body expands) or a quote or heredoc never closes."""
+    unquoted (its body expands), the `<<` may be a shift, or a quote or heredoc
+    never closes."""
     out = list(command)
     quote, i, n = "", 0, len(command)
     pending: List[Tuple[str, bool]] = []
@@ -3212,9 +3240,14 @@ def _literal_mask(command: str) -> "str | None":
             quote = "'"
         elif ch == '"':
             quote = '"'
-        elif command.startswith("<<", i) and not command.startswith("<<<", i):
+        elif command.startswith("<<<", i):  # a here-string, as in _scan
+            if pending:
+                return None  # beside a heredoc: asks, as below
+            i += 3
+            continue
+        elif command.startswith("<<", i):
             found = _heredoc_at(command, i)
-            if not found or not found[1]:
+            if not found or not found[1] or _shift_not_heredoc("".join(out[:i])):
                 return None  # an unquoted delimiter: the body expands
             pending.append((found[0], found[2]))
             i = found[3]
