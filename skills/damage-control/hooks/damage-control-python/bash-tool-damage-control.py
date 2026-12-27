@@ -1484,7 +1484,10 @@ def _in_temp(path: str) -> bool:
 
 def _curl_status_only(args: List[str]) -> bool:
     """curl's only writing options are `-o /dev/null` and a `-w` format that
-    prints to stdout (no `%output{…}` or `%{stderr}` file switch, no `@file`)."""
+    prints to stdout (no `%output{…}` or `%{stderr}` file switch, no `@file`).
+    T1076: a bundle ends in -o or -w only after letters that take no value (`-Kw`
+    reads the config file `w`), and a value that looks like an option may be one
+    (`-H -w -Kcfg`: -w is the header)."""
     i = 0
     while i < len(args):
         a = args[i]
@@ -1492,13 +1495,15 @@ def _curl_status_only(args: List[str]) -> bool:
         if a in ("-o", "--output", "-w", "--write-out"):
             value = args[i + 1] if i + 1 < len(args) else ""
             i += 1
-        elif re.fullmatch(r"-[a-zA-Z]*[ow]", a) and not a.startswith("--"):
+        elif re.fullmatch(r"-[BfgGiIjklLnNpqsSvZ]*[ow]", a):
             value = args[i + 1] if i + 1 < len(args) else ""
             i += 1
             a = "-" + a[-1]
         elif _runs([a], *TOOL_RUNS["curl"]):
             return False  # any other writing option
         if value is not None:
+            if re.match(r"--?[\w#:]", value):
+                return False
             if a in ("-o", "--output") and value != "/dev/null":
                 return False
             if a in ("-w", "--write-out") and (value.startswith("@") or re.search(r"%(output|\{stderr)", value)):
@@ -1629,7 +1634,11 @@ def analyze_command(command: str, allowed: set, cwd: str = "", trusted: frozense
                 asks.append((parts["why"], "unseen"))
         if name == "find" and FIND_RUNS.intersection(args):
             asks.append(("find -exec/-delete runs or deletes beyond the allowlist", "destructive"))
-        if name in TOOL_RUNS and _runs(args, *TOOL_RUNS[name]) and not (name == "curl" and _curl_status_only(args)):
+        # T1076: in curl a `--` can be another option's value (`-H -- -Kcfg`), and
+        # `--expand-config` is --config with variables, whose values this cannot see
+        opts = [re.sub(r"^--expand-", "--", a) for a in args if a != "--"] if name == "curl" else args
+        if name in TOOL_RUNS and _runs(opts, *TOOL_RUNS[name]) and not (
+                name == "curl" and not any(a.startswith("--expand-") for a in args) and _curl_status_only(opts)):
             asks.append((f"this {name} option runs a program", "unseen"))
         if name == "git" and not _forge_config_read(args):
             reason = _git_reason(args)
