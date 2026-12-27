@@ -80,6 +80,8 @@ All notable changes to Claude Forge are documented here. Format follows [Keep a 
 
 ### Fixed
 
+- **damage-control reads a bundle of short curl options the way curl does** (T1076). `curl -Kw` (read the config file `w`), `-Dw`, `-co` and `-oxw` (write a file) ran unasked because their last letter was taken for `-o` or `-w`; so did an option after a value that looks like one (`curl -H -w -Kcfg`, `curl -H -- -Kcfg`), and curl 8.3's `--expand-config` and its like. They ask now. `curl -so /dev/null -w '%{http_code}'` still runs. Re-run `/damage-control install` to get it.
+
 - **damage-control no longer takes a `<<` that opens no heredoc for one** (T1075). The bash hook skipped the lines after a here-string (`cat <<<'E'`) or a shift (`echo $[ 1 <<'E' ]`, `(( … ))`, `${…}`, an array) as heredoc text, so commands there ran unasked. The lines after a here-string are now judged like any others, and a `<<` with an open `((`, `${` or `=(` around it or after it on its line, or any `$[` before it, asks. So does a here-string beside a heredoc. Ordinary heredocs keep their verdict. Re-run `/damage-control install` to get it.
 
 - **A crash in damage-control's bash hook no longer lets a command through** (T1068). A word that names nothing (`rm ""`, `rg foo ""`, `rg --pre=`, `grep -r --label= foo`, `… > ""`) crashed the hook, and a crash blocks only where the settings hold `"onFailure": "block"`; without it the whole line ran unasked, `rm ""; cat ~/.ssh/id_rsa` included. These now ask, and what else the line does is still judged. Any other crash in the hook, unreadable input included, exits 2 (blocked) whatever the settings. Re-run `/damage-control install` to get it: a refresh never updates installed hooks.
