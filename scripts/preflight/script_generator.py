@@ -1037,12 +1037,13 @@ def script_file_name(label: object) -> str:
 
 
 def _is_generated(script: Path) -> bool:
-    """The script carries our banner. One without it is the project's own work."""
+    """The script carries our banner, or is empty (it would pass while running nothing).
+    Any other is the project's own work."""
     try:
         head = script.read_text(encoding="utf-8", errors="replace").splitlines()[:5]
     except OSError:
         return False
-    return any(line.startswith(SENTINEL_HEADER) for line in head)
+    return not head or any(line.startswith(SENTINEL_HEADER) for line in head)
 
 
 def generate_scripts(
@@ -1228,12 +1229,17 @@ def rebuild_scripts(
     could stand in for another job; the runner writes a missing one on demand.
     Only files carrying our banner go; the shims and hand-written scripts stay.
     """
+    jobs = list(jobs)
+    used = {script_file_name(job.label).lower() for job in jobs}
     for old in out_dir.glob("*.sh"):
         # The shims are the project's, even when started from a generated script.
         if old.name.lower() == "_local_shims.sh" or not old.is_file():
             continue
         if _is_generated(old):
             old.unlink()
+        elif old.name.lower() not in used:
+            print(f"note: your hand-written {_display_path(old, project_root)} belongs to no current job, so it does not run. "
+                  "If its job was renamed, rename the script to match.", file=sys.stderr)
     written = generate_scripts(jobs, out_dir, project_root=project_root)
     write_lockfile(workflows_dir, out_dir / "drift.lock")
     return written

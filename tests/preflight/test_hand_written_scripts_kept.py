@@ -55,6 +55,21 @@ def test_a_rebuild_keeps_and_runs_a_hand_written_script(project, capfd, how):
     assert not script_generator.compute_drift(project / ".github" / "workflows", out / "drift.lock").contract_stale
 
 
+def test_a_hand_written_script_whose_job_is_gone_is_kept_and_named(project, capfd):
+    flow = project / ".github" / "workflows" / "ci.yml"
+    flow.write_text(WORKFLOW.replace("live:", "livetest:"))
+    preflight.run_preflight(project, regenerate=True)
+    assert (project / ".forge" / "preflight" / "live.sh").read_text() == MINE
+    assert "live.sh belongs to no current job" in capfd.readouterr().err
+
+
+def test_an_empty_script_is_not_hand_written(project):
+    script = project / ".forge" / "preflight" / "live.sh"
+    script.write_text("")
+    preflight.run_preflight(project, regenerate=True)
+    assert "shared-database" in script.read_text()
+
+
 def test_a_deleted_hand_written_script_is_generated_again(project):
     script = project / ".forge" / "preflight" / "live.sh"
     script.unlink()
